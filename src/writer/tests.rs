@@ -228,14 +228,12 @@ fn authored_standalone_composition_members_remain_features_on_read() {
     let loaded = crate::part::load(&path, None).unwrap();
     let source = Source::of(&loaded.bytes).unwrap();
     let face = |f| Anchor::Face(FaceIndex(f));
-    let model = PartPmi {
-        features: vec![
-            Feature::Items(vec![face(0)]),
-            Feature::Items(vec![face(1)]),
-            Feature::Items(vec![face(0), face(1)]),
-        ],
-        ..Default::default()
-    };
+    let mut model = PartPmi::default();
+    model.features = vec![
+        Feature::Items(vec![face(0)]),
+        Feature::Items(vec![face(1)]),
+        Feature::Items(vec![face(0), face(1)]),
+    ];
     let (edit, _) = pmi::write(
         &source.doc,
         &source.defs,
@@ -332,19 +330,20 @@ fn drill_point_depth_ends_at_the_cylindrical_shoulder_not_the_cone_length() {
         .iter()
         .find(|h| h.bottom == quiddity::features::holes::Bottom::DrillPoint)
         .unwrap();
-    let required = quiddity::dimensioning::Required {
-        id: "test:drill-point.depth".into(),
-        kind: quiddity::dimensioning::Kind::Size {
-            feature: hole.support.feature.clone(),
-            role: "bore.depth".into(),
-            kind: quiddity::dimensioning::SizeKind::Length,
-        },
-        nominal: hole.depth.unwrap(),
-        count: 1,
-        pattern: None,
-        tolerance: quiddity::dimensioning::Tolerance::General,
-        reference: None,
-        covers: vec![hole.support.feature.clone()],
+    let required = {
+        let mut required = quiddity::dimensioning::Required::new(
+            "test:drill-point.depth".into(),
+            quiddity::dimensioning::Kind::Size {
+                feature: hole.support.feature.clone(),
+                role: "bore.depth".into(),
+                kind: quiddity::dimensioning::SizeKind::Length,
+            },
+            hole.depth.unwrap(),
+            1,
+            quiddity::dimensioning::Tolerance::General,
+        );
+        required.covers = vec![hole.support.feature.clone()];
+        required
     };
     let mut planned = crate::dimensioning::Planned {
         required,
@@ -378,18 +377,13 @@ fn drill_point_depth_ends_at_the_cylindrical_shoulder_not_the_cone_length() {
     assert!(
         matches!(&features[to.0], Feature::Items(a) if a.iter().all(|a| matches!(a, Anchor::Edge(_))))
     );
-    let model = PartPmi {
-        features: features.clone(),
-        dimensions: vec![Dimension {
-            kind,
-            nominal: Some(mm(planned.required.nominal).unwrap()),
-            tolerance: DimTolerance::None,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        ..PartPmi::default()
-    };
+    let mut model = PartPmi::default();
+    model.features = features.clone();
+    model.dimensions = vec![{
+        let mut dimension = Dimension::new(kind, DimTolerance::None);
+        dimension.nominal = Some(mm(planned.required.nominal).unwrap());
+        dimension
+    }];
     let source = Source::of(&loaded.bytes).unwrap();
     let (edit, _) = pmi::write(
         &source.doc,
@@ -449,19 +443,20 @@ fn enlargement_depth_roles_measure_between_their_own_parallel_planes() {
         for detail in &mut hole.details {
             detail.role = detail.role.replace("counterbore", prefix);
         }
-        let required = quiddity::dimensioning::Required {
-            id: format!("test:{prefix}.depth"),
-            kind: quiddity::dimensioning::Kind::Size {
-                feature: hole.support.feature.clone(),
-                role: format!("{prefix}.depth"),
-                kind: quiddity::dimensioning::SizeKind::Length,
-            },
-            nominal: 3.,
-            count: 1,
-            pattern: None,
-            tolerance: quiddity::dimensioning::Tolerance::General,
-            reference: None,
-            covers: vec![hole.support.feature.clone()],
+        let required = {
+            let mut required = quiddity::dimensioning::Required::new(
+                format!("test:{prefix}.depth"),
+                quiddity::dimensioning::Kind::Size {
+                    feature: hole.support.feature.clone(),
+                    role: format!("{prefix}.depth"),
+                    kind: quiddity::dimensioning::SizeKind::Length,
+                },
+                3.,
+                1,
+                quiddity::dimensioning::Tolerance::General,
+            );
+            required.covers = vec![hole.support.feature.clone()];
+            required
         };
         let planned = crate::dimensioning::Planned {
             required,
@@ -519,24 +514,23 @@ fn an_oblique_counterbore_entry_uses_a_derived_axial_point() {
     let hole = input
         .holes
         .iter()
-        .find(|h| h.support.feature == "hole:98.99.101.102")
+        .find(|h| h.support.feature == "hole:98.99.101.102.374.375")
         .unwrap();
     let planned = crate::dimensioning::Planned {
-        required: quiddity::dimensioning::Required {
-            id: "test:oblique-counterbore.depth".into(),
-            kind: quiddity::dimensioning::Kind::Size {
-                feature: hole.support.feature.clone(),
-                role: "counterbore.depth".into(),
-                kind: quiddity::dimensioning::SizeKind::Length,
-            },
-            // quiddity 0.5.3 plans this depth from the axis/entry-plane intersection
-            // (quiddity #284); before, it planned the tilted rim's extreme, 23.49.
-            nominal: 21.484724,
-            count: 1,
-            pattern: None,
-            tolerance: quiddity::dimensioning::Tolerance::General,
-            reference: None,
-            covers: vec![hole.support.feature.clone()],
+        required: {
+            let mut required = quiddity::dimensioning::Required::new(
+                "test:oblique-counterbore.depth".into(),
+                quiddity::dimensioning::Kind::Size {
+                    feature: hole.support.feature.clone(),
+                    role: "counterbore.depth".into(),
+                    kind: quiddity::dimensioning::SizeKind::Length,
+                },
+                21.484724,
+                1,
+                quiddity::dimensioning::Tolerance::General,
+            );
+            required.covers = vec![hole.support.feature.clone()];
+            required
         },
         supports: vec![hole.support.clone()],
         groups: Default::default(),
@@ -654,13 +648,10 @@ fn an_oblique_counterbore_entry_uses_a_derived_axial_point() {
     };
     assert!(anchors.iter().all(|a| matches!(a, Anchor::Face(_))));
     model.features = features;
-    model.dimensions.push(Dimension {
-        kind,
-        nominal: Some(mm(planned.required.nominal).unwrap()),
-        tolerance: DimTolerance::None,
-        qualifier: None,
-        modifiers: vec![],
-        principle: None,
+    model.dimensions.push({
+        let mut dimension = Dimension::new(kind, DimTolerance::None);
+        dimension.nominal = Some(mm(planned.required.nominal).unwrap());
+        dimension
     });
     let source = Source::of(&loaded.bytes).unwrap();
     let (edit, _) = pmi::write(
@@ -708,19 +699,20 @@ fn unresolved_pattern_depth_rolls_back_its_partial_endpoint_geometry() {
     let input = crate::dimensioning::input(&loaded.part).unwrap();
     let hole = input.holes.iter().find(|h| h.depth == Some(8.)).unwrap();
     let mut planned = crate::dimensioning::Planned {
-        required: quiddity::dimensioning::Required {
-            id: "test:unresolved-pattern.depth".into(),
-            kind: quiddity::dimensioning::Kind::Size {
-                feature: hole.support.feature.clone(),
-                role: "bore.depth".into(),
-                kind: quiddity::dimensioning::SizeKind::Length,
-            },
-            nominal: 8.,
-            count: 2,
-            pattern: None,
-            tolerance: quiddity::dimensioning::Tolerance::General,
-            reference: None,
-            covers: vec![hole.support.feature.clone(), "missing hole".into()],
+        required: {
+            let mut required = quiddity::dimensioning::Required::new(
+                "test:unresolved-pattern.depth".into(),
+                quiddity::dimensioning::Kind::Size {
+                    feature: hole.support.feature.clone(),
+                    role: "bore.depth".into(),
+                    kind: quiddity::dimensioning::SizeKind::Length,
+                },
+                8.,
+                2,
+                quiddity::dimensioning::Tolerance::General,
+            );
+            required.covers = vec![hole.support.feature.clone(), "missing hole".into()];
+            required
         },
         supports: vec![hole.support.clone()],
         groups: Default::default(),
@@ -758,19 +750,20 @@ fn a_circular_entry_wins_over_a_conservative_cylinder_trim_bound() {
         .find(|h| h.support.feature == "hole:105.106")
         .unwrap();
     let planned = crate::dimensioning::Planned {
-        required: quiddity::dimensioning::Required {
-            id: "test:circular-entry.depth".into(),
-            kind: quiddity::dimensioning::Kind::Size {
-                feature: hole.support.feature.clone(),
-                role: "bore.depth".into(),
-                kind: quiddity::dimensioning::SizeKind::Length,
-            },
-            nominal: 24.5,
-            count: 1,
-            pattern: None,
-            tolerance: quiddity::dimensioning::Tolerance::General,
-            reference: None,
-            covers: vec![hole.support.feature.clone()],
+        required: {
+            let mut required = quiddity::dimensioning::Required::new(
+                "test:circular-entry.depth".into(),
+                quiddity::dimensioning::Kind::Size {
+                    feature: hole.support.feature.clone(),
+                    role: "bore.depth".into(),
+                    kind: quiddity::dimensioning::SizeKind::Length,
+                },
+                24.5,
+                1,
+                quiddity::dimensioning::Tolerance::General,
+            );
+            required.covers = vec![hole.support.feature.clone()];
+            required
         },
         supports: vec![hole.support.clone()],
         groups: Default::default(),
@@ -863,12 +856,7 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
         (13., 7.),
         (13., 0.),
     ];
-    let frame = |z| Frame {
-        origin: [0., 0., z],
-        x: [1., 0., 0.],
-        y: [0., 1., 0.],
-        z: [0., 0., 1.],
-    };
+    let frame = |z| Frame::new([0., 0., z], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
     let mut edges: Vec<_> = rings
         .iter()
         .enumerate()
@@ -877,16 +865,11 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
                 frame: frame(z),
                 radius,
             };
-            Edge {
-                start: curve.value(0.),
-                end: curve.value(0.),
-                samples: (0..=32)
-                    .map(|j| curve.value(std::f64::consts::TAU * j as f64 / 32.))
-                    .collect(),
-                curve,
-                vertices: (i, i),
-                same_sense: true,
-            }
+            let point = curve.value(0.);
+            let samples = (0..=32)
+                .map(|j| curve.value(std::f64::consts::TAU * j as f64 / 32.))
+                .collect();
+            Edge::new(curve, point, point, (i, i), true, samples)
         })
         .collect();
     let mut faces = Vec::new();
@@ -897,17 +880,17 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
             let (bottom, top) = if z < next_z { (i, j) } else { (j, i) };
             let seam = edges.len();
             let (start, end) = (edges[bottom].start, edges[top].start);
-            edges.push(Edge {
-                curve: Curve::Line {
+            edges.push(Edge::new(
+                Curve::Line {
                     origin: start,
                     dir: [0., 0., 1.],
                 },
                 start,
                 end,
-                vertices: (bottom, top),
-                same_sense: true,
-                samples: vec![start, end],
-            });
+                (bottom, top),
+                true,
+                vec![start, end],
+            ));
             (
                 Surface::Cylinder {
                     frame: frame(0.),
@@ -929,27 +912,14 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
                 vec![vec![(i, true)], vec![(j, false)]],
             )
         };
-        faces.push(Face {
-            surface,
-            reversed,
-            solid: Some(0),
-            pcurves: vec![],
-            loops: boundaries
-                .into_iter()
-                .map(|edges| Loop {
-                    edges,
-                    vertex: None,
-                })
-                .collect(),
+        faces.push({
+            let mut face = Face::new(surface, boundaries.into_iter().map(Loop::new).collect());
+            face.reversed = reversed;
+            face.solid = Some(0);
+            face
         });
     }
-    let part = Part::new(
-        faces,
-        edges,
-        vec![Solid {
-            faces: (0..rings.len()).collect(),
-        }],
-    );
+    let part = Part::new(faces, edges, vec![Solid::new((0..rings.len()).collect())]);
     let mut input = crate::dimensioning::input(&part).unwrap();
     let h = input
         .holes
@@ -960,26 +930,10 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
     // mouths. Preserve the actual geometry and exercise those two distinct roles.
     use quiddity::dimensioning::{Kind, Required, Size, SizeKind, Tolerance};
     h.details = vec![
-        Size {
-            role: "counterbore.diameter".into(),
-            nominal: 26.,
-            kind: SizeKind::Diameter,
-        },
-        Size {
-            role: "counterbore.depth".into(),
-            nominal: 7.,
-            kind: SizeKind::Length,
-        },
-        Size {
-            role: "outer_steps.0.diameter".into(),
-            nominal: 26.,
-            kind: SizeKind::Diameter,
-        },
-        Size {
-            role: "outer_steps.0.depth".into(),
-            nominal: 7.,
-            kind: SizeKind::Length,
-        },
+        Size::new("counterbore.diameter".into(), 26., SizeKind::Diameter),
+        Size::new("counterbore.depth".into(), 7., SizeKind::Length),
+        Size::new("outer_steps.0.diameter".into(), 26., SizeKind::Diameter),
+        Size::new("outer_steps.0.depth".into(), 7., SizeKind::Length),
     ];
     let h = h.clone();
     let origin = input.frame.to_world(h.support.at);
@@ -1000,19 +954,20 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
         .enumerate()
     {
         let plan = crate::dimensioning::Planned {
-            required: Required {
-                id: format!("test:{role}"),
-                kind: Kind::Size {
-                    feature: h.support.feature.clone(),
-                    role: role.into(),
-                    kind: SizeKind::Length,
-                },
-                nominal: 7.,
-                count: 1,
-                pattern: None,
-                tolerance: Tolerance::General,
-                reference: None,
-                covers: vec![h.support.feature.clone()],
+            required: {
+                let mut required = Required::new(
+                    format!("test:{role}"),
+                    Kind::Size {
+                        feature: h.support.feature.clone(),
+                        role: role.into(),
+                        kind: SizeKind::Length,
+                    },
+                    7.,
+                    1,
+                    Tolerance::General,
+                );
+                required.covers = vec![h.support.feature.clone()];
+                required
             },
             supports: vec![h.support.clone()],
             groups: Default::default(),

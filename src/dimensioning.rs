@@ -477,10 +477,10 @@ pub(crate) fn apply(
         .datums
         .iter()
         .filter_map(|r| {
-            Some(Datum {
-                label: r.get("letter")?.as_str()?.into(),
-                faces: ids(r, "faces"),
-            })
+            Some(Datum::new(
+                r.get("letter")?.as_str()?.into(),
+                ids(r, "faces"),
+            ))
         })
         .collect();
     let general = intent.part.get("general_tolerance").and_then(Value::as_str);
@@ -768,14 +768,14 @@ pub(crate) fn apply(
                         selected.iter().cloned().collect::<Vec<_>>().join(",")
                     )
                 };
-                Some(Required {
-                    id: format!(
+                let mut required = Required::new(
+                    format!(
                         "dim:{feature}/{}",
                         r.get("size_kind")
                             .and_then(Value::as_str)
                             .unwrap_or("bore.diameter")
                     ),
-                    kind: Kind::Size {
+                    Kind::Size {
                         feature,
                         role: if r
                             .get("size_kind")
@@ -792,13 +792,12 @@ pub(crate) fn apply(
                             .and_then(|v| serde_json::from_value(v).ok())
                             .unwrap_or(shared::SizeKind::Diameter),
                     },
-                    nominal: r.get("nominal")?.as_f64()?,
-                    count: selected.len(),
-                    pattern: None,
-                    tolerance: contract(r),
-                    reference: None,
-                    covers: selected.into_iter().collect(),
-                })
+                    r.get("nominal")?.as_f64()?,
+                    selected.len(),
+                    contract(r),
+                );
+                required.covers = selected.into_iter().collect();
+                Some(required)
             })
         } else {
             let to = support(&input, &faces, &group_supports);
@@ -819,16 +818,19 @@ pub(crate) fn apply(
                                 })
                                 .unwrap_or(0)
                         });
-                    Some(Required {
-                        id: format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
-                        nominal: r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
-                        covers: vec![to.feature.clone()],
-                        kind: Kind::Location { from, to, axis },
-                        count: 1,
-                        pattern: None,
-                        tolerance: contract(r),
-                        reference: None,
-                    })
+                    let mut required = Required::new(
+                        format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
+                        Kind::Location {
+                            from,
+                            to: to.clone(),
+                            axis,
+                        },
+                        r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+                        1,
+                        contract(r),
+                    );
+                    required.covers = vec![to.feature];
+                    Some(required)
                 }
                 _ => None,
             }
@@ -1259,6 +1261,17 @@ pub(crate) fn apply(
                 to.faces.clone(),
                 from.faces.clone(),
             ),
+            // A planner kind this build does not know is reported, never written as a known one.
+            other => {
+                unresolved.push(
+                    json!({"kind":"location","faces":[],"feature":required.covers.join(","),
+                    "not_written_reason":format!("shared planner {}: unrecognised requirement kind {other:?}",required.id)})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                );
+                continue;
+            }
         };
         let (faces, reference) = witnesses
             .as_ref()
@@ -1325,6 +1338,17 @@ pub(crate) fn apply(
             }
             Tolerance::Untoleranced => {}
             Tolerance::Explicit(_) => {}
+            // A tolerance this build does not know is reported, never written as a known one.
+            other => {
+                unresolved.push(
+                    json!({"kind":"location","faces":[],"feature":required.covers.join(","),
+                    "not_written_reason":format!("shared planner {}: unrecognised tolerance {other:?}",required.id)})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                );
+                continue;
+            }
         }
         let is_general = matches!(
             required.tolerance,
@@ -1339,6 +1363,8 @@ pub(crate) fn apply(
                 used.insert(from.feature.clone());
                 used.insert(to.feature.clone());
             }
+            // Rejected above: a kind this build does not know never reaches here.
+            _ => {}
         }
         if let Kind::Location { .. } = &required.kind {
             let alias = format!("coincident:{}", required.id);

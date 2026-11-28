@@ -47,18 +47,22 @@ fn preview_intent(loaded: &LoadedPart, answers: &Map<String, Value>) -> Intent {
 }
 
 fn project(revision: u32) -> AttributeSet {
-    AttributeSet {
-        name: PROJECT.into(),
-        on: None,
-        items: vec![(
-            PROJECT.into(),
-            AttributeValue::Text(STANDARD.encode(
-                serde_json::to_vec(&json!({"revision": revision, "drawing": "front"})).unwrap(),
-            )),
-        )],
-        description: None,
-        general_property: None,
-    }
+    let mut set = AttributeSet::default();
+    set.name = PROJECT.into();
+    set.items = vec![(
+        PROJECT.into(),
+        AttributeValue::Text(STANDARD.encode(
+            serde_json::to_vec(&json!({"revision": revision, "drawing": "front"})).unwrap(),
+        )),
+    )];
+    set
+}
+
+/// The project set under another name.
+fn named(name: &str) -> AttributeSet {
+    let mut set = project(1);
+    set.name = name.into();
+    set
 }
 
 fn pmi_of(bytes: &[u8]) -> PartPmi {
@@ -91,20 +95,17 @@ fn editor_project_and_other_extras_read_back_and_answers_resume() {
     let loaded = plate();
     let answers = answers("steel");
     let intent = preview_intent(&loaded, &answers);
-    let extra = [
-        project(1),
-        AttributeSet {
-            name: "caller revision".into(),
-            items: vec![
-                ("revision".into(), AttributeValue::Integer(42)),
-                (
-                    "comment".into(),
-                    AttributeValue::Text("O'Brien's part".into()),
-                ),
-            ],
-            ..project(1)
-        },
-    ];
+    let extra = [project(1), {
+        let mut set = named("caller revision");
+        set.items = vec![
+            ("revision".into(), AttributeValue::Integer(42)),
+            (
+                "comment".into(),
+                AttributeValue::Text("O'Brien's part".into()),
+            ),
+        ];
+        set
+    }];
     let (bytes, report) =
         writer::write_bytes_with(&loaded, &intent, Some(&answers), &extra).unwrap();
     assert!(!report.written.is_empty(), "the PMI was written too");
@@ -167,15 +168,10 @@ fn stored_answers_set_and_item_names_are_reserved_even_without_answers() {
     let dir = temp("clash");
     let output = dir.join("untouched.step.gz");
     std::fs::write(&output, b"untouched destination").unwrap();
-    let reserved_set = AttributeSet {
-        name: resume::NAME.into(),
-        ..project(1)
-    };
-    let reserved_item = AttributeSet {
-        // A different set name must not smuggle an answers payload into resume.
-        items: resume::attribute_set(&resume::payload(&loaded, &answers).unwrap()).items,
-        ..project(1)
-    };
+    let reserved_set = named(resume::NAME);
+    let mut reserved_item = project(1);
+    // A different set name must not smuggle an answers payload into resume.
+    reserved_item.items = resume::attribute_set(&resume::payload(&loaded, &answers).unwrap()).items;
     for extra in [reserved_set, reserved_item] {
         let extra = [extra];
         for answers in [Some(&answers), None] {
@@ -246,10 +242,7 @@ fn replay_keeps_an_attribute_with_the_old_ambiguous_author_marker() {
     use haecceity::p21::{Attribute, Edit, RawEntity};
     let plate = plate();
     let answers = answers("steel");
-    let custom = AttributeSet {
-        name: "unclassified original data".into(),
-        ..project(1)
-    };
+    let custom = named("unclassified original data");
     let (bytes, _) = writer::write_bytes_with(
         &plate,
         &preview_intent(&plate, &answers),
@@ -298,10 +291,7 @@ fn adding_to_foreign_pmi_keeps_existing_attributes_and_adds_extras() {
     let loaded = plate();
     let answers = answers("steel");
     let intent = preview_intent(&loaded, &answers);
-    let existing = AttributeSet {
-        name: "foreign project".into(),
-        ..project(1)
-    };
+    let existing = named("foreign project");
     // No stored answers: subsequent writes treat this PMI as foreign and use add mode.
     let (bytes, _) =
         writer::write_bytes_with(&loaded, &intent, None, std::slice::from_ref(&existing)).unwrap();

@@ -153,6 +153,8 @@ fn dimension_hint(d: &pmi::Dimension) -> ValueHint {
             DimensionHint::Limits(measure(Some(b.upper())), measure(Some(b.lower())))
         }
         pmi::DimTolerance::Fit { class, .. } => DimensionHint::Fit(*class),
+        // A tolerance form this build does not know has no hint: its value is not compared.
+        _ => return ValueHint::None,
     };
     ValueHint::Dimension(measure(d.nominal.as_ref()), tolerance)
 }
@@ -215,11 +217,14 @@ fn items(p: &PartPmi, prov: Option<&PartProvenance>, doc: Option<&Document>) -> 
                 faces_of(p, &[*from]),
                 "dimensional_location",
             ),
+            // A kind this build does not know keeps its place (items are positional) but
+            // carries no type or support.
+            _ => (keys::UNRECOGNISED, vec![], vec![], "unrecognised"),
         };
-        let role = if matches!(d.kind, DimensionKind::Size { .. }) {
-            "size"
-        } else {
-            "location"
+        let role = match d.kind {
+            DimensionKind::Size { .. } => "size",
+            DimensionKind::Location { .. } => "location",
+            _ => "unrecognised",
         };
         let planner = p
             .attributes
@@ -254,12 +259,14 @@ fn items(p: &PartPmi, prov: Option<&PartProvenance>, doc: Option<&Document>) -> 
             ToleranceTarget::Dimension(d) => match p.dimensions.get(d.0).map(|d| &d.kind) {
                 Some(DimensionKind::Size { feature, .. }) => faces_of(p, &[*feature]),
                 Some(DimensionKind::Location { from, to, .. }) => faces_of(p, &[*from, *to]),
-                None => vec![],
+                Some(_) | None => vec![],
             },
             ToleranceTarget::Relation {
                 relating, related, ..
             } => faces_of(p, &[*relating, *related]),
             ToleranceTarget::WholePart => vec![],
+            // A target this build does not know supports no face.
+            _ => vec![],
         };
         add(
             "geometric_tolerance",
@@ -271,6 +278,7 @@ fn items(p: &PartPmi, prov: Option<&PartProvenance>, doc: Option<&Document>) -> 
                 ToleranceTarget::Dimension(_) => "dimension",
                 ToleranceTarget::Relation { .. } => "relation",
                 ToleranceTarget::WholePart => "whole_part",
+                _ => "unrecognised",
             },
             ValueHint::Tolerance(
                 measure(t.magnitude.as_ref()),
@@ -708,16 +716,14 @@ fn validate(h: &History) -> Result<(), String> {
 }
 
 fn attribute(h: &History) -> AttributeSet {
-    AttributeSet {
-        name: PROPERTY.into(),
-        description: None,
-        general_property: None,
-        on: None,
-        items: vec![(
+    crate::pmi_origin::attribute_set(
+        PROPERTY,
+        None,
+        vec![(
             "history".into(),
             AttributeValue::Text(serde_json::to_string(h).expect("history serializes")),
         )],
-    }
+    )
 }
 
 fn same_support(old: &Key, new: &Key) -> bool {

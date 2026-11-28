@@ -64,11 +64,9 @@ fn with_foreign_flatness(bytes: Vec<u8>) -> Vec<u8> {
         .unwrap()
         .clone();
     flatness.description = None;
-    let added = PartPmi {
-        features: read.parts[0].features.clone(),
-        tolerances: vec![flatness],
-        ..Default::default()
-    };
+    let mut added = PartPmi::default();
+    added.features = read.parts[0].features.clone();
+    added.tolerances = vec![flatness];
     let doc = Document::parse(bytes).unwrap();
     let defs = haecceity::step::read_part_definitions(doc.bytes()).unwrap();
     let (edit, _) = pmi::write(

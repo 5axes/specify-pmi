@@ -91,13 +91,11 @@ pub fn attributes_encoded(
 }
 
 fn set(name: &str, text: &str) -> AttributeSet {
-    AttributeSet {
-        name: name.into(),
-        on: None,
-        items: vec![(name.into(), AttributeValue::Text(text.into()))],
-        description: None,
-        general_property: None,
-    }
+    crate::pmi_origin::attribute_set(
+        name,
+        None,
+        vec![(name.into(), AttributeValue::Text(text.into()))],
+    )
 }
 
 fn is_base64(text: &str) -> bool {

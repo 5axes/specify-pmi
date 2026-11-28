@@ -96,25 +96,18 @@ fn edited_printed_general_tolerance_survives_two_saves() {
 #[test]
 fn competing_foreign_notes_do_not_hide_a_position_tolerance() {
     let source = load(std::fs::read(plate()).unwrap());
-    let source = add(
-        &source,
-        pmi::PartPmi {
-            attributes: vec![pmi::AttributeSet {
-                name: "semantic text".into(),
-                on: None,
-                items: vec![
-                    (
-                        "general note".into(),
-                        pmi::AttributeValue::Text("KEEP DRY".into()),
-                    ),
-                    ("note index".into(), pmi::AttributeValue::Integer(1)),
-                ],
-                description: None,
-                general_property: None,
-            }],
-            ..Default::default()
-        },
-    );
+    let mut notes = pmi::AttributeSet::default();
+    notes.name = "semantic text".into();
+    notes.items = vec![
+        (
+            "general note".into(),
+            pmi::AttributeValue::Text("KEEP DRY".into()),
+        ),
+        ("note index".into(), pmi::AttributeValue::Integer(1)),
+    ];
+    let mut added = pmi::PartPmi::default();
+    added.attributes = vec![notes];
+    let source = add(&source, added);
     let position = "hole.position:holes:12";
     let mut given = defaults();
     given.remove("part.notes");
@@ -165,14 +158,10 @@ fn a_foreign_flatness_does_not_erase_the_marked_flatness() {
         .unwrap()
         .clone();
     tolerance.description = None;
-    let mut part = add(
-        &marked,
-        pmi::PartPmi {
-            features: read.parts[0].features.clone(),
-            tolerances: vec![tolerance],
-            ..Default::default()
-        },
-    );
+    let mut added = pmi::PartPmi::default();
+    added.features = read.parts[0].features.clone();
+    added.tolerances = vec![tolerance];
+    let mut part = add(&marked, added);
     let flatness = |part: &LoadedPart| {
         let mut values: Vec<_> = existing::read_existing(part)
             .unwrap()

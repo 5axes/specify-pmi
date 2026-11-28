@@ -309,13 +309,7 @@ pub fn attribute_set(process: &str, suggested: bool) -> AttributeSet {
         ));
     }
     items.push((ITEM.to_string(), AttributeValue::Text(process.to_string())));
-    AttributeSet {
-        name: PROPERTY.into(),
-        on: None,
-        items,
-        description: None,
-        general_property: None,
-    }
+    crate::pmi_origin::attribute_set(PROPERTY, None, items)
 }
 
 /// Whether the part is bought, from a BOM answer or the file (not a guess): a bought part is

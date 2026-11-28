@@ -45,9 +45,11 @@ fn plate_writes_every_required_quantity_and_basics_use_the_pattern_origin() {
     input.datums = i
         .datums
         .iter()
-        .map(|d| quiddity::dimensioning::Datum {
-            label: d["letter"].as_str().unwrap().into(),
-            faces: serde_json::from_value(d["faces"].clone()).unwrap(),
+        .map(|d| {
+            quiddity::dimensioning::Datum::new(
+                d["letter"].as_str().unwrap().into(),
+                serde_json::from_value(d["faces"].clone()).unwrap(),
+            )
         })
         .collect();
     assert_eq!(quiddity::dimensioning::plan(&input).0.len(), 11);
@@ -498,6 +500,7 @@ fn faces(p: &pmi::PartPmi, id: pmi::FeatureId) -> BTreeSet<usize> {
             members.iter().flat_map(|id| faces(p, *id)).collect()
         }
         pmi::Feature::Derived { from, .. } => from.iter().flat_map(|id| faces(p, *id)).collect(),
+        _ => panic!("unrecognised variant"),
     }
 }
 struct DepthEnd {
@@ -549,6 +552,7 @@ fn depth_ends(p: &pmi::PartPmi, part: &haecceity::Part, id: pmi::FeatureId) -> V
                     pmi::Anchor::Geometry(_) => {
                         panic!("a supplemental depth point needs a deriving aspect")
                     }
+                    _ => panic!("unrecognised variant"),
                 })
                 .collect()
         }
@@ -596,6 +600,7 @@ fn depth_ends(p: &pmi::PartPmi, part: &haecceity::Part, id: pmi::FeatureId) -> V
                 })
                 .collect()
         }
+        _ => panic!("unrecognised variant"),
     }
 }
 
@@ -1246,6 +1251,7 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
             pmi::Feature::Derived { from, .. } => {
                 from.iter().flat_map(|id| faces(p, *id)).collect()
             }
+            _ => panic!("unrecognised variant"),
         }
     }
     let mut depth = 0;
@@ -1277,6 +1283,7 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
         let id = match d.kind {
             pmi::DimensionKind::Size { feature, .. } => feature,
             pmi::DimensionKind::Location { to, .. } => to,
+            _ => panic!("unrecognised variant"),
         };
         let support = faces(pmi, id);
         if !support.contains(&37) {
@@ -1310,6 +1317,7 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
                 assert_eq!(support, [37, 51, 53, 54, 56], "{d:?}");
                 location += 1
             }
+            _ => panic!("unrecognised variant"),
         }
     }
     assert_eq!(depth, 1);

@@ -559,16 +559,13 @@ fn the_carried_project_is_read_by_the_editors_reader_and_gives_back_the_original
 
     // A file the editor wrote (its base64, no original recorded) reads the same.
     let encoded = STANDARD.encode(project.to_string());
-    let editor_only = vec![haecceity::pmi::AttributeSet {
-        name: PROJECT.into(),
-        on: None,
-        items: vec![(
-            PROJECT.into(),
-            haecceity::pmi::AttributeValue::Text(encoded),
-        )],
-        description: None,
-        general_property: None,
-    }];
+    let mut editor_set = haecceity::pmi::AttributeSet::default();
+    editor_set.name = PROJECT.into();
+    editor_set.items = vec![(
+        PROJECT.into(),
+        haecceity::pmi::AttributeValue::Text(encoded),
+    )];
+    let editor_only = vec![editor_set];
     let old = write(&loaded, &json!({"part.material": "steel"}), &editor_only);
     assert_eq!(carried::payload(&old, PROJECT), Some(project));
     assert_eq!(carried::original(&old), None);

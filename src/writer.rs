@@ -2205,10 +2205,7 @@ fn mm(x: f64) -> Result<Value, WriteError> {
 }
 
 fn length(x: f64) -> Result<Length, WriteError> {
-    Ok(Length {
-        value: decimal(x)?,
-        unit: LengthUnit::Millimetre,
-    })
+    Ok(Length::new(decimal(x)?, LengthUnit::Millimetre))
 }
 
 fn decimal(x: f64) -> Result<Decimal, WriteError> {
@@ -2265,16 +2262,14 @@ pub const GENERAL_TOLERANCE_NOTE: &str = "general tolerance";
 /// The part's general tolerance note: 'semantic text' on the part with one
 /// [`GENERAL_TOLERANCE_NOTE`] item.
 fn general_tolerance_note_set(text: &str) -> AttributeSet {
-    AttributeSet {
-        description: None,
-        general_property: None,
-        name: SEMANTIC_TEXT.into(),
-        on: None,
-        items: vec![(
+    crate::pmi_origin::attribute_set(
+        SEMANTIC_TEXT,
+        None,
+        vec![(
             GENERAL_TOLERANCE_NOTE.into(),
             AttributeValue::Text(text.to_string()),
         )],
-    }
+    )
 }
 
 fn unit_label(unit: &LengthUnit) -> &'static str {
@@ -2285,7 +2280,8 @@ fn unit_label(unit: &LengthUnit) -> &'static str {
         LengthUnit::Centimetre => "centimetres",
         LengthUnit::Metre => "metres",
         LengthUnit::Foot => "feet",
-        LengthUnit::Other { .. } => "the file's unit",
+        // A unit this build does not know is only labelled, never converted.
+        LengthUnit::Other { .. } | _ => "the file's unit",
     }
 }
 
@@ -2296,7 +2292,8 @@ fn stated_general(before: &PartPmi, file_unit: &LengthUnit) -> Option<String> {
         .iter()
         .find_map(|g| match g {
             GeneralTolerance::Class { text, .. } => Some(text.clone()),
-            GeneralTolerance::Table { .. } => None,
+            // A table, or a form this build does not know, states no class.
+            GeneralTolerance::Table { .. } | _ => None,
         })
         .or_else(|| {
             let note = crate::existing::general_tolerance_note(before);
@@ -2359,7 +2356,8 @@ fn general_giving_way(
         .iter()
         .find_map(|g| match g {
             GeneralTolerance::Class { text, .. } => Some(text.clone()),
-            GeneralTolerance::Table { .. } => None,
+            // A table, or a form this build does not know, states no class.
+            GeneralTolerance::Table { .. } | _ => None,
         })
         .or_else(|| {
             let note = notes
@@ -2382,13 +2380,10 @@ pub const NOTE_INDEX: &str = "note index";
 fn texture(value: &str) -> Option<SurfaceTextureParameter> {
     let number = value.strip_prefix("Ra ")?;
     let ra = pyfmt::parse_float(number).filter(|ra| ra.is_finite() && *ra > 0.0)?;
-    Some(SurfaceTextureParameter {
-        characteristic: "Ra".into(),
-        value: Length {
-            value: decimal(ra).ok()?,
-            unit: LengthUnit::Micrometre,
-        },
-    })
+    Some(SurfaceTextureParameter::new(
+        "Ra".into(),
+        Length::new(decimal(ra).ok()?, LengthUnit::Micrometre),
+    ))
 }
 
 /// The features of the part being built: one per distinct face set (haecceity writes features
@@ -2518,7 +2513,8 @@ impl DepthPlane {
                         .flatten()
                         .collect(),
                 ),
-                Feature::Derived { .. } => None,
+                // A derived feature, or a kind this build does not know, has no faces here.
+                Feature::Derived { .. } | _ => None,
             }
         }
         Self::of(part, &faces(features, id)?)
@@ -2983,20 +2979,19 @@ fn resolve_depth_kind(
                     .map(|v| decimal(crate::rules::round(v, 9) / unit.millimetres() + 0.0))
                     .collect::<Result<Vec<_>, _>>()?;
                 let g = pmi::GeometryId(pmi.geometry.len());
-                pmi.geometry.push(pmi::Geometry {
-                    item: pmi::GeometryItem {
-                        leaves: vec![(
-                            "CARTESIAN_POINT".into(),
-                            vec![
-                                pmi::GeometryValue::Text(String::new()),
-                                pmi::GeometryValue::List(
-                                    coords.into_iter().map(pmi::GeometryValue::Real).collect(),
-                                ),
-                            ],
-                        )],
-                    },
-                    length_unit: Some(unit.clone()),
-                });
+                let mut item = pmi::GeometryItem::default();
+                item.leaves = vec![(
+                    "CARTESIAN_POINT".into(),
+                    vec![
+                        pmi::GeometryValue::Text(String::new()),
+                        pmi::GeometryValue::List(
+                            coords.into_iter().map(pmi::GeometryValue::Real).collect(),
+                        ),
+                    ],
+                )];
+                let mut geometry = pmi::Geometry::new(item);
+                geometry.length_unit = Some(unit.clone());
+                pmi.geometry.push(geometry);
                 let base = features.intern(Feature::Items(
                     deriving
                         .iter()
@@ -3008,15 +3003,19 @@ fn resolve_depth_kind(
                 // This descriptor validates the deriving cylinder axis. The
                 // supplemental CARTESIAN_POINT alone is emitted, not an axis;
                 // the pinned API has no point descriptor variant.
-                let deriving_axis = pmi::DerivedGeometry {
-                    kind: pmi::DerivedGeometryKind::Axis,
-                    deriving_faces: deriving.iter().copied().map(FaceIndex).collect(),
-                    point: [length(frame.origin[0])?, length(frame.origin[1])?, length(frame.origin[2])?],
-                    direction: pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
-                    radius: deriving.iter().all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
-                        .then(|| length(*radius)).transpose()?,
-                    supplemental: vec![g],
-                };
+                let mut deriving_axis = pmi::DerivedGeometry::new(
+                    pmi::DerivedGeometryKind::Axis,
+                    [
+                        length(frame.origin[0])?,
+                        length(frame.origin[1])?,
+                        length(frame.origin[2])?,
+                    ],
+                    pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
+                );
+                deriving_axis.deriving_faces = deriving.iter().copied().map(FaceIndex).collect();
+                deriving_axis.radius = deriving.iter().all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
+                    .then(|| length(*radius)).transpose()?;
+                deriving_axis.supplemental = vec![g];
                 pmi.derived_geometry.push(deriving_axis);
                 ends[end].push(features.intern(Feature::Derived {
                     kind: pmi::DerivedKind::Derived,
@@ -3124,22 +3123,20 @@ fn planned_kind(
                     .into_iter()
                     .map(|v| decimal(crate::rules::round(v, 9) + 0.0))
                     .collect::<Result<Vec<_>, _>>()?;
-                let item = pmi::GeometryItem {
-                    leaves: vec![(
-                        "CARTESIAN_POINT".into(),
-                        vec![
-                            pmi::GeometryValue::Text(PMI_PROVENANCE.into()),
-                            pmi::GeometryValue::List(
-                                coords.into_iter().map(pmi::GeometryValue::Real).collect(),
-                            ),
-                        ],
-                    )],
-                };
+                let mut item = pmi::GeometryItem::default();
+                item.leaves = vec![(
+                    "CARTESIAN_POINT".into(),
+                    vec![
+                        pmi::GeometryValue::Text(PMI_PROVENANCE.into()),
+                        pmi::GeometryValue::List(
+                            coords.into_iter().map(pmi::GeometryValue::Real).collect(),
+                        ),
+                    ],
+                )];
                 let i = geometry.len();
-                geometry.push(pmi::Geometry {
-                    item,
-                    length_unit: Some(unit.clone()),
-                });
+                let mut item_geometry = pmi::Geometry::new(item);
+                item_geometry.length_unit = Some(unit.clone());
+                geometry.push(item_geometry);
                 Feature::Items(vec![Anchor::Geometry(pmi::GeometryId(i))])
             }
         };
@@ -3176,6 +3173,12 @@ fn planned_kind(
                 let group = resolve(target, planned, features, geometry, &mut ids, unit)?;
                 ids.insert(to.feature.clone(), group);
             }
+        }
+        // A planned dimension this build does not know cannot be written correctly.
+        other => {
+            return Err(WriteError::Invalid(format!(
+                "cannot write the planned dimension kind {other:?}"
+            )));
         }
     }
     // Both (or the sole size) resolver keys were checked above.
@@ -3264,11 +3267,11 @@ fn fit_class(name: &str) -> Result<Iso286Class, WriteError> {
     let split = name
         .find(|c: char| c.is_ascii_digit())
         .ok_or_else(refused)?;
-    Ok(Iso286Class {
+    Ok(Iso286Class::new(
         // find() returned the UTF-8 byte boundary of an ASCII digit, so both string slices are valid.
-        deviation: FundamentalDeviation::parse(&name[..split]).map_err(|_| refused())?,
-        grade: ToleranceGrade::parse(&name[split..]).map_err(|_| refused())?,
-    })
+        FundamentalDeviation::parse(&name[..split]).map_err(|_| refused())?,
+        ToleranceGrade::parse(&name[split..]).map_err(|_| refused())?,
+    ))
 }
 
 /// Signed deviations `upper`/`lower` from nominal, refused unless `upper > lower`.
@@ -3591,13 +3594,9 @@ fn part_pmi_observed(
                         py_str(l)
                     ))
                 })?;
-            compartments.push(Compartment {
-                references: vec![DatumReference {
-                    datum: pmi::DatumId(at),
-                    modifiers: Vec::new(),
-                }],
-                modifiers: Vec::new(),
-            });
+            let mut compartment = Compartment::default();
+            compartment.references = vec![DatumReference::new(pmi::DatumId(at))];
+            compartments.push(compartment);
         }
         DatumSystem::new(compartments)
             .map(Some)
@@ -3900,36 +3899,38 @@ fn part_pmi_observed(
                         dimension_tolerance(req, "planned dimension")?
                     }
                 }
+                // A tolerance this build does not know cannot be written correctly.
+                other => {
+                    return invalid(format!(
+                        "cannot write the planned dimension tolerance {other:?}"
+                    ));
+                }
             };
             observe("dimensions", p.dimensions.len(), req);
-            p.dimensions.push(Dimension {
-                kind: dimension_kind,
-                nominal: Some(nominal),
-                tolerance,
-                qualifier: None,
-                modifiers: if planned.required.reference.is_some() {
+            {
+                let mut dimension = Dimension::new(dimension_kind, tolerance);
+                dimension.nominal = Some(nominal);
+                dimension.modifiers = if planned.required.reference.is_some() {
                     vec![pmi::DimensionModifier::Reference]
                 } else {
                     vec![]
-                },
-                principle: None,
-            });
+                };
+                p.dimensions.push(dimension);
+            }
             origins.dimension(&mut p, req, under_general, f.0);
-            p.attributes.push(AttributeSet {
-                name: "specify dimension plan".into(),
-                on: Some(NoteOwner::Dimension(pmi::DimensionId(
+            p.attributes.push(crate::pmi_origin::attribute_set(
+                "specify dimension plan",
+                Some(NoteOwner::Dimension(pmi::DimensionId(
                     p.dimensions.len() - 1,
                 ))),
-                items: vec![(
+                vec![(
                     "requirement".into(),
                     AttributeValue::Text(
                         crate::dimensioning::metadata(&planned)
                             .map_err(|e| WriteError::Failed(e.to_string()))?,
                     ),
                 )],
-                description: None,
-                general_property: None,
-            });
+            ));
             if under_general {
                 general += 1;
             } else if kind == "size" {
@@ -3992,19 +3993,19 @@ fn part_pmi_observed(
                     _ => dimension_tolerance(req, &format!("size on {}", feature_name()))?,
                 };
                 observe("dimensions", p.dimensions.len(), req);
-                p.dimensions.push(Dimension {
-                    kind: DimensionKind::Size {
-                        feature,
-                        kind: SizeKind::Diameter,
-                        path: None,
-                        angle: None,
-                    },
-                    nominal: Some(mm(nominal)?),
-                    tolerance,
-                    qualifier: None,
-                    modifiers: Vec::new(),
-                    principle: None,
-                });
+                {
+                    let mut dimension = Dimension::new(
+                        DimensionKind::Size {
+                            feature,
+                            kind: SizeKind::Diameter,
+                            path: None,
+                            angle: None,
+                        },
+                        tolerance,
+                    );
+                    dimension.nominal = Some(mm(nominal)?);
+                    p.dimensions.push(dimension);
+                }
                 origins.dimension(&mut p, req, under_general, f.0);
                 if under_general {
                     general += 1;
@@ -4044,21 +4045,21 @@ fn part_pmi_observed(
                     (dimension_tolerance(req, &what)?, how)
                 };
                 observe("dimensions", p.dimensions.len(), req);
-                p.dimensions.push(Dimension {
-                    kind: DimensionKind::Location {
-                        from,
-                        to,
-                        kind: LocationKind::LinearDistance,
-                        path: None,
-                        directed: false,
-                        angle: None,
-                    },
-                    nominal: Some(mm(distance)?),
-                    tolerance,
-                    qualifier: None,
-                    modifiers: Vec::new(),
-                    principle: None,
-                });
+                {
+                    let mut dimension = Dimension::new(
+                        DimensionKind::Location {
+                            from,
+                            to,
+                            kind: LocationKind::LinearDistance,
+                            path: None,
+                            directed: false,
+                            angle: None,
+                        },
+                        tolerance,
+                    );
+                    dimension.nominal = Some(mm(distance)?);
+                    p.dimensions.push(dimension);
+                }
                 origins.dimension(&mut p, req, under_general, f.0);
                 if under_general {
                     general += 1;
@@ -4122,13 +4123,11 @@ fn part_pmi_observed(
             "note" => {
                 let words = text(req, "text")?;
                 let on = f.of(req.get("faces"), &format!("the note on {}", feature_name()))?;
-                p.attributes.push(AttributeSet {
-                    description: None,
-                    general_property: None,
-                    name: SEMANTIC_TEXT.into(),
-                    on: Some(NoteOwner::Feature(on)),
-                    items: vec![(HOLE_NOTE.into(), AttributeValue::Text(words.into()))],
-                });
+                p.attributes.push(crate::pmi_origin::attribute_set(
+                    SEMANTIC_TEXT,
+                    Some(NoteOwner::Feature(on)),
+                    vec![(HOLE_NOTE.into(), AttributeValue::Text(words.into()))],
+                ));
                 lines
                     .written
                     .push(format!("note {words} on {}", feature_name()));
@@ -4140,11 +4139,10 @@ fn part_pmi_observed(
                     Some(parameter) if face_ids(req.get("faces")).is_some() => {
                         let on = f.of(req.get("faces"), &format!("the surface finish {value}"))?;
                         observe("surface_textures", p.surface_textures.len(), req);
-                        p.surface_textures.push(SurfaceTexture {
-                            on: Some(on),
-                            material_removal: removal,
-                            parameters: vec![parameter],
-                        });
+                        let mut texture = SurfaceTexture::new(removal);
+                        texture.on = Some(on);
+                        texture.parameters = vec![parameter];
+                        p.surface_textures.push(texture);
                         lines
                             .written
                             .push(format!("surface finish {value} on faces {faces}"));
@@ -4173,30 +4171,17 @@ fn part_pmi_observed(
                 let value = number(req, "tolerance")?;
                 let mmc = truthy(req.get("mmc"));
                 observe("tolerances", p.tolerances.len(), req);
-                p.tolerances.push(GeometricTolerance {
-                    kind: tolerance_kind,
-                    target: ToleranceTarget::Feature(target),
-                    magnitude: Some(mm(value)?),
-                    zone: truthy(req.get("diametral")).then_some(Zone {
-                        form: ZoneForm::CylindricalOrCircular,
-                        projected: None,
-                        non_uniform: None,
-                        runout_angle: None,
-                        affected_plane: None,
-                        affected_plane_kind: None,
-                    }),
-                    modifiers: if mmc {
-                        vec![ToleranceModifier::MaximumMaterialRequirement]
-                    } else {
-                        Vec::new()
-                    },
-                    unit_basis: None,
-                    maximum: None,
-                    unequal: None,
-                    datums: system(req)?,
-                    auxiliary: Vec::new(),
-                    description: Some(PMI_PROVENANCE.into()),
-                });
+                let mut tolerance =
+                    GeometricTolerance::new(tolerance_kind, ToleranceTarget::Feature(target));
+                tolerance.magnitude = Some(mm(value)?);
+                tolerance.zone = truthy(req.get("diametral"))
+                    .then(|| Zone::new(ZoneForm::CylindricalOrCircular));
+                if mmc {
+                    tolerance.modifiers = vec![ToleranceModifier::MaximumMaterialRequirement];
+                }
+                tolerance.datums = system(req)?;
+                tolerance.description = Some(PMI_PROVENANCE.into());
+                p.tolerances.push(tolerance);
                 let on = if truthy(req.get("feature")) {
                     feature_name()
                 } else {
@@ -4249,11 +4234,7 @@ fn part_pmi_observed(
             .map(|m| m.id.as_str())
             .filter(|_| add);
         if stated("material", old, &name, &mut lines)? {
-            p.material = Some(Material {
-                id: name.clone(),
-                name: None,
-                density: None,
-            });
+            p.material = Some(Material::new(name.clone()));
             lines.written.push(format!("material {name}"));
         }
     }
@@ -4334,16 +4315,14 @@ fn part_pmi_observed(
                     }
                 }
                 for (i, words) in notes.into_iter().enumerate() {
-                    p.attributes.push(AttributeSet {
-                        description: None,
-                        general_property: None,
-                        name: SEMANTIC_TEXT.into(),
-                        on: None,
-                        items: vec![
+                    p.attributes.push(crate::pmi_origin::attribute_set(
+                        SEMANTIC_TEXT,
+                        None,
+                        vec![
                             ("general note".into(), AttributeValue::Text(words.into())),
                             (NOTE_INDEX.into(), AttributeValue::Integer((i + 1) as i64)),
                         ],
-                    });
+                    ));
                     lines
                         .written
                         .push(format!("general note {} {words}", i + 1));
@@ -4363,23 +4342,19 @@ fn part_pmi_observed(
                 ));
                 continue;
             };
-            p.surface_textures.push(SurfaceTexture {
-                on: None,
-                material_removal: removal,
-                parameters: vec![parameter],
-            });
+            let mut texture = SurfaceTexture::new(removal);
+            texture.parameters = vec![parameter];
+            p.surface_textures.push(texture);
         } else {
             let kind = crate::existing::PART_NOTES
                 .iter()
                 .find(|(k, _)| *k == key)
                 .map_or(name.as_str(), |(_, kind)| kind);
-            p.attributes.push(AttributeSet {
-                description: None,
-                general_property: None,
-                name: SEMANTIC_TEXT.into(),
-                on: None,
-                items: vec![(kind.to_string(), AttributeValue::Text(words.clone()))],
-            });
+            p.attributes.push(crate::pmi_origin::attribute_set(
+                SEMANTIC_TEXT,
+                None,
+                vec![(kind.to_string(), AttributeValue::Text(words.clone()))],
+            ));
         }
         lines.written.push(format!("{name} {words}"));
     }
@@ -4463,32 +4438,27 @@ fn thread(
         }
     };
     let major = length(major)?;
-    let thread = Thread {
+    let mut thread = Thread::new(
         feature,
-        partial_area: Some(feature),
-        side: if internal {
+        if internal {
             ThreadSide::Internal
         } else {
             ThreadSide::External
         },
-        major_diameter: major.clone(),
-        minor_diameter: None,
-        pitch_diameter: None,
+        major.clone(),
         // The literal 1. is a valid Decimal, independent of the STEP input.
-        number_of_threads: Ratio(Decimal::parse("1.").expect("a decimal")),
-        form: "M".into(),
-        fit_class: text(req, "class")?.into(),
-        fit_class_2: None,
-        hand: if req.get("hand").and_then(Json::as_str) == Some("LH") {
+        Ratio(Decimal::parse("1.").expect("a decimal")),
+        "M".into(),
+        text(req, "class")?.into(),
+        if req.get("hand").and_then(Json::as_str) == Some("LH") {
             Hand::Left
         } else {
             Hand::Right
         },
-        crest: None,
-        qualifier: Some(text(req, "spec")?.into()),
-        nominal_size: Some(major),
-        runout: None,
-    };
+    );
+    thread.partial_area = Some(feature);
+    thread.qualifier = Some(text(req, "spec")?.into());
+    thread.nominal_size = Some(major);
     let mut items = vec![(
         "pitch".to_string(),
         AttributeValue::Measure(mm(number(req, "pitch")?)?),
@@ -4510,13 +4480,11 @@ fn thread(
     }
     Ok((
         thread,
-        AttributeSet {
-            description: None,
-            general_property: None,
-            name: "thread manufacturing".into(),
-            on: Some(NoteOwner::Feature(feature)),
+        crate::pmi_origin::attribute_set(
+            "thread manufacturing",
+            Some(NoteOwner::Feature(feature)),
             items,
-        },
+        ),
     ))
 }
 
@@ -4615,28 +4583,22 @@ fn knurl(
         ));
     }
     let optional_length = |x: Option<f64>| x.map(length).transpose();
-    let k = pmi::Knurl {
-        feature: FeatureId(0),
-        pattern: if diamond {
+    let mut k = pmi::Knurl::new(
+        FeatureId(0),
+        if diamond {
             pmi::KnurlPattern::Diamond
         } else {
             pmi::KnurlPattern::Straight
         },
-        major_diameter: length(diameter)?,
-        nominal_diameter: length(diameter)?,
-        diametral_pitch: length(pitch)?,
-        number_of_teeth: teeth.map(pmi::Count),
-        tooth_depth: optional_length(tooth_depth)?,
-        root_fillet: optional_length(root_fillet)?,
-        helix_angle: helix_angle
-            .map(|a| {
-                Ok::<_, WriteError>(pmi::Angle {
-                    value: decimal(a)?,
-                    unit: pmi::AngleUnit::Degree,
-                })
-            })
-            .transpose()?,
-        helix_hand: None,
-    };
+        length(diameter)?,
+        length(diameter)?,
+        length(pitch)?,
+    );
+    k.number_of_teeth = teeth.map(pmi::Count);
+    k.tooth_depth = optional_length(tooth_depth)?;
+    k.root_fillet = optional_length(root_fillet)?;
+    k.helix_angle = helix_angle
+        .map(|a| Ok::<_, WriteError>(pmi::Angle::new(decimal(a)?, pmi::AngleUnit::Degree)))
+        .transpose()?;
     Ok(Ok((k, warnings)))
 }

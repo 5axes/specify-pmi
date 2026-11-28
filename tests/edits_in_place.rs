@@ -833,6 +833,7 @@ fn locations_on(p: &haecceity::pmi::PartPmi, face: usize) -> Vec<(Vec<usize>, Ve
                 ))
             }
             DimensionKind::Size { .. } => None,
+            _ => panic!("unrecognised variant"),
         })
         .collect()
 }

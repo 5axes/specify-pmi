@@ -730,7 +730,7 @@ fn alpha7_saved_answers_survive_the_schema6_upgrade() {
 }
 
 #[test]
-fn schema_three_recovers_within_centroid_tolerance_and_across_version_bump() {
+fn schema_three_recovers_across_version_bump_by_quiddity_verdict() {
     let dir = temp("schema3-tolerance");
     let given = json!({
         "part.material": "steel",
@@ -743,34 +743,47 @@ fn schema_three_recovers_within_centroid_tolerance_and_across_version_bump() {
     let base_payload = Value::Object(stored(&raw).remove(&0).unwrap());
     assert_eq!(base_payload["schema"], json!(3));
 
-    for version in [
-        quiddity::correspondence::FINGERPRINT_VERSION,
-        "quiddity-rust/fingerprint/4",
-    ] {
-        let mut payload = base_payload.clone();
-        payload["geometry"]["fingerprint_version"] = json!(version);
-        let x = payload["geometry"]["faces"][0]["centroid"][0]
-            .as_f64()
-            .unwrap();
-        // Shift centroid by 0.005 mm (within 0.01 mm recovery tolerance).
-        payload["geometry"]["faces"][0]["centroid"][0] = json!(x + 0.005);
-        let path = dir.join(format!("tol-{}.step", version.replace('/', "_")));
-        std::fs::write(&path, with_payload_bytes(&raw, &payload)).unwrap();
-        let loaded = load(&path, None).unwrap();
-        assert_eq!(answers_for(&loaded).unwrap().as_ref(), Some(&expected));
-        let (a, warnings) = specify_pmi::api::analyse_reporting(&loaded).unwrap();
-        assert_eq!(a["resume"]["answers"], json!(expected));
-        assert!(a.get("resume_warning").is_none());
-        assert!(warnings.is_empty(), "{warnings:?}");
-        let review = specify_pmi::api::review(&a, &expected).unwrap();
-        assert!(
-            !review["problems"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p["code"] == "saved_answers_not_reused")
-        );
+    // The same part, its fingerprints labelled as an earlier format's: quiddity reads them and
+    // rules the part unchanged (a face's centroid moving a hair between versions is no change).
+    let mut payload = base_payload.clone();
+    payload["geometry"]["fingerprint_version"] = json!("quiddity-rust/fingerprint/4");
+    let x = payload["geometry"]["faces"][0]["centroid"][0]
+        .as_f64()
+        .unwrap();
+    payload["geometry"]["faces"][0]["centroid"][0] = json!(x + 0.005);
+    let path = dir.join("tol-fingerprint_4.step");
+    std::fs::write(&path, with_payload_bytes(&raw, &payload)).unwrap();
+    let loaded = load(&path, None).unwrap();
+    assert_eq!(answers_for(&loaded).unwrap().as_ref(), Some(&expected));
+    let (a, warnings) = specify_pmi::api::analyse_reporting(&loaded).unwrap();
+    assert_eq!(a["resume"]["answers"], json!(expected));
+    assert!(a.get("resume_warning").is_none());
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// Specify #271: cgb217's fingerprints as quiddity 0.5.5 wrote them (/4), against this
+/// quiddity's (/5) of the same file, are an unchanged part: its saved answers rebind.
+#[test]
+fn cgb217_fingerprint_4_is_unchanged_against_the_current_fingerprints() {
+    let Some(corpus) = common::corpus_dir() else {
+        return;
+    };
+    let path = corpus.join("cadgenbench_inputs/cgb217.step.gz");
+    if !path.is_file() {
+        return;
     }
+    let loaded = load(&path, None).unwrap();
+    let old =
+        common::read_json_gz(&common::fixtures().join("resume_fp4/cgb217.fingerprint4.json.gz"));
+    let corr = quiddity::correspondence::correspond(
+        &serde_json::from_value(old.clone()).unwrap(),
+        &loaded.recognition().fingerprints,
+    )
+    .unwrap();
+    assert_eq!(corr.verdict, quiddity::correspondence::Verdict::Unchanged);
+    let mut evidence = resume::evidence(&loaded).unwrap();
+    evidence["geometry"] = old;
+    assert!(resume::evidence_matches(&loaded, &evidence).unwrap());
 }
 
 #[test]
@@ -833,13 +846,13 @@ fn real_part_change_is_rejected_and_reported_across_api_cli_and_mcp() {
     let raw = std::fs::read(&out).unwrap();
     let base_payload = Value::Object(stored(&raw).remove(&0).unwrap());
 
-    // 1. Centroid moved beyond 0.01 mm tolerance (0.05 mm) -> rejected and reported.
+    // 1. One face's centroid moved 5 mm (a real change of that face, not a rigid move of the
+    // whole part, which quiddity calls unchanged) -> rejected and reported.
     let mut moved = base_payload.clone();
     let x = moved["geometry"]["faces"][0]["centroid"][0]
         .as_f64()
         .unwrap();
-    moved["geometry"]["faces"][0]["centroid"][0] = json!(x + 0.05);
-    moved["geometry"]["fingerprint_version"] = json!("quiddity-rust/fingerprint/4");
+    moved["geometry"]["faces"][0]["centroid"][0] = json!(x + 5.0);
 
     // 2. Hole radius changed with identical centroid -> rejected and reported.
     let mut resized = base_payload.clone();
@@ -877,7 +890,7 @@ fn real_part_change_is_rejected_and_reported_across_api_cli_and_mcp() {
     };
 
     let mut cases = vec![
-        ("centroid-moved.step", with_payload_bytes(&raw, &moved)),
+        ("face-moved.step", with_payload_bytes(&raw, &moved)),
         ("radius-resized.step", with_payload_bytes(&raw, &resized)),
         ("plate-thickened.step", new_written),
     ];
@@ -1092,10 +1105,8 @@ fn flip_face_grooves_end_for_end(bytes: &[u8]) -> Vec<u8> {
 fn embed_payload_bytes(loaded: &specify_pmi::part::LoadedPart, payload: &Value) -> Vec<u8> {
     use haecceity::p21::Document;
     let doc = Document::parse(loaded.bytes.to_vec()).unwrap();
-    let model = haecceity::pmi::PartPmi {
-        attributes: vec![resume::attribute_set(payload)],
-        ..Default::default()
-    };
+    let mut model = haecceity::pmi::PartPmi::default();
+    model.attributes = vec![resume::attribute_set(payload)];
     let (edit, _) = haecceity::pmi::write(
         &doc,
         std::slice::from_ref(&loaded.definition),
@@ -1578,6 +1589,60 @@ fn part_answers_stand_when_face_answers_are_held_back_and_a_later_edit_keeps_bot
         warnings.iter().any(|w| w.contains("datum.A")),
         "{warnings:?}"
     );
+}
+
+/// quiddity's far_steps gives some holes a longer `family:faces` id (CTC-02's e2 hole
+/// `holes:98.99.101.102` becomes `holes:98.99.101.102.374.375`). An answer stored on the old id
+/// must follow the hole through correspondence, not be dropped or left unresolved.
+#[test]
+fn an_answer_stored_on_a_hole_follows_its_far_steps_id_change() {
+    let path = common::fixtures().join("resume_alpha7/ctc02_ap242.step.gz");
+    let meta: Value = serde_json::from_slice(
+        &std::fs::read(common::fixtures().join("resume_alpha7/ctc02_ap242.json")).unwrap(),
+    )
+    .unwrap();
+    let old = "hole.function:holes:98.99.101.102";
+    assert_eq!(meta["answers"][old], "general");
+    let loaded = load(&path, None).unwrap();
+    let (analysis, _) = specify_pmi::api::analyse_reporting(&loaded).unwrap();
+    let new_id = "holes:98.99.101.102.374.375";
+    assert!(
+        analysis["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["id"] == new_id),
+        "the e2 hole has the far_steps id"
+    );
+    let resumed = &analysis["resume"];
+    let new = format!("hole.function:{new_id}");
+    let unresolved = resumed["unresolved"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !unresolved.iter().any(|u| u["id"] == old),
+        "left unresolved: {unresolved:?}"
+    );
+    let applied = resumed["answers"].as_object().unwrap();
+    // The correspondence moved the answer to the hole's new id.
+    let migrated = resumed["migrated"].as_array().unwrap();
+    assert!(
+        migrated
+            .iter()
+            .any(|pair| pair[0] == old && pair[1] == new.as_str()),
+        "not rebound to {new}; migrated: {migrated:?}"
+    );
+    // ADR P11: an answer that writes PMI is the file's to state, so it is not in `answers`
+    // (`hole.function` = general is one); when it is stored it must be on the new id only.
+    let stored = specify_pmi::feature_table::storable(&Map::from_iter([(
+        old.to_string(),
+        Value::from("general"),
+    )]));
+    if !stored.is_empty() {
+        assert_eq!(applied.get(&new), Some(&Value::from("general")));
+    }
+    assert!(!applied.contains_key(old));
 }
 
 // R9: answers saved under a schema newer than this version reads are not silently dropped.

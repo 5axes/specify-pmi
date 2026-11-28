@@ -254,6 +254,8 @@ pub(super) fn combined(
                 Source::Attribute(i) => ("attributes", i),
                 Source::Note(i) => ("notes", i),
                 Source::Material => return None,
+                // A note source this build does not know cannot be placed on an item.
+                _ => return None,
             };
             Some(display.ids[collection][index].as_str())
         })

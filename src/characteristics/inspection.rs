@@ -214,7 +214,8 @@ pub(super) fn order(loaded: &LoadedPart, p: &PartPmi, items: &[Item]) -> Vec<usi
                 Some(DimensionKind::Size { .. }) => 0,
                 Some(DimensionKind::Location { .. }) => 1,
                 None if item.key.kind == "geometric_tolerance" => 2,
-                None => 3,
+                // A kind this build does not know ranks with the unclassified.
+                Some(_) | None => 3,
             };
             let Some(b) = Box3::of(loaded, &item.key.faces) else {
                 return (2, "", 0, 0.0, 0.0, rank);

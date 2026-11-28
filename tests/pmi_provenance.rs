@@ -333,13 +333,9 @@ fn dimensions_tolerances_and_caller_attributes_are_marked() {
         .unwrap()
         .clone();
     let intent = rules::apply_with_defaults(&analysis, &given, true).unwrap();
-    let extra = pmi::AttributeSet {
-        name: "editor metadata".into(),
-        on: None,
-        items: vec![("literal".into(), AttributeValue::Text("unchanged".into()))],
-        description: None,
-        general_property: None,
-    };
+    let mut extra = pmi::AttributeSet::default();
+    extra.name = "editor metadata".into();
+    extra.items = vec![("literal".into(), AttributeValue::Text("unchanged".into()))];
     let (bytes, _) = writer::write_bytes_with(&loaded, &intent, None, &[extra]).unwrap();
     let pmi = all_owned(&bytes);
     assert!(!pmi.dimensions.is_empty());
@@ -422,14 +418,8 @@ fn writing_an_identical_imported_material_does_not_claim_its_authorship() {
     let loaded = part::load(&common::fixtures().join("parts/plate.step"), None).unwrap();
     let doc = Document::parse(loaded.bytes.to_vec()).unwrap();
     let defs = read_part_definitions(&loaded.bytes).unwrap();
-    let foreign = pmi::PartPmi {
-        material: Some(pmi::Material {
-            id: "brass".into(),
-            name: None,
-            density: None,
-        }),
-        ..Default::default()
-    };
+    let mut foreign = pmi::PartPmi::default();
+    foreign.material = Some(pmi::Material::new("brass".into()));
     let (edit, _) = pmi::write(
         &doc,
         &defs,

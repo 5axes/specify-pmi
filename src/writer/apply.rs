@@ -623,6 +623,8 @@ fn features_of(p: &PartPmi, (collection, i): (&str, usize)) -> Vec<usize> {
         "dimensions" => match &p.dimensions[i].kind {
             DimensionKind::Size { feature: f, .. } => vec![feature(*f)],
             DimensionKind::Location { from, to, .. } => vec![feature(*from), feature(*to)],
+            // A kind this build does not know names no feature here, so none is freed with it.
+            _ => vec![],
         },
         "tolerances" => match &p.tolerances[i].target {
             ToleranceTarget::Feature(f) => vec![feature(*f)],
@@ -630,6 +632,8 @@ fn features_of(p: &PartPmi, (collection, i): (&str, usize)) -> Vec<usize> {
                 relating, related, ..
             } => vec![feature(*relating), feature(*related)],
             ToleranceTarget::Dimension(_) | ToleranceTarget::WholePart => vec![],
+            // Likewise for a target this build does not know.
+            _ => vec![],
         },
         "datums" => p.datums[i].feature().map(feature).into_iter().collect(),
         "threads" => vec![feature(p.threads[i].feature)],
@@ -2587,17 +2591,11 @@ pub(crate) fn add_materials(
     let items: Vec<(haecceity::pmi::PartId, PartPmi)> = materials
         .iter()
         .map(|(k, material)| {
-            (
-                haecceity::pmi::PartId(*k),
-                PartPmi {
-                    material: Some(haecceity::pmi::Material {
-                        id: material.clone(),
-                        name: None,
-                        density: None,
-                    }),
-                    ..PartPmi::default()
-                },
-            )
+            (haecceity::pmi::PartId(*k), {
+                let mut part = PartPmi::default();
+                part.material = Some(haecceity::pmi::Material::new(material.clone()));
+                part
+            })
         })
         .collect();
     let modes: Vec<Mode> = materials

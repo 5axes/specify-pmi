@@ -346,7 +346,8 @@ impl<'a> FaceCheck<'a> {
                         .min(geom::dist(mesh.points[vertex], e.end))
                         <= tolerance
             }
-            None => false,
+            // No label, or a kind of boundary point this build does not know: not on the edge.
+            Some(_) | None => false,
         };
         // Each entry is an emitted index-boundary, not a proxy polyline.
         let mut segments = Vec::new();

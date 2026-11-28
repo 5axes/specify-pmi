@@ -317,32 +317,23 @@ fn unchanged_complex_and_resume_pairs_have_no_pmi_changes() {
 
 fn foreign_flatness(part: &part::LoadedPart, faces: &[usize], value: &str) -> part::LoadedPart {
     use haecceity::pmi::*;
-    let model = PartPmi {
-        features: vec![Feature::Items(
-            faces
-                .iter()
-                .copied()
-                .map(|n| Anchor::Face(FaceIndex(n)))
-                .collect(),
-        )],
-        tolerances: vec![GeometricTolerance {
-            kind: ToleranceKind::Flatness,
-            target: ToleranceTarget::Feature(FeatureId(0)),
-            magnitude: Some(Value::length(
-                Decimal::parse(value).unwrap(),
-                LengthUnit::Millimetre,
-            )),
-            zone: None,
-            modifiers: vec![],
-            unit_basis: None,
-            maximum: None,
-            unequal: None,
-            datums: None,
-            auxiliary: vec![],
-            description: None,
-        }],
-        ..PartPmi::default()
-    };
+    let mut tolerance = GeometricTolerance::new(
+        ToleranceKind::Flatness,
+        ToleranceTarget::Feature(FeatureId(0)),
+    );
+    tolerance.magnitude = Some(Value::length(
+        Decimal::parse(value).unwrap(),
+        LengthUnit::Millimetre,
+    ));
+    let mut model = PartPmi::default();
+    model.features = vec![Feature::Items(
+        faces
+            .iter()
+            .copied()
+            .map(|n| Anchor::Face(FaceIndex(n)))
+            .collect(),
+    )];
+    model.tolerances = vec![tolerance];
     foreign_model(part, model)
 }
 
@@ -403,28 +394,27 @@ fn a_fit_class_hidden_by_equal_stated_limits_is_still_changed() {
     use haecceity::pmi::*;
     let bare = load("parts/plate.step");
     let length = |s| Value::length(Decimal::parse(s).unwrap(), LengthUnit::Millimetre);
-    let model = |grade| PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(9))])],
-        dimensions: vec![Dimension {
-            kind: DimensionKind::Size {
+    let model = |grade| {
+        let mut dimension = Dimension::new(
+            DimensionKind::Size {
                 feature: FeatureId(0),
                 kind: SizeKind::Diameter,
                 path: None,
                 angle: None,
             },
-            nominal: Some(length("8.0")),
-            tolerance: DimTolerance::Fit {
-                class: Iso286Class {
-                    deviation: FundamentalDeviation::parse("H").unwrap(),
-                    grade: ToleranceGrade::parse(grade).unwrap(),
-                },
+            DimTolerance::Fit {
+                class: Iso286Class::new(
+                    FundamentalDeviation::parse("H").unwrap(),
+                    ToleranceGrade::parse(grade).unwrap(),
+                ),
                 limits: Some(Bounds::new(length("8.02"), length("8.0")).unwrap()),
             },
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        }],
-        ..PartPmi::default()
+        );
+        dimension.nominal = Some(length("8.0"));
+        let mut part = PartPmi::default();
+        part.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(9))])];
+        part.dimensions = vec![dimension];
+        part
     };
     let old = foreign_model(&bare, model("7"));
     let new = foreign_model(&bare, model("8"));
@@ -772,16 +762,15 @@ fn compared_scenes_are_opt_in_and_are_each_file_s_own_pmi() {
 fn semantic_only_attributes_have_both_sides_mesh_face_anchors() {
     use haecceity::pmi::*;
     let bare = load("parts/plate.step");
-    let model = |text: &str| PartPmi {
-        features: vec![Feature::Items(vec![Anchor::Face(FaceIndex(9))])],
-        attributes: vec![AttributeSet {
-            name: "inspection method".into(),
-            on: Some(NoteOwner::Feature(FeatureId(0))),
-            items: vec![("method".into(), AttributeValue::Text(text.into()))],
-            description: None,
-            general_property: None,
-        }],
-        ..PartPmi::default()
+    let model = |text: &str| {
+        let mut set = AttributeSet::default();
+        set.name = "inspection method".into();
+        set.on = Some(NoteOwner::Feature(FeatureId(0)));
+        set.items = vec![("method".into(), AttributeValue::Text(text.into()))];
+        let mut part = PartPmi::default();
+        part.features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(9))])];
+        part.attributes = vec![set];
+        part
     };
     let old = foreign_model(&bare, model("CMM"));
     let new = foreign_model(&bare, model("gauge"));

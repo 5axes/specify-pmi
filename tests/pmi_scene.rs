@@ -846,13 +846,10 @@ fn feature_owned_manufacturing_attributes_inherit_the_thread_or_knurl_question()
             .iter()
             .position(|row| row["id"] == *owner)
             .unwrap();
-        let extra = AttributeSet {
-            name: name.into(),
-            description: None,
-            general_property: None,
-            on: Some(NoteOwner::Feature(FeatureId(feature))),
-            items: vec![("process".into(), AttributeValue::Text("Controlled".into()))],
-        };
+        let mut extra = AttributeSet::default();
+        extra.name = name.into();
+        extra.on = Some(NoteOwner::Feature(FeatureId(feature)));
+        extra.items = vec![("process".into(), AttributeValue::Text("Controlled".into()))];
         let bytes = writer::write_bytes_with(
             &loaded,
             &api::preview(&analysis, &answers).unwrap(),

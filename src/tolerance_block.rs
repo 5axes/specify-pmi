@@ -349,19 +349,19 @@ impl Block {
                 } => {
                     let digits = Decimal::parse(&places.to_string()).map_err(|e| e.0)?;
                     let stated = places_line(*places, None, tolerance, inch, "");
-                    cells.push(ToleranceCell {
-                        items: vec![
-                            (
-                                "significant number of digits".into(),
-                                CellValue::Count(digits),
-                            ),
-                            (
-                                "plus minus tolerance value".into(),
-                                CellValue::Value(Value::length(tolerance.clone(), unit.clone())),
-                            ),
-                            ("cell description".into(), CellValue::Text(stated)),
-                        ],
-                    });
+                    let mut cell = ToleranceCell::default();
+                    cell.items = vec![
+                        (
+                            "significant number of digits".into(),
+                            CellValue::Count(digits),
+                        ),
+                        (
+                            "plus minus tolerance value".into(),
+                            CellValue::Value(Value::length(tolerance.clone(), unit.clone())),
+                        ),
+                        ("cell description".into(), CellValue::Text(stated)),
+                    ];
+                    cells.push(cell);
                 }
                 Line::Fraction(t) if !inch => note.push(format!("{t} {}", unit_name(&unit))),
                 Line::Fraction(t) => note.push(t.clone()),
@@ -390,6 +390,8 @@ fn unit_name(u: &LengthUnit) -> String {
         LengthUnit::Inch => "in".into(),
         LengthUnit::Foot => "ft".into(),
         LengthUnit::Other { name, .. } => name.clone(),
+        // A unit this build does not know is shown as such, never as a known one.
+        _ => "(unrecognised unit)".into(),
     }
 }
 
@@ -441,7 +443,9 @@ fn value_text(v: &Value, file_unit: &LengthUnit, inch_implied: bool) -> String {
             AngleUnit::Degree => format!("{}°", a.value.as_str()),
             AngleUnit::Radian => format!("{} rad", a.value.as_str()),
             AngleUnit::Other { name, .. } => format!("{} {name}", a.value.as_str()),
+            _ => format!("{} (unrecognised unit)", a.value.as_str()),
         },
+        _ => "(unrecognised quantity)".into(),
     }
 }
 
@@ -522,6 +526,7 @@ fn items_text(cell: &ToleranceCell, file_unit: &LengthUnit) -> String {
             CellValue::Value(v) => format!("{name} {}", value_text(v, file_unit, false)),
             CellValue::Count(d) => format!("{name} {}", d.as_str()),
             CellValue::Text(t) => format!("{name} {t}"),
+            _ => format!("{name} (unrecognised value)"),
         })
         .collect::<Vec<_>>()
         .join(", ")
