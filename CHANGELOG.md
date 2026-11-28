@@ -6,6 +6,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A hole's location left "general" in an edit list wrote none of its general dimensions.** Regression
+  from the waiting-answers change: `hole.location:<feature> = "general"` was decided but no longer
+  counted as that location's answer, so the location dimensions it owns (a hole's distances from the
+  datums, a shared offset, a pattern's pitches) stayed unapproved and were not written. The answer now
+  approves them, written under the general tolerance, and still writes no ± of its own.
 - **A hole's location left to the general tolerance saves.** `hole.location:<feature> = "general"` (the
   question's default under `part.locating` "± dimensions", so what the editor's accept-defaults sends) was
   refused by `edit` and `write` as writing no requirement. It is now a decided answer, like a size left to

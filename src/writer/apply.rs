@@ -1128,7 +1128,20 @@ pub(crate) fn planned_intent(
             ))
         })
         .collect();
+    // A hole's location left "general" is that location's answer: it approves the location
+    // dimensions the hole owns, written under the general tolerance, and writes no ± of its own.
+    let questions = crate::rules::questions(&analysis_clean, &answers).unwrap_or_default();
+    let location_owners = crate::rules::general_rows::Owners::new(&questions);
     let dimension_owners = |r: &Map<String, Json>| -> Option<Vec<&String>> {
+        if r.get("kind").and_then(Json::as_str) == Some("location") {
+            return Some(
+                location_owners
+                    .of(r)
+                    .filter_map(|id| choices.get_key_value(id).map(|(id, _)| id))
+                    .filter(|id| crate::feature_table::is_general_location(id, &choices[*id]))
+                    .collect(),
+            );
+        }
         let plan: Option<crate::dimensioning::Planned> = r
             .get("planner")
             .and_then(|p| serde_json::from_value(p.clone()).ok());
@@ -2017,11 +2030,22 @@ fn applied_pmi(
                 planned.remove(id);
             }
         }
+        // The locations this list leaves general approve their dimensions, though they are
+        // decided rather than given.
+        let mut approving = choices.clone();
+        approving.extend(
+            stored
+                .iter()
+                .filter(|(id, _)| !list.clear.contains(*id))
+                .chain(none.iter())
+                .filter(|(id, value)| crate::feature_table::is_general_location(id, value))
+                .map(|(id, v)| (id.clone(), v.clone())),
+        );
         let (mut intent, general_approvals) = planned_intent(
             &analysis_clean,
             &table,
             &planned,
-            &choices,
+            &approving,
             !list.change.is_empty(),
         )
         .map_err(whole)?;

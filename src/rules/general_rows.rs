@@ -20,10 +20,10 @@ fn kind(row: &Dimension) -> &str {
     row.get("kind").and_then(Value::as_str).unwrap_or_default()
 }
 
-pub(super) struct Owners<'a>(Vec<(&'static str, &'a str, BTreeSet<i64>)>);
+pub(crate) struct Owners<'a>(Vec<(&'static str, &'a str, BTreeSet<i64>)>);
 
 impl<'a> Owners<'a> {
-    pub(super) fn new(qs: &'a [Question]) -> Self {
+    pub(crate) fn new(qs: &'a [Question]) -> Self {
         Self(
             qs.iter()
                 .filter_map(|q| {
@@ -40,7 +40,7 @@ impl<'a> Owners<'a> {
         )
     }
 
-    pub(super) fn of(&self, row: &Dimension) -> impl Iterator<Item = &'a str> {
+    pub(crate) fn of(&self, row: &Dimension) -> impl Iterator<Item = &'a str> {
         let kind = kind(row);
         let on: BTreeSet<_> = face_ids(row, "faces")
             .chain(face_ids(row, "reference").filter(|_| kind == "location"))
