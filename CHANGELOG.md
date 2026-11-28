@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **`useSpecifyHost` for a host that lists the general dimensions and shows a save's waiting answers**: the hook returns
+  `externalAnswers` / `externalReview` (`null` until the feature table is read) and `ready`; `reviewProps.waiting` is the
+  last save's waiting entries, and `SpecifyHost` keeps them held after the save (a `saveVia` returns its `report`);
+  `statedRows` and `forScreens` take `{ generalDimensions: true }`, `forEngine` takes `{ keep }` for ids it would strip.
 - **An answer the file already states is no edit, so composing over a file Specify wrote is idempotent**: the engine's
   edit check (and `edit`) now treats a `change` whose value restates what the row states (a datum's faces, a hole's
   `tapped:M5` for the file's thread note, a position's magnitude) as unchanged, as it already did a `fill`; a decided

@@ -185,6 +185,12 @@ export class SpecifyHost {
     this.file = file;
   }
 
+  /** The file's table as read now (the host's supplied one, or the one this read), or null before it is. */
+  currentRead(): HostRead | null {
+    this.sync();
+    return this.readOf(this.file);
+  }
+
   private readOf(file: EngineFile | null): HostRead | null {
     const supplied = this.options.read;
     if (supplied && sameFile(supplied.file, file ?? undefined)) return supplied;

@@ -16,6 +16,7 @@ import { composeEditList } from '../src/specify/host/compose.ts';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { useSpecifyHost } from '../src/specify/host/use-specify-host.ts';
+import { forEngine, forScreens, statedRows } from '../src/specify/edits/adapter.ts';
 import { PendingEdits } from '../src/specify/edits/pending.ts';
 
 const { modulePath, wasmPath } = requireEngine();
@@ -359,6 +360,9 @@ test('the hook renders: no props until the table is read, with its first snapsho
   const Probe = () => { seen = useSpecifyHost({ client, file: file('plate.step', plate), answers: {} }); return null; };
   renderToString(createElement(Probe));
   assert.equal(seen.reviewProps, null);
+  assert.equal(seen.externalAnswers, null, 'null, not an empty object, until the table is read');
+  assert.equal(seen.externalReview, null);
+  assert.equal(seen.ready, false);
   assert.equal(seen.saving, false);
   assert.equal(seen.pending.size, 0);
   assert.equal(typeof seen.save, 'function');
@@ -382,3 +386,39 @@ for (const name of ['spindle', 'spindle_pmi_before', '19-spindle-semantic-links-
     }
   });
 }
+
+test('general dimensions: stated rows and the review include them on request, and forEngine keeps the ids it is told to', () => {
+  const q = (id) => ({ id, prompt: id, kind: 'text' });
+  const table = { rows: [
+    { id: 'length:planes:1-9', state: 'stated', value: '±0.1' },
+    { id: 'part.material', state: 'stated', value: 'Steel' },
+  ] };
+  const bare = [q('length:planes:1-9'), q('part.material')];
+  const review = { questions: [q('length:planes:1-9'), q('location:holes:3'), q('part.material'), q('part.notes')], open: ['length:planes:1-9', 'location:holes:3', 'part.notes'], intent: {}, problems: [] };
+  const plain = statedRows(table, bare);
+  assert.deepEqual([...plain.ids], ['part.material'], 'by default a general dimension is no stated row');
+  assert.deepEqual(forScreens(review, plain).questions.map((x) => x.id), ['part.notes', 'part.material']);
+  const withDims = statedRows(table, bare, undefined, { generalDimensions: true });
+  assert.deepEqual([...withDims.ids].sort(), ['length:planes:1-9', 'part.material']);
+  const shown = forScreens(review, withDims, { generalDimensions: true });
+  assert.deepEqual(shown.questions.map((x) => x.id), ['location:holes:3', 'part.notes', 'length:planes:1-9', 'part.material']);
+  assert.deepEqual(shown.open, ['location:holes:3', 'part.notes']);
+  const answers = { 'part.material': 'Steel', 'length:planes:1-9': '±0.1', 'part.notes': 'x' };
+  assert.deepEqual(Object.keys(forEngine(answers, withDims)), ['part.notes'], 'stated rows are stripped');
+  assert.deepEqual(Object.keys(forEngine(answers, withDims, { keep: ['length:planes:1-9'] })), ['length:planes:1-9', 'part.notes']);
+  assert.deepEqual(Object.keys(forEngine(answers, withDims, { keep: new Set(['part.material']) })), ['part.material', 'part.notes']);
+});
+
+test('an answer the save reports as waiting stays held after the save, and the props carry it as `waiting`', async () => {
+  const waiting = [{ entry: 'fill["part.notes"]', id: 'part.notes', waits_for: ['part.general_tolerance'], message: 'waits' }];
+  const host = await hostOn(file('plate.step', plate), { saveVia: async (edits, f) => {
+    const written = await client.edit(f, { edits: { fill: { 'part.material': 'Brass' } } });
+    return { written: true, report: { ...written.report, waiting } };
+  } });
+  host.setPending(host.pendingEdits()
+    .with({ kind: 'fill', id: 'part.material', name: 'Material', value: 'Brass', text: 'Brass' })
+    .with({ kind: 'fill', id: 'part.notes', name: 'Notes', value: 'x', text: 'x' }));
+  assert.equal((await host.save()).written, true);
+  assert.deepEqual(host.pendingEdits().values().map((e) => e.id), ['part.notes'], 'the written edit goes, the waiting one stays');
+  assert.deepEqual(host.reviewProps().waiting, [{ part: 0, id: 'part.notes', waits_for: ['part.general_tolerance'], message: 'waits' }]);
+});

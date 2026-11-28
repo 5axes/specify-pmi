@@ -250,9 +250,17 @@ rebases them on what a save wrote (an answer given while Save ran is rebuilt aga
 each answer as it is given calls `answered(part, id, value, { read })` instead of passing `answers`; `discard()` drops
 every held edit.
 
+The hook also returns `externalAnswers` and `externalReview` (SpecifyReview's props of those names: the host's answers,
+and the engine's review of the file under them as the screens show it), both `null` until the file's feature table is
+read (and the review made), and `ready: boolean`, true when they and `reviewProps` are all set. `reviewProps.waiting`
+is the last save's answers that wait on another answer (SpecifyReview's `waiting`); they stay held after the save. For
+the general dimensions: `statedRows(table, bare, analysis, { generalDimensions: true })` and
+`forScreens(review, stated, { generalDimensions: true })` include their rows and questions, and
+`forEngine(answers, stated, { keep: ids })` keeps the listed ids that it would strip as stated rows.
+
 Options: `saveVia(edits, file)` sends the edits (a list, or a list per part when `several`) through the host's own
 transport (an HTTP session) instead of the worker, and may return `{ written: true, file, read, review }` for the part
-it reopened; `payload` is stored beside `project`; `bom: false` writes `bom.*` answers even when the file's table has no
+it reopened (and its write `report`, whose `waiting` entries stay held); `payload` is stored beside `project`; `bom: false` writes `bom.*` answers even when the file's table has no
 `bom.*` rows (otherwise they are left out). `save()` resolves to the outcome (`Edited`, `EditRefused`), or `null` when
 there is nothing to write.
 

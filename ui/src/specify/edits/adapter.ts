@@ -43,11 +43,13 @@ function statedText(row: TableRow, q: PmiQuestion | undefined, analysis?: PmiAna
   return own.length ? labelStated(own.join(' · '), analysis?.existing ?? []) : answerText(row.value, q);
 }
 
-/** The stated rows of ``table``, with their questions from ``bare`` (the bare part's questions). */
-export function statedRows(table: FeatureTable, bare: readonly PmiQuestion[], analysis?: PmiAnalysis): StatedRows {
+/** The stated rows of ``table``, with their questions from ``bare`` (the bare part's questions).
+ * ``generalDimensions``: the general dimensions' rows (``length:``, ``location:``) are stated rows too, as a host that
+ * lists them wants; by default they are covered by the general tolerance and left out. */
+export function statedRows(table: FeatureTable, bare: readonly PmiQuestion[], analysis?: PmiAnalysis, options: { generalDimensions?: boolean } = {}): StatedRows {
   // What the file states, and what it has decided none needed (a stored decision is an item too:
   // its pencil gives it a value, its bin takes the decision back).
-  const rows = table.rows.filter((r) => (r.state === 'stated' || r.state === 'decided_none') && !r.id.startsWith('bom.') && !isDimensionQuestion(r.id));
+  const rows = table.rows.filter((r) => (r.state === 'stated' || r.state === 'decided_none') && !r.id.startsWith('bom.') && (options.generalDimensions || !isDimensionQuestion(r.id)));
   const byId = new Map(bare.map((q) => [q.id, q]));
   const questions = rows.flatMap((r) => byId.get(r.id) ?? []);
   const asked = new Set(questions.map((q) => q.id));
@@ -68,20 +70,23 @@ export function asEngineTakes(answers: PmiAnswers): PmiAnswers {
   return { ...answers, 'part.notes': notes.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) };
 }
 
-/** ``answers`` as the engine's review takes them: without the stated rows' values. */
-export function forEngine(answers: PmiAnswers, stated: StatedRows): PmiAnswers {
-  return Object.fromEntries(Object.entries(answers).filter(([id]) => !stated.ids.has(id)));
+/** ``answers`` as the engine's review takes them: without the stated rows' values. ``keep``: ids to keep although
+ * their row is stated (an answer a host wants the engine to see, such as a general dimension's). */
+export function forEngine(answers: PmiAnswers, stated: StatedRows, options: { keep?: Iterable<string> } = {}): PmiAnswers {
+  const keep = new Set(options.keep ?? []);
+  return Object.fromEntries(Object.entries(answers).filter(([id]) => keep.has(id) || !stated.ids.has(id)));
 }
 
-/** The engine's ``review`` as the screens show it: no general-dimension questions; the stated rows'
- * questions in their place among the rest. */
-export function forScreens(review: IntentReview, stated: StatedRows): IntentReview {
+/** The engine's ``review`` as the screens show it: no general-dimension questions (unless ``generalDimensions``,
+ * with ``statedRows`` given the same option); the stated rows' questions in their place among the rest. */
+export function forScreens(review: IntentReview, stated: StatedRows, options: { generalDimensions?: boolean } = {}): IntentReview {
   const own = new Set(stated.questions.map((q) => q.id));
-  const shown = review.questions.filter((q) => !isDimensionQuestion(q.id) && !own.has(q.id));
+  const hidden = (id: string) => !options.generalDimensions && isDimensionQuestion(id);
+  const shown = review.questions.filter((q) => !hidden(q.id) && !own.has(q.id));
   return {
     ...review,
     questions: [...shown, ...stated.questions],
-    open: review.open.filter((id) => !isDimensionQuestion(id) && !own.has(id)),
+    open: review.open.filter((id) => !hidden(id) && !own.has(id)),
   };
 }
 
