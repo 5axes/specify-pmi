@@ -207,6 +207,12 @@ export function createCadView(
     pinning: false, studioTool: false, zscaleTool: false, explodeTool: false,
     measureTools: true, selectTool: true, zebraTool: true, externalMeasurementBackend: false,
   });
+  // Without three-cad-viewer's stylesheet its tree is unstyled (not a flex column, no scroll box), so
+  // its rows get no height and none is drawn: say so, rather than leave an empty tree to be debugged.
+  const treeBox = container.querySelector('.tcv_cad_tree');
+  if (treeBox && getComputedStyle(treeBox).display !== 'flex') {
+    console.error("createCadView: three-cad-viewer's stylesheet is not loaded, so its tree draws no rows. Import 'three-cad-viewer/css' (or '@draftwright/specify-ui/style.css') in the host.");
+  }
   // Lit softly enough that a face's colour still reads.
   const options = { target: box.getCenter(new THREE.Vector3()).toArray(), up: 'Z' as const, control };
   const viewer: Viewer = new Viewer(display, options, change => {

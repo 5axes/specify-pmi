@@ -13,6 +13,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   rows on screen, and only when told to, so a view made in a hidden tab (zero size) stayed empty when shown. The view
   now redraws the tree after each resize, when its tree box changes size and when its first frame is set up, and no longer folds the tools panel for
   a container that has no width yet.
+- **`createCadView` says when three-cad-viewer's stylesheet is missing**: a host of `@draftwright/specify-ui/view` alone
+  (which does not load it) got an unstyled tree: no flex column or scroll box, rows with no height, so one empty
+  `/Part` node and no `.tv-node-label`. It now logs a `console.error` naming the fix: import `three-cad-viewer/css`
+  (or `@draftwright/specify-ui/style.css`) in the host.
 - **`WorkerClient.acceptDefaults(file, answers)`** returns `answers` with Specify's defaults accepted for the file
   (the worker's `accept-defaults` op, the engine's free `acceptDefaults` on its analysis); a host saves them with
   `edit(file, { edits: accepted })`. Reads only.
