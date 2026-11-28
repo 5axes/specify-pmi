@@ -18,7 +18,7 @@ class WorkspacePinTests(unittest.TestCase):
     def test_release_and_wasm_use_the_reviewed_kernel(self):
         local = kernel.pins(kernel.tomllib.loads((kernel.ROOT / "Cargo.toml").read_text()))
         self.assertEqual(set(local.values()), {kernel.REQUIRED_PIN})
-        self.assertEqual(kernel.REQUIRED_PIN, ("rev", "2ea8ab95be7f94d82bdc263218fcb9076091f507"))
+        self.assertEqual(kernel.REQUIRED_PIN, ("tag", "v0.7.0-rc.1"))
         kernel.check_wasm_pin(local)
 
     def test_mismatched_wasm_pin_is_rejected(self):
