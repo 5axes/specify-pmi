@@ -10,6 +10,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   `externalAnswers` / `externalReview` (`null` until the feature table is read) and `ready`; `reviewProps.waiting` is the
   last save's waiting entries, and `SpecifyHost` keeps them held after the save (a `saveVia` returns its `report`);
   `statedRows` and `forScreens` take `{ generalDimensions: true }`, `forEngine` takes `{ keep }` for ids it would strip.
+- **`acceptDefaults` over a file Specify wrote keeps the file's stored choices**: the WASM `acceptDefaults` (and the
+  worker's `accept-defaults` op) laid defaults over the caller's answers alone, so a partial answer set took the rule's
+  default hole-locating strategy over the file's stored `part.locating`, and answered positions, datum controls and
+  runouts the written file has no rows for; the engine then refused the whole composed list. What the file stores is
+  now laid under the caller's answers first, as the CLI, `serve` and Python routes already did (ADR P11); the caller's
+  own answer still wins.
 - **An answer the file already states is no edit, so composing over a file Specify wrote is idempotent**: the engine's
   edit check (and `edit`) now treats a `change` whose value restates what the row states (a datum's faces, a hole's
   `tapped:M5` for the file's thread note, a position's magnitude) as unchanged, as it already did a `fill`; a decided
