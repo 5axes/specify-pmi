@@ -232,9 +232,15 @@ export function createCadView(
   // part. Its Tools toggle opens them.
   const opened = setTimeout(() => {
     viewer.collapseNodes(CollapseState.ROOT, false);
-    if (container.clientWidth < 700) viewer.showToolsPanel(false);
+    // Not when the container has no size yet (made in a hidden tab): that is no phone.
+    if (container.clientWidth > 0 && container.clientWidth < 700) viewer.showToolsPanel(false);
+    drawTree();
   });
 
+  // The viewer's tree draws only the rows that are on screen, and only when told to (a scroll, a click):
+  // one laid out while hidden, or at no size, draws none and stays empty when it is shown. Told again
+  // after each resize, it draws the rows now visible.
+  const drawTree = () => { try { viewer.treeview?.update(); } catch { /* not rendered yet */ } };
   const canvas = viewer.getCanvas() as HTMLElement;
   // The canvas takes what the container has left after the viewer's own toolbar, margins and
   // borders, measured as drawn.
@@ -250,6 +256,7 @@ export function createCadView(
     }
     const [w, h] = size();
     viewer.resizeCadView(Math.max(w - chromeX, 200), 260, Math.max(h - chromeY, 160), true);
+    drawTree();
   };
   fit();
   const resized = new ResizeObserver(fit);

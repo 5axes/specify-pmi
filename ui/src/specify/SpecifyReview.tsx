@@ -149,6 +149,15 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   const readOnlyHost = useMemo(() => readOnlyEngine(host), [host]);
   engine = readOnly ? readOnlyHost : host;
   const stage = useRef<HTMLDivElement>(null);
+  // The bottom block's height, as --pmi-lab-bottom-h on the view: on a narrow view it wraps to rows
+  // and the pad and part notes lift clear of however tall it is (PmiLab.css).
+  const bottomBlock = useCallback((block: HTMLDivElement | null) => {
+    if (!block || typeof ResizeObserver === 'undefined') return;
+    const view = block.parentElement;
+    const observer = new ResizeObserver(() => view?.style.setProperty('--pmi-lab-bottom-h', `${block.offsetHeight}px`));
+    observer.observe(block);
+    // Disconnected when the block unmounts: the observer holds only the block and the view.
+  }, []);
   const picker = useRef<Picker | null>(null);
   const viewBarRef = useRef<HTMLDivElement>(null);
   const [moreTools, setMoreTools] = useState(false);
@@ -1335,7 +1344,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
             </ol>
           </details>
         )}
-        <div className="pmi-lab-bottom">
+        <div className="pmi-lab-bottom" ref={bottomBlock}>
           {hasUnsavedInView && (
             <div className="pmi-lab-legend" role="note" aria-label="PMI colour key">
               <span className="pmi-lab-legend-item">
