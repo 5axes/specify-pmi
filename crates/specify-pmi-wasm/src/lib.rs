@@ -95,11 +95,20 @@ export interface SavedViewFinding {
   entity: string;
   detail: string;
 }
+/** An answer not written yet because it waits on another answer; it stays open. */
+export interface WaitingAnswer {
+  entry: string;
+  id: string;
+  waits_for: string[];
+  message: string;
+}
 /** Report in edit JSON; optional diagnostic keys are absent when empty. */
 export interface WriteReport {
   output: string;
   written: string[];
   not_written: string[];
+  /** Answers that only wait on another answer: not written, still open, the rest saved. */
+  waiting?: WaitingAnswer[];
   warnings: string[];
   geometry_carrier_exemptions?: GeometryCarrierExemption[];
   presentation_warnings?: string[];

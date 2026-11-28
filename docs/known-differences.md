@@ -17,13 +17,13 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 | [cross_engine](#cross_engine) | 342 | 2 | 0 | 1 | 1 | 20 | 366 |
 | [cross_engine_written](#cross_engine_written) | 75 | 0 | 0 | 0 | 0 | 0 | 75 |
 | [existing](#existing) | 420 | 0 | 0 | 0 | 7 | 0 | 427 |
-| [features](#features) | 4793 | 1255 | 570 | 2462 | 1060 | 1879 | 12019 |
+| [features](#features) | 4801 | 1255 | 570 | 2461 | 1060 | 1879 | 12026 |
 | [iso286](#iso286) | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | [mates](#mates) | 1 | 0 | 0 | 0 | 3 | 0 | 4 |
 | [mesh](#mesh) | 5 | 17 | 9 | 4 | 5 | 0 | 40 |
 | [rules](#rules) | 114 | 0 | 587 | 0 | 0 | 28 | 729 |
 | [writer](#writer) | 2267 | 0 | 0 | 0 | 15 | 13 | 2295 |
-| **all** | 8592 | 1274 | 1176 | 2468 | 1327 | 1941 | 16778 |
+| **all** | 8600 | 1274 | 1176 | 2467 | 1327 | 1941 | 16785 |
 
 ## analysis
 
@@ -489,7 +489,7 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
 ## features
 
-### features: rust-correct (4793 entries)
+### features: rust-correct (4801 entries)
 
 - **quiddity #134: boss end treatment** (8 entries, 4 case globs)
 
@@ -599,9 +599,9 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
   The evidence is stated per entry (5 distinct; all in `features.json`). The first, for `corpus/cadgenbench_inputs/cgb245` at `features[id=slots:293.295.297.299]`: #100 changes slots:293.297 to slots:293.295.297.299: added native planar end walls [295, 299], separation 16.8568734751 mm, width 6.98. Every old wall remains. The new source field is optional null; specify's end_direction/end_lo/end_hi use these actual native planes, including owned walls, and the unchanged rigid-motion test verifies questions/defaults/written PMI. Other common dimensions agree except the measured length case stated here.
 
-- **quiddity #118: deep entry step is a counterbore** (12 entries, 4 case globs)
+- **quiddity #118: deep entry step is a counterbore** (4 entries, 2 case globs)
 
-  The evidence is stated per entry (12 distinct; all in `features.json`). The first, for `corpus/cadgenbench/flanged_spool_132` at `features[id=holes:34.55].record.cbore`: At v0.2.2: quiddity #118 classifies the same entry cylinder (diameter 70 mm, axial depth 10 mm) as cbore instead of spotface. Its depth exceeds the 1.0 mm spotface cap (depth/diameter 0.142857); the frozen Python record calls it a spotface. Hole ID and support faces are unchanged. Exact comparison: Python null; Rust {"diameter":70.0,"depth":10.0}. Native cylinder face(s) [34] independently give diameter 70 mm and UV axial span 10 mm.
+  The evidence is stated per entry (4 distinct; all in `features.json`). The first, for `corpus/cadgenbench/flanged_spool_132` at `features[id=holes:34.55].record.cbore`: At v0.2.2: quiddity #118 classifies the same entry cylinder (diameter 70 mm, axial depth 10 mm) as cbore instead of spotface. Its depth exceeds the 1.0 mm spotface cap (depth/diameter 0.142857); the frozen Python record calls it a spotface. Hole ID and support faces are unchanged. Exact comparison: Python null; Rust {"diameter":70.0,"depth":10.0}. Native cylinder face(s) [34] independently give diameter 70 mm and UV axial span 10 mm.
 
 - **quiddity #120: reject a false edge fillet** (11 entries, 4 case globs)
 
@@ -625,7 +625,7 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
 - **0.5.5 / Recognition inventory order** (33 entries, 33 case globs)
 
-  Quiddity 0.5.5 emits all-axis levels and risers (#307) and additional edge fillets (#297) in family order, changing the common inventory sequence.
+  The evidence is stated per entry (2 distinct; all in `features.json`). The first, for `corpus/cadgenbench/flanged_spool_132` at `features(order)`: Quiddity 0.5.5 emits all-axis levels and risers (#307) and additional edge fillets (#297) in family order, changing the common inventory sequence.
 
 - **0.5.5 / Stock flat proof** (12 entries, 4 case globs)
 
@@ -682,6 +682,10 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 - **0.5.6 / STEP-selected face boundary (#317)** (263 entries, 4 case globs)
 
   The evidence is stated per entry (214 distinct; all in `features.json`). The first, for `corpus/cadgenbench_inputs/cgb202` at `faces[16].area`: Rust follows the boundary the file declares (Quiddity 0.5.6, #317): each edge's selected PCURVE_S1/PCURVE_S2/CURVE_3D, where Python measured OpenCascade's own 3D-edge boundary. #317 was checked against closed forms (torus cgb242/#16214 exact, sphere cgb202/#151680 within 1e-9 mm2) and 0.5.6's accuracy survey (86,410 parts, 99.71% within 1e-7 mm). This face was not checked separately. Measured: Python integrates OpenCascade's own edge boundary. Reference: OCCT adaptive integral (eps 1e-9) over OpenCascade's boundary, which neither engine's published number was shown to be the file's intent against; Torus: area ref 112.7658974 py 112.7658988 rs 112.7422003. Python is at the reference, Rust off it (within 1e-6).
+
+- **quiddity 0.7.0 far_steps: a hole takes its far step faces** (16 entries, 2 case globs)
+
+  quiddity 0.7.0 far_steps adds a counterbored or spotfaced hole's far step faces to it, so four CTC-02 holes per file have longer ids (e.g. holes:98.99.101.102 -> holes:98.99.101.102.374.375). The records match the oracle's in location, diameter, depth and step size; the deep entry step reads as a counterbore (quiddity #118).
 
 ### features: rust-wrong (1255 entries)
 
@@ -831,7 +835,7 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
   quiddity 0.5.4 (#285, for specify-core#180) adds a sorted `faces` listing to a hole's nested cbore, spotface, outer_steps items and csink, the faces that locate that sub-record among the hole's own defining faces; it changes no face, id or other record field (published hole faces are identical at v0.5.3 and v0.5.4, e.g. nist_ctc_04 holes/31 [69,70,71,72,171,172] in both). The frozen Python sub-records have no such field. The feature still pairs with Python's under its id, and its faces and every other field remain compared.
 
-### features: undetermined (2462 entries)
+### features: undetermined (2461 entries)
 
 - **face numbering differs from OpenCascade's** (`corpus/inventory_refusal/13975` at `faces[*`)
 
@@ -877,9 +881,9 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
   Both engines report the same sheet-metal body (same faces, flanges, bends and flat pattern structure; tests/fixtures/known_differences/features.json's generator, compared by hand on sm-hanger and NIST CTC-03 AP242 with each engine's analysis). A flange's area is its faces' integral in each kernel (the faces entries judge those). Here 1 value(s), largest difference 0.0916.
 
-- **a hole or boss location differs by up to 1.85e-3 mm** (3 entries, 3 case globs)
+- **a hole or boss location differs by up to 1.85e-3 mm** (2 entries, 2 case globs)
 
-  The evidence is stated per entry (3 distinct; all in `features.json`). The first, for `corpus/nist/nist_ftc_07_asme1_rd` at `features[id=*].record.*location[*]`: Locations come from the hole's edges as each kernel reads them; these files' hole edges are B-spline approximations, and each kernel fits them differently. Not checked against an independent reference. Here 14 value(s), largest difference 0.0018.
+  The evidence is stated per entry (2 distinct; all in `features.json`). The first, for `corpus/nist/nist_ftc_07_asme1_rd` at `features[id=*].record.*location[*]`: Locations come from the hole's edges as each kernel reads them; these files' hole edges are B-spline approximations, and each kernel fits them differently. Not checked against an independent reference. Here 14 value(s), largest difference 0.0018.
 
 - **grid centre follows its holes' locations** (`corpus/nist/nist_ftc_10_asme1_rb` at `features[id=hole_patterns.grid:*].record.center[1]`)
 
@@ -1708,10 +1712,9 @@ Every `rust-wrong` entry (a bug kept visible) and every `undetermined` entry (a 
   - `nist/nist_ctc_03_asme1_ap242`: `features[id=sheet_metal_bodies:*].record.flat_pattern.flat_faces[*].triangles[*`
 - **a flange's area differs below 4e-6 relative** (1 entry)
   - `corpus/cadgenbench_inputs/cgb245`: `features[id=sheet_metal_bodies:*].record.flanges[*].area`
-- **a hole or boss location differs by up to 1.85e-3 mm** (3 entries)
+- **a hole or boss location differs by up to 1.85e-3 mm** (2 entries)
   - `corpus/nist/nist_ftc_07_asme1_rd`: `features[id=*].record.*location[*]`
   - `corpus/nist/nist_ftc_10_asme1_rb`: `features[id=*].record.*location[*]`
-  - `nist/nist_ctc_02_asme1_ap242#0`: `features[id=*].record.*location[*]`
 - **grid centre follows its holes' locations** (1 entry)
   - `corpus/nist/nist_ftc_10_asme1_rb`: `features[id=hole_patterns.grid:*].record.center[1]`
 - **circular face pattern fit error differs** (1 entry)
