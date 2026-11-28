@@ -23,7 +23,8 @@ import type { StoredInspection } from '../src/specify/saved-inspection';
 import { changedIds, createSession, sameAnswers, type AnswersSession, type AnswersStore } from './answers';
 import { decisions, type Decision } from './diff-report';
 import { discardAnswers, getAnswers, getConfig, getDiff, getFile, isStepName, keepAlive, listen, openFile, type DiffBody, type EditFailure, type Saved, type EditList, type LocalConfig, type AnswerDraft } from './local';
-import { EditsRefused, editsSaver, FileChanged, NotShown, Stale, type Saver } from './save';
+import type { WriteReport } from '../src/engine/save';
+import { EditsRefused, editsSaver, FileChanged, NotShown, Stale, waitingOf, type Saver, type WaitingAnswer } from './save';
 import { PendingEdits, rejectedNoneByPart } from '../src/specify/edits/pending';
 import { EditBar } from './EditBar';
 import { asEngineTakes, forEngine, forScreens, isDimensionQuestion, type StatedRows } from '../src/specify/edits/adapter';
@@ -214,6 +215,8 @@ function App() {
   const [openingError, setOpeningError] = useState<string | null>(null);
   const [apiProblem, setApiProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedLine | null>(null);
+  // What the last save left unwritten because it waits on another answer: the review shows each on its row.
+  const [waiting, setWaiting] = useState<WaitingAnswer[]>([]);
   const [dirty, setDirty] = useState(false);
   // Edits not saved yet, held here or in the session: read by the heartbeat.
   const unsavedRef = useRef(false);
@@ -314,7 +317,8 @@ function App() {
       if (sessionRef.current?.signal.aborted) throw new Error('The page closed.');
       // The part is open again from the saved file: the held edits are rebased on it.
       const reopened = shownRef.current && shownRef.current !== opened ? shownRef.current : null;
-      return reopened ? { written: true, file: reopened.host.file, read: reopened.host, review: reopened.review } : { written: true };
+      const report = result.report as WriteReport;
+      return reopened ? { written: true, report, file: reopened.host.file, read: reopened.host, review: reopened.review } : { written: true, report };
     },
   });
   const { pending, partPending } = host;
@@ -668,6 +672,9 @@ function App() {
       const result = savedResult.current as Saved | null;
       if (!done || !result) { setSavedNote('Nothing to save.'); return; }
       if (sessionRef.current?.signal.aborted) return;
+      // An answer that waits on another (a hole left to the general tolerance before the part states one)
+      // was not written: the host kept it held, and the line says what it waits for.
+      setWaiting(waitingOf(result.report, opened.part));
       setSaved({ path: result.path, open: prompts(result.missing, opened.external.review, opened.review), byAgent: false });
       setSavedNote(`Saved ${inspectionName(result.path)} · ${plural(count, 'change')} written, all together.`);
       refreshConfig.current();
@@ -884,6 +891,7 @@ function App() {
                 {saved.byAgent ? 'Your agent saved' : 'Saved'} <code>{saved.path}</code>{saved.open !== null && `: ${saved.open.length
                   ? `${plural(saved.open.length, 'question')} ${saved.byAgent ? 'still unanswered' : 'still open'}: ${saved.open.slice(0, 6).join('; ')}${saved.open.length > 6 ? '; …' : ''}`
                   : 'complete'}`}
+                {opened && waiting.some((w) => w.part !== opened.part) && <> {plural(waiting.filter((w) => w.part !== opened.part).length, 'answer')} on other parts wait on another answer.</>}
               </div>
             )}
             {!stopped && config.saveTarget && <span>Save writes <code className="app-target">{config.saveTarget}</code></span>}
@@ -1005,6 +1013,7 @@ function App() {
             key={`${opened.session.sessionId}:${reviewGeneration}`}
             engine={opened.engine} session={shownSession} readOnly={!editing} drawn={activeDrawn} oneView={hostProps?.oneView}
             sceneSemantic={activeSemantic} partOrigin={partOrigin} slots={slots}
+            waiting={waiting.filter((w) => w.part === opened.part)}
             inspectionExports={false}
             externalAnswers={shownSession.answers} externalReview={opened.external.review} disabled={busy || syncing || stopped}
             focusRequest={focus} showFaces={lit}

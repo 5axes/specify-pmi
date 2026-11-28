@@ -50,3 +50,5 @@ export function editsSaver(store: Pick<AnswersStore, 'settled' | 'get'>, session
     },
   };
 }
+
+export { waitingOf, type WaitingAnswer } from '../src/specify/host/waiting.ts';

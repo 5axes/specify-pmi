@@ -4,6 +4,7 @@
 // them into one edit list, sends it, rebases what was held on what was written, and reads the saved file again.
 // No React here: a host that is not React can subscribe to it directly.
 import type { WorkerClient } from '../../engine/rpc.ts';
+import { waitingOf, type WaitingAnswer } from './waiting.ts';
 import type { Edited, EditOutcome, EditRefused, EngineFile, WriteReport } from '../../engine/save.ts';
 import type { PmiAnswers, PmiQuestion } from '../../types/pmi.ts';
 import type { DrawnPmi } from '../drawn.ts';
@@ -21,6 +22,8 @@ export interface SavedElsewhere {
   read?: HostRead;
   /** The engine's latest review of it, for questions the bare part does not ask. */
   review?: { questions: readonly PmiQuestion[] };
+  /** What the write reported (its ``waiting`` entries stay held and open; ``lastReport`` shows it). */
+  report?: WriteReport;
 }
 
 /** The person's held edits as plain JSON (what ``SpecifyHost.heldEdits()`` returns and ``SpecifyHostOptions.held`` takes), so a host can keep
@@ -93,6 +96,8 @@ export interface SpecifyHostState {
 export type ReviewPropsFromHost = EditingProps & {
   oneView: NonNullable<ReturnType<typeof oneViewOf>>;
   lengthUnit: 'in' | 'mm';
+  /** The last save's waiting entries for the part shown (SpecifyReview's ``waiting``). */
+  waiting: WaitingAnswer[];
 };
 
 const partOf = (file: EngineFile) => file.part ?? 0;
@@ -276,9 +281,10 @@ export class SpecifyHost {
     if (!read || !this.file) return null;
     const { onAnswers, drawn } = this.options;
     const pending = this.pendingEdits();
+    const part = partOf(this.file);
     return {
       ...editingProps({
-        read, part: partOf(this.file), pending, setPending: (next) => this.setPending(next), callOutKeys: this.callOutKeys, displaced: this.displaced,
+        read, part, pending, setPending: (next) => this.setPending(next), callOutKeys: this.callOutKeys, displaced: this.displaced,
         drawn, answerIds: this.options.answerIds ?? (() => Object.keys(this.options.answers)),
         // A call-out is an answer in the host's store, so it outlasts this hook's state.
         answered: onAnswers ? (key, value) => {
@@ -289,6 +295,8 @@ export class SpecifyHost {
       }),
       oneView: oneViewOf(read, pending),
       lengthUnit: read.units,
+      // What the last save left unwritten because it waits on another answer.
+      waiting: waitingOf(this.state.lastReport, part).filter((w) => w.part === part),
     };
   }
 
@@ -390,10 +398,16 @@ export class SpecifyHost {
         review = outcome.review;
         if (outcome.file) { saved = outcome.file; read = outcome.read ?? await readHost(client ?? noEngine(), saved); }
       }
-      this.rebase(plan.sent, sentCallOuts, sentDisplaced, during, outcome.written && saved !== file ? read : null, review);
+      // An answer the engine left unwritten because it waits on another stays held (and open): only what was written is rebased away.
+      const sent = new Map(plan.sent);
+      for (const w of waitingOf(outcome.report, partOf(file))) {
+        const left = sent.get(w.part)?.without(w.id);
+        if (left) sent.set(w.part, left);
+      }
+      this.rebase(sent, sentCallOuts, sentDisplaced, during, outcome.written && saved !== file ? read : null, review);
       this.file = saved;
       this.memo = null;
-      this.set({ read, lastReport: 'report' in outcome ? outcome.report : this.state.lastReport, refused: null });
+      this.set({ read, lastReport: outcome.report ?? this.state.lastReport, refused: null });
       this.options.onHeldChange?.('edit', partOf(file), this.heldEdits());
       this.options.onSaved?.(outcome, saved);
       return outcome;
