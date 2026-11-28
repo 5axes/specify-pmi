@@ -241,6 +241,9 @@ export function createCadView(
   // one laid out while hidden, or at no size, draws none and stays empty when it is shown. Told again
   // after each resize, it draws the rows now visible.
   const drawTree = () => { try { viewer.treeview?.update(); } catch { /* not rendered yet */ } };
+  // Also when the tree's own box changes size (its panel shown, its container laid out late), not only the view's.
+  const treeResized = new ResizeObserver(drawTree);
+  treeResized.observe(display.cadTreeScrollContainer);
   const canvas = viewer.getCanvas() as HTMLElement;
   // The canvas takes what the container has left after the viewer's own toolbar, margins and
   // borders, measured as drawn.
@@ -459,6 +462,7 @@ export function createCadView(
       cancelAnimationFrame(frame);
       for (const type of ['pointermove', 'pointerleave', 'pointerup']) container.removeEventListener(type, relight, true);
       resized.disconnect();
+      treeResized.disconnect();
       for (const { mesh } of drawn.values()) mesh.geometry.dispose();
       unlightGroup();
       viewer.dispose();

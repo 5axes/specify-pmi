@@ -11,7 +11,7 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   phone Show bar outgrew. A view too short for both keeps the pad inside it. Desktop is unchanged.
 - **`createCadView`'s tree draws its rows after the view was laid out hidden**: three-cad-viewer's tree draws only the
   rows on screen, and only when told to, so a view made in a hidden tab (zero size) stayed empty when shown. The view
-  now redraws the tree after each resize and when its first frame is set up, and no longer folds the tools panel for
+  now redraws the tree after each resize, when its tree box changes size and when its first frame is set up, and no longer folds the tools panel for
   a container that has no width yet.
 - **`WorkerClient.acceptDefaults(file, answers)`** returns `answers` with Specify's defaults accepted for the file
   (the worker's `accept-defaults` op, the engine's free `acceptDefaults` on its analysis); a host saves them with
