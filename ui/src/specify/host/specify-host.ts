@@ -305,7 +305,7 @@ export class SpecifyHost {
     const all = this.allPending();
     const answers = acceptDefaults ? await engine().acceptDefaults(file, this.options.answers) : this.options.answers;
     const listFor = async (p: number): Promise<EditList> => {
-      const edits = p === part ? composeEditList(read, answers, all.get(p) ?? new PendingEdits(), bom ?? true) : editList(all.get(p)?.values() ?? []);
+      const edits = p === part ? await this.withoutUnchanged(file, composeEditList(read, answers, all.get(p) ?? new PendingEdits(), bom ?? true)) : editList(all.get(p)?.values() ?? []);
       return beforeSave ? beforeSave(edits) : edits;
     };
     const parts = new Set<number>(several ? [...all.keys(), part] : [part]);
@@ -329,7 +329,28 @@ export class SpecifyHost {
     if (!read || !this.file) return null;
     const { client, acceptDefaults, bom } = this.options;
     const answers = acceptDefaults ? await (client ?? noEngine()).acceptDefaults(this.file, this.options.answers) : this.options.answers;
-    return composeEditList(read, answers, this.pendingEdits(), bom ?? true);
+    return this.withoutUnchanged(this.file, composeEditList(read, answers, this.pendingEdits(), bom ?? true));
+  }
+
+  /** ``list`` without the entries the engine finds the file already says (a datum's faces, a hole's function in its
+   * own words, a general dimension as stated): an answer the file states is no edit, so a host that re-applies the
+   * answers it stored on a file Specify wrote sends nothing. The engine, not a comparison here, says what is the same. */
+  private async withoutUnchanged(file: EngineFile, list: EditList): Promise<EditList> {
+    const { client } = this.options;
+    if (!client || !Object.keys(list).length) return list;
+    const checked = await client.request<{ unchanged?: string[] }>('check-edits', { ...file, edits: list });
+    const entries = (checked.unchanged ?? []).flatMap((entry) => {
+      const [, section, id] = /^(fill|change)\[(".*")\]$/.exec(entry) ?? [];
+      return section && id ? [[section as 'fill' | 'change', JSON.parse(id) as string] as const] : [];
+    });
+    if (!entries.length) return list;
+    const out: EditList = { ...list };
+    for (const [section, id] of entries) {
+      const rest: Record<string, unknown> = { ...out[section] };
+      delete rest[id];
+      if (Object.keys(rest).length) out[section] = rest as never; else delete out[section];
+    }
+    return out;
   }
 
   /** What Save would send now, every part's (``several``: a list per part with edits, as ``saveVia`` gets them;

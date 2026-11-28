@@ -6,6 +6,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **An answer the file already states is no edit, so composing over a file Specify wrote is idempotent**: the engine's
+  edit check (and `edit`) now treats a `change` whose value restates what the row states (a datum's faces, a hole's
+  `tapped:M5` for the file's thread note, a position's magnitude) as unchanged, as it already did a `fill`; a decided
+  none answered with the value it stores no longer becomes a clear and a fill; and `SpecifyHost.compose()`/`save()`
+  drop the entries the engine reports unchanged, so a host that re-applies its stored answers (defaults accepted) to
+  a written file gets no edit list and `unchanged: true`.
 - **`WorkerClient.acceptDefaults(file, answers)`** returns `answers` with Specify's defaults accepted for the file
   (the worker's `accept-defaults` op, the engine's free `acceptDefaults` on its analysis); a host saves them with
   `edit(file, { edits: accepted })`. Reads only.
@@ -100,6 +106,8 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 - `IntentEngine.editFile(editsJson, project?, payload?)`: as `edit`, but returns an `EditedFile` whose `json`
   is the outcome without `bytes` (`EditFileResult`) and whose `bytes()` gives the new file as a `Uint8Array`.
   Free it (or `using`) when done. `edit` is unchanged.
+- `checkEdits`, `edit` and `editFile`: a `change` entry whose `to` restates what the row states is reported under
+  `unchanged` and not written (as a `fill` of it already was). No signature changes.
 
 ## 0.3.0 (2026-11-27)
 

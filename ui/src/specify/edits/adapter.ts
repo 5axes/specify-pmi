@@ -102,6 +102,8 @@ export function answerEdit(id: string, value: unknown, row: TableRow | undefined
     return { kind: 'change', id, name, value, text, expect: row.value, was: answerText(row.value, q) };
   }
   if (isNoneValue(value) || value === 'none') return row?.state === 'decided_none' ? null : { kind: 'none', id, name };
+  // A decision the file already stores, answered again: nothing to clear and fill.
+  if (row?.state === 'decided_none' && same(value, row.value)) return null;
   return { kind: 'fill', id, name, value, text, ...(row?.state === 'decided_none' ? { clear: true as const } : {}) };
 }
 

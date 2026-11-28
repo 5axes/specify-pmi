@@ -363,3 +363,22 @@ test('the hook renders: no props until the table is read, with its first snapsho
   assert.equal(seen.pending.size, 0);
   assert.equal(typeof seen.save, 'function');
 });
+
+// A file Specify wrote already states its answers: composing them again, defaults accepted, is no edit (a host that
+// opens the written file, re-applies its stored answers and saves must find nothing to write).
+const spindleSample = readFileSync(new URL('../../tests/fixtures/spindle.step', import.meta.url));
+for (const name of ['spindle', 'spindle_pmi_before', '19-spindle-semantic-links-only', 'cast_bearing_unit_before', 'gramil_shaft_before', 'enclosure_base_pmi_before']) {
+  test(`composing over a file Specify wrote is idempotent: ${name}`, async () => {
+    const bytes = name === 'spindle' ? spindleSample : gunzipSync(readFileSync(new URL(`./fixtures/${name}.step.gz`, import.meta.url)));
+    const first = await hostOn(file(`${name}.step`, bytes), { answers: {}, acceptDefaults: true });
+    const all = await client.acceptDefaults(file(`${name}.step`, bytes), {});
+    const written = await client.edit(file(`${name}.step`, bytes), { edits: await first.compose() });
+    assert.equal(written.written, true);
+    // The person's answers alone (none), and the full answer set the first save was composed from.
+    for (const answers of [{}, all]) {
+      const again = await hostOn(file(`${name}-written.step`, written.bytes), { answers, acceptDefaults: true });
+      assert.deepEqual(await again.compose(), {}, 'nothing to write');
+      assert.equal(await again.save(), null);
+    }
+  });
+}
