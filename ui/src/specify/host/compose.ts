@@ -11,7 +11,7 @@ import { describe as describeExtra } from '../added.ts';
 import { describeFaces } from '../datums.ts';
 import type { OneViewPending, OneViewRow } from '../one-view.ts';
 import { labelStated } from '../units.ts';
-import { answerEdit, asEngineTakes, callOutEdit, isDimensionQuestion, nextExtraKey, removeEdit, statedRows, type StatedRows } from './../edits/adapter.ts';
+import { answerEdit, asEngineTakes, callOutEdit, nextExtraKey, removeEdit, statedRows, type StatedRows } from './../edits/adapter.ts';
 import { bareAnalysis, fileLengthUnit, panelModel, tableOf, type FeatureTable, type PanelModel } from '../edits/table.ts';
 import { PendingEdits, editList, removalTargets, type Pending } from '../edits/pending.ts';
 import type { EditList } from '../edits/types.ts';
@@ -206,8 +206,9 @@ export function composeEditList(read: Pick<HostRead, 'table' | 'bare' | 'model' 
   const hasBom = read.table.rows.some((r) => r.id.startsWith('bom.'));
   let edits = new PendingEdits();
   for (const [id, value] of Object.entries(asEngineTakes(answers))) {
-    // Not an answer: absent, empty, or one of the general dimensions (Call Out answers those).
-    if (id.startsWith('_') || isDimensionQuestion(id) || value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) continue;
+    // Not an answer: absent or blank. An empty list is a decision ("none needed", no datum C) and a general
+    // dimension's value is its approval, as a 0.2 answers file writes them (what accepted defaults give).
+    if (id.startsWith('_') || value === undefined || value === null || value === '') continue;
     const edit = buildAnswerEdit(read as HostRead, id, value);
     if (edit) edits = edits.with(edit);
   }

@@ -28,7 +28,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (and fires after a save's rebase). `several` without `saveVia` throws before anything is sent. `HostRead`, `readHost`
   and `readAnalysis` are exported from `/host` and the root entry. `composeAll()` gives what Save would send for every
   part (a list per part with `several`), sending nothing and keeping the held edits, for a host that writes a derived
-  file itself.
+  file itself. The answers a host gives are composed as a 0.2 answers file writes them: a general dimension's
+  value approves it and an empty list is a decision of none, so a save with `acceptDefaults` writes the general
+  dimensions and the "none needed" decisions the defaults give.
 - **`rematchAnswers` reads schema 1 evidence held outside the STEP** (a saved project's, from the pre-alpha browser
   writer). Its fingerprint keeps the signs of zero and is not reproduced by this kernel; with the same face count it
   is now read as the file's own copy is, answers matched by feature ID with `unverified` saying why, where it held

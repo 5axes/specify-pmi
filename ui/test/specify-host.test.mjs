@@ -116,6 +116,20 @@ test('Save accepting defaults writes what the defaults answer; without it, only 
   assert.equal(defaulted.fill['part.material'], 'Steel');
 });
 
+test('accepted defaults write the general dimensions and the empty decisions, as a 0.2 answers file does', async () => {
+  const host = await hostOn(file('plate.step', plate), { answers: {}, acceptDefaults: true });
+  const accepted = await client.acceptDefaults(file('plate.step', plate), {});
+  const dims = Object.keys(accepted).filter((id) => id.startsWith('length:') || id.startsWith('location:'));
+  const empty = Object.entries(accepted).filter(([, v]) => Array.isArray(v) && !v.length).map(([id]) => id);
+  const edits = await host.compose();
+  const sent = new Set([...Object.keys(edits.fill ?? {}), ...(edits.none ?? [])]);
+  assert.ok(dims.length + empty.length > 0, 'the plate has general dimensions or empty decisions to check');
+  for (const id of [...dims, ...empty]) assert.ok(sent.has(id), `${id} is in the edit list`);
+  for (const id of empty) assert.ok((edits.none ?? []).includes(id), `${id} is a decision of none`);
+  const saved = await host.save();
+  assert.equal(saved.written, true, saved.message);
+});
+
 test('the BOM rule: bom.* entries only when the table has bom.* rows; the host can opt out', async () => {
   const answers = { 'part.material': 'Steel', 'bom.item': '12' };
   const ruled = await (await hostOn(file('plate.step', plate), { answers })).compose();
