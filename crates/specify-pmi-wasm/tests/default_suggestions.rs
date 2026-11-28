@@ -282,13 +282,26 @@ fn session_reports_an_answered_control_until_its_frame_is_accepted() {
             .iter()
             .any(|p| p["code"] == "awaits_datum_frame" && p["about"] == position)
     );
-    // Was: written without its position (the frame is not accepted). An edit list refuses the
-    // position, naming the datums to fill in the same list, and writes nothing.
+    // The frame is not accepted, so the position waits (rule C): the edit list writes, leaves
+    // the position out and still open, and names the datums it waits for.
     let pending = edit(&session, &given);
-    assert_eq!(pending["written"], json!(false), "{pending}");
-    assert!(
-        pending["message"].as_str().unwrap().contains("datum.A"),
+    assert_eq!(pending["written"], json!(true), "{pending}");
+    let waiting = pending["report"]["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1, "{pending}");
+    assert_eq!(waiting[0]["id"], position, "{pending}");
+    assert_eq!(
+        waiting[0]["waits_for"],
+        json!(["datum.A", "datum.B", "datum.C"]),
         "{pending}"
+    );
+    let bytes: Vec<u8> = serde_json::from_value(pending["bytes"].clone()).unwrap();
+    let loaded = specify_pmi::part::load_bytes("waiting.step", bytes).unwrap();
+    assert!(
+        !specify_pmi::existing::read_existing(&loaded)
+            .unwrap()
+            .iter()
+            .any(|p| p.kind == "geometric_tolerance" && p.r#type == "Position"),
+        "the waiting position must not be written"
     );
     for q in questions {
         if q["id"]
