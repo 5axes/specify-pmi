@@ -1426,6 +1426,9 @@ fn waits_for(
     if given[id] == "general"
         && let Some(row) = table.row("part.general_tolerance")
         && row.state != State::Stated
+        // A declined general tolerance will not appear by waiting: refuse, saying how to
+        // replace the decision.
+        && row.state != State::DecidedNone
         && !given.contains_key(&row.id)
     {
         return Some((vec![row.id.clone()], "the general tolerance".into()));

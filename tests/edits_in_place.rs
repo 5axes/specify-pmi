@@ -947,21 +947,33 @@ fn a_general_tolerance_fill_writes_the_class_alone() {
 }
 
 #[test]
-fn accepting_specifys_own_suggestion_applies_or_is_refused_by_the_check_alike() {
-    // A pattern left to the general tolerance writes its size under it: on a part with no
-    // general tolerance, the check and the write refuse it alike, saying so; with the general
-    // tolerance in the same list, it writes that one size and the class, nothing else.
+fn accepting_specifys_own_suggestion_applies_or_waits_by_the_check_alike() {
+    // A pattern left to the general tolerance writes its size under it. On a part with no
+    // general tolerance the answer waits (rule C): not written, still a gap, listed under
+    // `waiting` by the write and the check alike; with the general tolerance in the same
+    // list, it writes that one size and the class, nothing else.
     let part = fixture("revisions/complex_pattern.old.step.gz");
     let id = "hole.function:hole_patterns.rectangle:8.9.11.12";
     assert_eq!(row(&table(&part), id)["suggestion"], "general");
     let alone = json!({"accept_suggestions": [id]});
-    let failures = refused(&part, alone.clone());
-    assert!(
-        failures[0].reason.contains("part.general_tolerance"),
-        "{failures:?}"
+    let waited = applied(&part, alone.clone());
+    assert_eq!(waited.report.waiting.len(), 1, "{:?}", waited.report);
+    assert_eq!(waited.report.waiting[0].id, id);
+    assert_eq!(
+        waited.report.waiting[0].waits_for,
+        ["part.general_tolerance"]
     );
+    assert!(waited.report.written.is_empty(), "{:?}", waited.report);
+    let after = table(&reload(&waited.bytes));
+    assert_eq!(row(&after, id)["state"], "gap", "{after}");
+    assert_eq!(rows(&after), rows(&table(&part)), "nothing else changed");
     let checked = specify_pmi::writer::apply::check(&part, &alone.to_string());
-    assert_eq!(checked.failures, failures);
+    assert!(
+        checked.applicable && checked.failures.is_empty(),
+        "{checked:?}"
+    );
+    assert_eq!(checked.waiting, waited.report.waiting);
+    // A declined general tolerance will not appear by waiting: refused, saying how to replace it.
     let declined = applied(&part, json!({"none": ["part.general_tolerance"]}));
     let declined = reload(&declined.bytes);
     let failures = refused(&declined, json!({"fill": {id: "general"}}));
@@ -979,14 +991,29 @@ fn accepting_specifys_own_suggestion_applies_or_is_refused_by_the_check_alike() 
     assert_eq!(p1.dimensions.len(), p0.dimensions.len() + 1);
     let t = table(&reload(&saved.bytes));
     assert_eq!(row(&t, id)["state"], "stated", "{t}");
-    // A position on a part with no datums: the check refuses it with apply's reason, and
+    // A position on a part with no datums waits for them, in the write and the check alike;
     // filling the datums in the same list applies it.
     let cadgen = fixture("revisions/cadgen_pmi_plate.step.gz");
     let list = json!({"accept_suggestions": ["hole.position:holes:6"]});
-    let failures = refused(&cadgen, list.clone());
-    assert!(failures[0].reason.contains("datum"), "{failures:?}");
+    let waited = applied(&cadgen, list.clone());
+    assert_eq!(waited.report.waiting.len(), 1, "{:?}", waited.report);
+    assert_eq!(waited.report.waiting[0].id, "hole.position:holes:6");
+    assert!(
+        waited.report.waiting[0]
+            .waits_for
+            .iter()
+            .any(|w| w.starts_with("datum.")),
+        "{:?}",
+        waited.report.waiting
+    );
+    let t = table(&reload(&waited.bytes));
+    assert_eq!(row(&t, "hole.position:holes:6")["state"], "gap", "{t}");
     let checked = specify_pmi::writer::apply::check(&cadgen, &list.to_string());
-    assert_eq!(checked.failures, failures);
+    assert!(
+        checked.applicable && checked.failures.is_empty(),
+        "{checked:?}"
+    );
+    assert_eq!(checked.waiting, waited.report.waiting);
     let datums: Vec<String> = rows(&table(&cadgen))
         .into_iter()
         .map(|(id, _, _)| id)
@@ -1141,6 +1168,7 @@ fn accepting_any_one_suggestion_changes_that_row_alone() {
                 Err(failures) => assert_eq!(checked.failures, failures, "{name}: {id}"),
                 Ok(saved) => {
                     assert!(checked.applicable, "{name}: {id}: {checked:?}");
+                    assert_eq!(checked.waiting, saved.report.waiting, "{name}: {id}");
                     let now = table(&reload(&saved.bytes));
                     // The planner lists gaps first and recovers stated dimensions afterwards.
                     // Compare every original row by id so that reordering cannot hide a change.
@@ -1178,6 +1206,9 @@ fn accepting_any_one_suggestion_changes_that_row_alone() {
                         let (s1, v1) = (&after["state"], &after["value"]);
                         if rid != id {
                             assert_eq!((&s0, &v0), (s1, v1), "{name}: {id} changed {rid}");
+                        } else if saved.report.waiting.iter().any(|w| w.id == id) {
+                            // Rule C: waiting on another answer, so not written, still open.
+                            assert_eq!((&s0, &v0), (s1, v1), "{name}: {id} waits but changed");
                         } else {
                             assert_ne!(s1, "gap", "{name}: {id} still a gap");
                         }
