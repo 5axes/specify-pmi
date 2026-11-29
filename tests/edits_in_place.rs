@@ -1787,12 +1787,8 @@ fn a_stated_row_without_a_number_is_removed_by_its_id() {
         json!({"items": {"remove": [{"id": "datum.B.control"}]}}),
     );
     assert_eq!(by_id.retired, [18]);
-    // A gap has nothing to remove; a removal beside a change of the same row contradicts it.
-    let gap = refused(
-        &after,
-        json!({"items": {"remove": [{"id": "part.material"}]}}),
-    );
-    assert!(gap[0].reason.contains("nothing to remove"), "{gap:?}");
+    // A removal beside a change of the same row contradicts it (one sent again to a file
+    // that shows it done is unchanged: see `a_removal_sent_again_changes_nothing`).
     let both = refused(
         &plate,
         json!({"items": {"remove": [{"id": "part.material"}]},
@@ -1802,6 +1798,125 @@ fn a_stated_row_without_a_number_is_removed_by_its_id() {
         both.iter().any(|f| f.reason.contains("both removes")),
         "{both:?}"
     );
+}
+
+/// Re-saving is idempotent for removals as for fills: a removal or clear of what the file
+/// already lacks (the row open, as the removal leaves it; the number retired) is taken out of
+/// the list and reported unchanged, by `check` and `apply` alike, and nothing is written. An id
+/// or number the file never had is still refused.
+#[test]
+fn a_removal_sent_again_changes_nothing() {
+    let part = fixture("parts/plate.step");
+    let stated = reload(&applied(&part, json!({"fill": {"part.material": "steel"}})).bytes);
+    assert_eq!(row(&table(&stated), "part.material")["state"], "stated");
+    let remove = json!({"items": {"remove": [{"id": "part.material"}]}});
+    let removed = applied(&stated, remove.clone());
+    assert!(!removed.unchanged);
+    let after = reload(&removed.bytes);
+    assert_eq!(row(&table(&after), "part.material")["state"], "gap");
+    let entry = r#"items.remove[{"id":"part.material"}]"#;
+    let check = specify_pmi::writer::apply::check(&after, &remove.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged, [entry]);
+    let again = applied(&after, remove);
+    assert!(again.unchanged);
+    assert_eq!(again.outcome.unchanged, [entry]);
+    assert_eq!(again.bytes, removed.bytes, "nothing written");
+    // Beside an entry that does change the file, the removal is dropped and the rest written.
+    let with_fill = applied(
+        &after,
+        json!({"items": {"remove": [{"id": "part.material"}]}, "fill": {"part.coating": "Anodised"}}),
+    );
+    assert!(!with_fill.unchanged);
+    assert_eq!(with_fill.outcome.unchanged, [entry]);
+    // Removed and decided none, sent again: both unchanged.
+    let decided =
+        json!({"items": {"remove": [{"id": "part.material"}]}, "none": ["part.material"]});
+    let decided_file = reload(&applied(&stated, decided.clone()).bytes);
+    assert_eq!(
+        row(&table(&decided_file), "part.material")["state"],
+        "decided_none"
+    );
+    assert!(applied(&decided_file, decided).unchanged);
+
+    // A clear sent again: the decision taken back, nothing is stored.
+    let none = reload(&applied(&part, json!({"none": ["part.coating"]})).bytes);
+    let clear = json!({"clear": ["part.coating"]});
+    let cleared = applied(&none, clear.clone());
+    assert!(!cleared.unchanged);
+    let cleared_file = reload(&cleared.bytes);
+    assert_eq!(row(&table(&cleared_file), "part.coating")["state"], "gap");
+    let again = applied(&cleared_file, clear);
+    assert!(again.unchanged);
+    assert_eq!(again.outcome.unchanged, [r#"clear["part.coating"]"#]);
+    assert_eq!(again.bytes, cleared.bytes, "nothing written");
+
+    // By characteristic number: #18 removed, then sent again, is retired, so unchanged.
+    let plate = fixture("resume-p9/edited-plate.step.gz");
+    let by_number = json!({"items": {"remove": ["#18"]}});
+    let retired = applied(&plate, by_number.clone());
+    assert_eq!(retired.retired, [18]);
+    let again = applied(&reload(&retired.bytes), by_number);
+    assert!(again.unchanged);
+    assert_eq!(again.outcome.unchanged, [r##"items.remove["#18"]"##]);
+    assert_eq!(again.bytes, retired.bytes, "nothing written");
+
+    // What the file never had is refused.
+    let unknown = refused(
+        &after,
+        json!({"items": {"remove": [{"id": "part.nonesuch"}]}}),
+    );
+    assert!(
+        unknown[0].reason.contains("no feature-and-kind"),
+        "{unknown:?}"
+    );
+    let unknown = refused(&after, json!({"clear": ["part.nonesuch"]}));
+    assert!(
+        unknown[0].reason.contains("no feature-and-kind"),
+        "{unknown:?}"
+    );
+    let unknown = refused(
+        &reload(&retired.bytes),
+        json!({"items": {"remove": ["#999"]}}),
+    );
+    assert!(
+        unknown[0].reason.contains("no requirement numbered #999"),
+        "{unknown:?}"
+    );
+}
+
+/// Notes answered as a list are stated as one text ("deburr; break edges"): the same list sent
+/// again, as a fill or as a change against the stated text, is unchanged and nothing is written.
+#[test]
+fn notes_given_as_a_list_sent_again_change_nothing() {
+    let notes = json!(["deburr", "break edges"]);
+    let written = applied(
+        &fixture("parts/plate.step"),
+        json!({"fill": {"part.notes": notes}}),
+    );
+    let file = reload(&written.bytes);
+    let stated = row(&table(&file), "part.notes");
+    assert_eq!(stated["value"], "deburr; break edges");
+    for (list, entry) in [
+        (
+            json!({"fill": {"part.notes": notes}}),
+            r#"fill["part.notes"]"#,
+        ),
+        (
+            json!({"change": {"part.notes": {"to": notes, "expect": stated["value"]}}}),
+            r#"change["part.notes"]"#,
+        ),
+    ] {
+        let check = specify_pmi::writer::apply::check(&file, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert_eq!(check.unchanged, [entry], "{list}");
+        let again = applied(&file, list);
+        assert!(again.unchanged);
+        assert_eq!(again.bytes, written.bytes, "nothing written");
+    }
+    // Other notes are a change.
+    let other = json!({"change": {"part.notes": {"to": ["deburr"], "expect": stated["value"]}}});
+    assert!(!applied(&file, other).unchanged);
 }
 
 #[test]
@@ -2094,7 +2209,7 @@ fn an_added_requirement_the_file_states_is_a_no_op_or_refused() {
 
 /// `clear` takes back a stored decision that leaves no PMI (a decided none, a stored choice):
 /// the row is a gap, the choice unanswered, again. It never touches PMI: a clear of something
-/// stated, or of a gap, is refused.
+/// stated is refused (one of a gap changes nothing).
 #[test]
 fn clear_takes_back_a_stored_decision_and_never_pmi() {
     let part = fixture("parts/plate.step");
@@ -2161,10 +2276,6 @@ fn clear_takes_back_a_stored_decision_and_never_pmi() {
     );
     for (bad, why) in [
         (json!({"clear": ["part.material"]}), "never touches PMI"),
-        (
-            json!({"clear": ["part.surface_finish"]}),
-            "nothing is stored",
-        ),
         (
             json!({"clear": ["part.coating"], "none": ["part.coating"]}),
             "keep one of them",

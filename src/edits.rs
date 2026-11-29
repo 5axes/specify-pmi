@@ -297,7 +297,14 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     a == b || matches!((text(a), text(b)), (Some(x), Some(y)) if x == y)
 }
 
-fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+/// [`same_value`] as row `id` reads it: a general tolerance by its class, and a part setting
+/// given as a list (`part.notes` `["deburr", "break edges"]`) by the text the row states for it
+/// (`"deburr; break edges"`).
+pub(crate) fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+    if id.starts_with("part.") && (a.is_array() || b.is_array()) {
+        let text = |v: &Value| crate::feature_table::setting_text(v).trim().to_owned();
+        return text(a) == text(b);
+    }
     if id == "part.general_tolerance"
         && let (Some(a), Some(b)) = (a.as_str(), b.as_str())
     {
@@ -789,14 +796,9 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
             Some(KindState::Stated { .. }) => {
                 removed_rows.insert(id.clone());
             }
-            Some(KindState::Gap { .. }) => failures.push(failure(
-                entry,
-                format!("the file states nothing for {id}, so there is nothing to remove"),
-            )),
-            Some(KindState::DecidedNone { .. }) => failures.push(failure(
-                entry,
-                format!("{id} is decided none: the file states nothing for it to remove"),
-            )),
+            // Open already, as the removal would leave it: it changes nothing (a removal the
+            // file shows done, sent again).
+            Some(KindState::Gap { .. } | KindState::DecidedNone { .. }) => unchanged.push(entry),
             Some(KindState::StoredChoice { .. }) => failures.push(failure(
                 entry,
                 format!("{id} is a stored choice; use clear to take it back"),
@@ -861,10 +863,8 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
         match state.kind(id) {
             None => failures.push(unknown_id(entry, id)),
             Some(KindState::DecidedNone { .. } | KindState::StoredChoice { .. }) => {}
-            Some(KindState::Gap { .. }) => failures.push(failure(
-                entry,
-                format!("nothing is stored for {id}, so there is nothing to clear"),
-            )),
+            // Nothing stored, as the clear would leave it: it changes nothing.
+            Some(KindState::Gap { .. }) => unchanged.push(entry),
             Some(KindState::Stated { value }) if id.starts_with("bom.") => failures.push(failure(
                 entry,
                 format!(

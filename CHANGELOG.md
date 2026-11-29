@@ -6,6 +6,21 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **`useSpecifyHost`'s `externalReview` is the engine's whole review, and a refused review sets `error`**: the hook's
+  review (now `SpecifyHost.review(read, stated)`) comes from the file's engine, the worker's `review` with
+  `acceptDefaults` (what Save writes: defaults accepted, so `intent.general` lists the general dimensions) and
+  `review-given` without, keeping its `intent` (general dimensions, characteristic numbers, anchors) and `problems`
+  with the questions and `open` as the screens show them, so a host passes it straight to `SpecifyReview`. It was the
+  analysis-only review of the answers alone, whose intent had no general dimensions and no numbers or anchors. A review
+  the engine refuses sets `error` to its message (it was swallowed, leaving `ready` false and `error` null).
+- **A removal sent again is no edit**: the engine's edit check (and `edit`) treats an `items.remove` of a row the file
+  already shows open (a gap, or decided none) or of a characteristic number the file's history retired, and a `clear`
+  of a row nothing is stored for, as unchanged and takes it out of the list, as it does a `fill` or `change` restating
+  a row; it refused them ("the file states nothing for part.material, so there is nothing to remove"), taking the
+  whole list down. An id or number the file never had is still refused. A part setting answered as a list
+  (`part.notes` `["deburr", "break edges"]`) is compared with the text the row states for it (`"deburr; break edges"`),
+  so the same notes sent again, as a `fill` or a `change`, are unchanged too. `SpecifyHost`'s save and `compose()` drop
+  every entry the check reports unchanged (removals, `clear`, `none` as well as `fill` and `change`).
 - **Accepting a question Specify has no suggestion for no longer refuses the edit list.** Such an
   `accept_suggestions` entry (a part's material, say) was refused, blocking the rest of the save. It now
   writes nothing, the question stays open, and the write report lists it under `not_written`. An unknown

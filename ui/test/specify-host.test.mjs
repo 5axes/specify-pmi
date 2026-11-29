@@ -462,3 +462,57 @@ test('the hook returns the file\'s stated rows, and externalAnswers is the state
   assert.equal(seen.stated.ids.has('length:planes:1-2'), true);
   assert.equal(seen.externalAnswers['length:planes:1-2'], '±0.1');
 });
+
+// The review a host passes straight to SpecifyReview's externalReview is the engine's whole review: with acceptDefaults the
+// worker's `review` (what Save writes), so the intent has the general dimensions (the characteristics table's general row),
+// and the problems are the engine's; questions and open are as the screens show them.
+test('the host\'s review is the engine\'s whole review: intent with its general dimensions, problems, questions as the screens show them', async () => {
+  const bytes = readFileSync(new URL('../../tests/fixtures/spindle-sample.step', import.meta.url));
+  const f = file('spindle.step', bytes);
+  const host = await hostOn(f, { acceptDefaults: true });
+  const read = host.currentRead();
+  const review = await host.review(read, read.stated);
+  const engine = await client.request('review', { ...f, answers: {} });
+  assert.ok(engine.intent.general.length > 0 && engine.problems.length > 0, 'the fixture has general dimensions and a problem');
+  assert.deepEqual(review, forScreens(engine, read.stated), 'the engine\'s review, nothing stripped or recomputed');
+  assert.deepEqual(review.intent.general, engine.intent.general);
+  assert.deepEqual(review.problems, engine.problems);
+  assert.ok(review.intent.anchors, 'the intent keeps its anchors');
+  // Without acceptDefaults, the review of the answers alone, as whole.
+  const plain = await hostOn(f, { answers: { 'part.material': '6082-T6' } });
+  const given = await plain.review(read, read.stated);
+  assert.deepEqual(given, forScreens(await client.request('review-given', { ...f, answers: { 'part.material': '6082-T6' } }), read.stated));
+  assert.equal(given.intent.part.material, '6082-T6');
+  assert.deepEqual(given.problems, engine.problems);
+});
+
+test('a review the engine refuses sets the host\'s error with its message; the next review made clears it', async () => {
+  const host = await hostOn(file('plate.step', plate), { answers: { 'datum.A': 'not faces' } });
+  const read = host.currentRead();
+  assert.equal(await host.review(read, read.stated), null);
+  const { error } = host.getSnapshot();
+  assert.ok(error, 'error is set');
+  const direct = await client.request('review-given', { ...file('plate.step', plate), answers: { 'datum.A': 'not faces' } }).then(() => null, (e) => e.message);
+  assert.equal(error, direct, 'the engine\'s own message');
+  host.options = { ...host.options, answers: {} };
+  assert.ok(await host.review(read, read.stated));
+  assert.equal(host.getSnapshot().error, null);
+});
+
+// Re-saving a removal: held edits restored onto the file that removal wrote are sent again; the engine reports the removal
+// (and a clear of nothing stored, and notes answered as a list) unchanged, so the list sent is the rest of it, and nothing at all when that is all.
+test('a removal or clear the file already shows done is dropped from the list Save sends', async () => {
+  const saved = await client.edit(file('plate.step', plate), { edits: { fill: { 'part.material': 'Aluminium 6061' } } });
+  const first = await hostOn(file('stated.step', saved.bytes), { answers: { 'part.notes': ['deburr', 'break edges'] } });
+  first.reviewProps().stated.onRemove('part.material');
+  const list = await first.compose();
+  assert.ok(list.items.remove.length, 'the bin is a removal');
+  const removed = await client.edit(file('stated.step', saved.bytes), { edits: list });
+  assert.equal(removed.written, true, removed.message);
+  const again = await hostOn(file('removed.step', removed.bytes), { answers: { 'part.notes': ['deburr', 'break edges'] }, held: JSON.parse(JSON.stringify(first.heldEdits())) });
+  assert.ok(list.fill?.['part.notes'], 'the notes are written with the removal');
+  assert.deepEqual(await again.compose(), {}, 'the removal and the notes (a list, stated as one text) sent again are no edit');
+  const unchanged = await client.request('check-edits', { ...file('removed.step', removed.bytes), edits: { ...list, clear: ['part.coating'] } });
+  assert.equal(unchanged.applicable, true, unchanged.message);
+  assert.ok(unchanged.unchanged.includes('clear["part.coating"]'), JSON.stringify(unchanged.unchanged));
+});

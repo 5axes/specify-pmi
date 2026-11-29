@@ -6,9 +6,9 @@
 import type { WorkerClient } from '../../engine/rpc.ts';
 import { waitingOf, type WaitingAnswer } from './waiting.ts';
 import type { Edited, EditOutcome, EditRefused, EngineFile, WriteReport } from '../../engine/save.ts';
-import type { PmiAnswers, PmiQuestion } from '../../types/pmi.ts';
+import type { IntentReview, PmiAnswers, PmiQuestion } from '../../types/pmi.ts';
 import type { DrawnPmi } from '../drawn.ts';
-import { valueText, removeEdit } from '../edits/adapter.ts';
+import { asEngineTakes, forEngine, forScreens, valueText, removeEdit, type StatedRows } from '../edits/adapter.ts';
 import { PendingEdits, withDrafts, withoutSent, editList, type Pending } from '../edits/pending.ts';
 import type { AnswerDraft, EditList, PartEdits, SaveEdits } from '../edits/types.ts';
 import { buildAnswerEdit, composeEditList, editingProps, oneViewOf, readHost, rowName, type EditingProps, type HostRead } from './compose.ts';
@@ -122,6 +122,9 @@ export class SpecifyHost {
   private given: EngineFile | null = null;
   private saves = 0;
   private token = 0;
+  /** The last review asked for, and whether it was refused (its ``error`` the host shows). */
+  private reviews = 0;
+  private reviewFailed = false;
   private reading: EngineFile | null = null;
   /** Held edits by part: they outlast a part switch, and go with a new file (unless the host keeps them). */
   private held = new Map<number, PendingEdits>();
@@ -217,6 +220,7 @@ export class SpecifyHost {
     if (!file || !client) return Promise.resolve();
     const token = ++this.token;
     this.reading = file;
+    this.reviewFailed = false;
     this.set({ loading: true, error: null });
     this.ready = readHost(client, file).then((read) => {
       if (token === this.token) { this.reading = null; this.set({ read, loading: false }); }
@@ -227,6 +231,27 @@ export class SpecifyHost {
   }
 
   private part(): number { this.sync(); return partOf(this.file ?? this.options.file); }
+
+  /** The engine's review of ``read``'s file under the host's answers, whole (questions, open, the intent with its general
+   * dimensions, characteristic numbers and anchors, problems), as the screens show it: ``SpecifyReview``'s
+   * ``externalReview``. With ``acceptDefaults`` it is the review of what Save writes (the worker's ``review``: Specify's
+   * defaults accepted and marked as defaults, ``open`` of the answers alone); otherwise of the answers alone
+   * (``review-given``). ``stated``: the file's stated rows as the screens show them. The engine refusing sets ``error``
+   * (its message) and gives null; a later review made clears it. */
+  async review(read: HostRead, stated: StatedRows): Promise<IntentReview | null> {
+    const { client, acceptDefaults, generalDimensions, answers } = this.options;
+    if (!client) return null;
+    const token = ++this.reviews;
+    try {
+      const review = await client.request<IntentReview>(acceptDefaults ? 'review' : 'review-given',
+        { ...read.file, answers: forEngine(asEngineTakes(answers), stated) });
+      if (token === this.reviews && this.reviewFailed) { this.reviewFailed = false; this.set({ error: null }); }
+      return forScreens(review, stated, { generalDimensions: Boolean(generalDimensions) });
+    } catch (error) {
+      if (token === this.reviews) { this.reviewFailed = true; this.set({ error: error instanceof Error ? error.message : String(error) }); }
+      return null;
+    }
+  }
 
   /** Every part's held edits with the agent's drafts under them (a draft is never held: the person's edit on its row replaces it). */
   allPending(): ReadonlyMap<number, PendingEdits> {
@@ -349,22 +374,32 @@ export class SpecifyHost {
   }
 
   /** ``list`` without the entries the engine finds the file already says (a datum's faces, a hole's function in its
-   * own words, a general dimension as stated): an answer the file states is no edit, so a host that re-applies the
-   * answers it stored on a file Specify wrote sends nothing. The engine, not a comparison here, says what is the same. */
+   * own words, a general dimension as stated) or already lacks (a removal of a row that is open or a number retired, a
+   * clear of nothing stored): such an entry is no edit, so a host that re-applies the answers and removals it stored on
+   * a file Specify wrote sends nothing. The engine, not a comparison here, says what is the same. */
   private async withoutUnchanged(file: EngineFile, list: EditList): Promise<EditList> {
     const { client } = this.options;
     if (!client || !Object.keys(list).length) return list;
     const checked = await client.request<{ unchanged?: string[] }>('check-edits', { ...file, edits: list });
-    const entries = (checked.unchanged ?? []).flatMap((entry) => {
-      const [, section, id] = /^(fill|change)\[(".*")\]$/.exec(entry) ?? [];
-      return section && id ? [[section as 'fill' | 'change', JSON.parse(id) as string] as const] : [];
-    });
-    if (!entries.length) return list;
+    const unchanged = new Set(checked.unchanged ?? []);
+    if (!unchanged.size) return list;
+    // The engine names an entry `section[<JSON of its key>]` (`fill["part.material"]`, `items.remove[{"id":"part.material"}]`).
+    const named = (section: string, key: unknown) => unchanged.has(`${section}[${JSON.stringify(key)}]`);
     const out: EditList = { ...list };
-    for (const [section, id] of entries) {
-      const rest: Record<string, unknown> = { ...out[section] };
-      delete rest[id];
-      if (Object.keys(rest).length) out[section] = rest as never; else delete out[section];
+    for (const section of ['fill', 'change'] as const) {
+      const kept = Object.entries(out[section] ?? {}).filter(([id]) => !named(section, id));
+      if (kept.length) out[section] = Object.fromEntries(kept) as never; else delete out[section];
+    }
+    for (const section of ['none', 'accept_suggestions', 'clear'] as const) {
+      const kept = (out[section] ?? []).filter((id) => !named(section, id));
+      if (kept.length) out[section] = kept; else delete out[section];
+    }
+    if (out.items?.remove) {
+      const remove = out.items.remove.filter((target) => !named('items.remove', target));
+      const { remove: _, ...items } = out.items;
+      if (remove.length) out.items = { ...items, remove };
+      else if (Object.keys(items).length) out.items = items;
+      else delete out.items;
     }
     return out;
   }
