@@ -146,11 +146,13 @@ fn offset_parallel_and_cross_holes_are_not_treated_as_coaxial() {
     for direction in [false, true] {
         let mut a = a.clone();
         for face in a["faces"].as_array_mut().unwrap() {
+            // The coaxial test reads the face's exact axis (haecceity's), not its rounded
+            // direction and origin.
             if face["id"] == 17 {
                 if direction {
-                    face["direction"] = json!([0, 1, 0]);
+                    face["axis"]["direction"] = json!([0, 1, 0]);
                 } else {
-                    face["origin"] = json!([1, 0, 0]);
+                    face["axis"]["point"] = json!([1, 0, 0]);
                 }
             }
         }

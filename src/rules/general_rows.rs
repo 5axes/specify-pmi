@@ -377,7 +377,7 @@ fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
         return false;
     }
     let faces: Option<Vec<_>> = a.union(b).map(|&f| ctx.faces.get(f)).collect();
-    let Some(faces) = faces.filter(|f| f.iter().all(|f| f.kind == "plane")) else {
+    let Some(faces) = faces.filter(|f| f.iter().all(|f| f.plane.is_some())) else {
         return false;
     };
     faces
@@ -387,15 +387,10 @@ fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
 
 /// Two plane supports square to one line: a measurement from either is along it.
 fn parallel_planes(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
-    let normal = |faces: &BTreeSet<i64>| {
-        let face = ctx.faces.get(*faces.first()?)?;
-        (face.kind == "plane")
-            .then(|| face.direction().ok())
-            .flatten()
-    };
+    let normal = |faces: &BTreeSet<i64>| Some(ctx.faces.get(*faces.first()?)?.plane?.normal);
     normal(a)
         .zip(normal(b))
-        .is_some_and(|(a, b)| super::datums::parallel(&a, &b))
+        .is_some_and(|(a, b)| haecceity::measure::parallel(a, b))
 }
 
 /// Whether the offered row measures what `old` measured: the same located feature or far

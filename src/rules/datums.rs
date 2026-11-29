@@ -6,7 +6,9 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-use super::py::{self, dot};
+use haecceity::measure::{self, Axis, Plane};
+
+use super::py;
 use super::records::{
     AxisCandidate, Ctx, Datum, DatumCandidates, DatumKind, Datums, DefaultDatums, Face, Faces,
     PlaneCandidate,
@@ -47,10 +49,10 @@ pub(crate) fn classify(face_ids: &[i64], faces: &Faces) -> Result<Option<DatumKi
         // Python's chosen[0] raises IndexError; no caller passes an empty datum.
         return invalid("a datum needs at least one face");
     };
-    if chosen.iter().all(|f| f.is_plane()) && all(&chosen, |f| coplanar(f, first))? {
+    if chosen.iter().all(|f| f.plane.is_some()) && all(&chosen, |f| coplanar(f, first))? {
         return Ok(Some(DatumKind::Plane));
     }
-    if chosen.iter().all(|f| f.is_cylinder()) && all(&chosen, |f| coaxial(f, first))? {
+    if chosen.iter().all(|f| f.axis.is_some()) && all(&chosen, |f| coaxial(f, first))? {
         return Ok(Some(DatumKind::Axis));
     }
     Ok(None)
@@ -66,57 +68,40 @@ fn all(faces: &[&Face], test: impl Fn(&Face) -> Result<bool>) -> Result<bool> {
     Ok(true)
 }
 
-/// `_coplanar`: same normal and the same level along it.
+/// A flat face's exact plane, as the analysis carries it (`haecceity::measure::plane`).
+fn plane_of(f: &Face) -> Result<Plane> {
+    f.plane
+        .ok_or_else(|| Error::Invalid(format!("face {} has no 'plane'", f.id)))
+}
+
+/// A cylindrical face's exact axis and radius (`haecceity::measure::axis`).
+fn axis_of(f: &Face) -> Result<Axis> {
+    f.axis
+        .ok_or_else(|| Error::Invalid(format!("face {} has no 'axis'", f.id)))
+}
+
+/// A face's direction: a flat face's outward normal, a cylinder's axis direction.
+pub(crate) fn direction(f: &Face) -> Result<[f64; 3]> {
+    match (f.plane, f.axis) {
+        (Some(p), _) => Ok(p.normal),
+        (None, Some(a)) => Ok(a.direction),
+        (None, None) => invalid(format!("face {} has no 'plane' or 'axis'", f.id)),
+    }
+}
+
+/// `_coplanar`: facing the same way at one level (haecceity's test).
 pub(crate) fn coplanar(f: &Face, g: &Face) -> Result<bool> {
-    let n = f.direction()?;
-    let (a, b) = (f.centroid()?, g.centroid()?);
-    let offset = 0.0 + (a[0] - b[0]) * n[0] + (a[1] - b[1]) * n[1] + (a[2] - b[2]) * n[2];
-    Ok(same_direction(&n, &g.direction()?) && offset.abs() < 1e-4)
+    Ok(measure::coplanar(&plane_of(f)?, &plane_of(g)?))
 }
 
-/// `_coaxial`: the same radius on one axis (faces of one diameter).
+/// `_coaxial`: one diameter on one axis (faces of one hole or boss; haecceity's test).
 pub(crate) fn coaxial(f: &Face, g: &Face) -> Result<bool> {
-    Ok((f.radius()? - g.radius()?).abs() <= 1e-6 && same_axis(f, g)?)
+    Ok(measure::coaxial(&axis_of(f)?, &axis_of(g)?))
 }
 
-/// One axis, independent of diameter and direction sign.
+/// One axis, whatever the diameters and direction sign (haecceity's test).
 pub(crate) fn same_axis(f: &Face, g: &Face) -> Result<bool> {
-    if !parallel(&f.direction()?, &g.direction()?) {
-        return Ok(false);
-    }
-    let (o, p) = (f.origin()?, g.origin()?);
-    let d = [o[0] - p[0], o[1] - p[1], o[2] - p[2]];
-    let u = g.direction()?;
-    let cross = [
-        d[1] * u[2] - d[2] * u[1],
-        d[2] * u[0] - d[0] * u[2],
-        d[0] * u[1] - d[1] * u[0],
-    ];
-    Ok(hypot(&cross) < 1e-4)
-}
-
-/// `math.hypot` of three components, scaled so it neither overflows nor underflows.
-fn hypot(v: &[f64; 3]) -> f64 {
-    let scale = v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    if scale == 0.0 || !scale.is_finite() {
-        return scale;
-    }
-    let s = v.iter().map(|x| (x / scale) * (x / scale)).sum::<f64>();
-    scale * s.sqrt()
-}
-
-fn same_direction(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    dot(a, b) > 1.0 - 1e-6
-}
-
-/// `_parallel`: the same line, either way along it.
-pub(crate) fn parallel(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    (dot(a, b).abs() - 1.0).abs() < 1e-6
-}
-
-/// `_perpendicular`.
-pub(crate) fn perpendicular(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    dot(a, b).abs() < 1e-6
+    Ok(measure::same_axis(&axis_of(f)?, &axis_of(g)?))
 }
 
 /// Whether area `a` exceeds `b` by more than integration noise (1e-6 mm², or 1e-6 of the
@@ -197,7 +182,7 @@ fn plane_datums(candidates: &DatumCandidates, faces: &Faces) -> Result<DefaultDa
     let square: Vec<Flat<'_>> = flats
         .iter()
         .copied()
-        .filter(|p| perpendicular(&p.group.normal, &normal))
+        .filter(|p| measure::perpendicular(p.group.normal, normal))
         .collect();
     let Some(b) = largest(square.iter().copied()) else {
         return Ok((a_ids, Vec::new(), Vec::new()));
@@ -206,7 +191,7 @@ fn plane_datums(candidates: &DatumCandidates, faces: &Faces) -> Result<DefaultDa
         square
             .iter()
             .copied()
-            .filter(|p| p.id != b.id && perpendicular(&p.group.normal, &b.group.normal)),
+            .filter(|p| p.id != b.id && measure::perpendicular(p.group.normal, b.group.normal)),
     );
     Ok((a_ids, vec![b.id], c.map(|p| p.id).into_iter().collect()))
 }
@@ -322,7 +307,7 @@ fn turned_datums(
     a.sort_unstable();
     let shoulders: Vec<Flat<'_>> = flats(candidates)
         .into_iter()
-        .filter(|f| parallel(&f.group.normal, &axis.direction))
+        .filter(|f| measure::parallel(f.group.normal, axis.direction))
         .collect();
     let seats: Vec<Flat<'_>> = shoulders
         .iter()
@@ -357,7 +342,7 @@ pub(crate) fn axis_locates(bores: &[i64], datums: &Datums, faces: &Faces) -> Res
     let axis = faces.at(*first)?;
     for &id in bores {
         let face = faces.at(id)?;
-        if !face.is_cylinder() || !same_axis(face, axis)? {
+        if face.axis.is_none() || !same_axis(face, axis)? {
             return Ok(false);
         }
     }
@@ -710,13 +695,13 @@ fn square(feature: &Datum, datum: &Datum, faces: &Faces) -> Result<bool> {
         let Some(&i) = d.faces.first() else {
             return invalid("a datum needs at least one face");
         };
-        faces.at(i)?.direction()
+        direction(faces.at(i)?)
     };
     let (u, v) = (first(feature)?, first(datum)?);
     Ok(if feature.kind == datum.kind {
-        perpendicular(&u, &v)
+        measure::perpendicular(u, v)
     } else {
-        parallel(&u, &v)
+        measure::parallel(u, v)
     })
 }
 

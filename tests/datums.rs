@@ -359,11 +359,15 @@ fn faces(specs: &[Value]) -> Faces {
 // test_datums.py::test_a_bore_parallel_to_datum_a_gets_no_control
 #[test]
 fn a_bore_parallel_to_datum_a_gets_no_control() {
-    // A cross-bore runs along A: it would need parallelism, which v1 cannot write.
+    // A cross-bore runs along A: it would need parallelism, which v1 cannot write. The square
+    // test reads each face's exact plane or axis (haecceity's), not its rounded direction.
     let faces = faces(&[
-        json!({"kind": "plane", "direction": [0, 0, 1]}),
-        json!({"kind": "cylinder", "direction": [1, 0, 0]}),
-        json!({"kind": "cylinder", "direction": [0, 0, 1]}),
+        json!({"kind": "plane", "direction": [0, 0, 1],
+               "plane": {"normal": [0, 0, 1], "point": [0, 0, 0]}}),
+        json!({"kind": "cylinder", "direction": [1, 0, 0],
+               "axis": {"point": [0, 0, 0], "direction": [1, 0, 0], "radius": 2.0}}),
+        json!({"kind": "cylinder", "direction": [0, 0, 1],
+               "axis": {"point": [0, 0, 0], "direction": [0, 0, 1], "radius": 2.0}}),
     ]);
     let datum = |faces: Vec<i64>, kind| Datum {
         faces,

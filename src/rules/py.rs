@@ -246,11 +246,6 @@ pub fn sort_by_float<T>(items: &mut [T], key: impl Fn(&T) -> f64) {
     });
 }
 
-/// `sum(x * y for x, y in zip(a, b))`, left to right as Python adds.
-pub fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-    0.0 + a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

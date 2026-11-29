@@ -24,7 +24,9 @@ use serde_json::{Map, Value};
 use crate::choices::{GENERAL, code};
 use crate::extras;
 use crate::pyfmt::{g, signed_g};
-use crate::rules::datums::{axis_locates, chosen_datums, classify, coaxial, parallel, turned_seat};
+use crate::rules::datums::{
+    axis_locates, chosen_datums, classify, coaxial, direction, turned_seat,
+};
 use crate::rules::{self, Ctx, DatumKind, Error, LOCATING, Result, object, str_of, truthy};
 
 /// The problems with `answers` (defaults standing in for the rest) on `analysis`, each
@@ -214,7 +216,7 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
             let theirs = faces.at(face_ids(earlier.get("faces"))[0])?;
             let same = match (kind, theirs_kind) {
                 (DatumKind::Plane, DatumKind::Plane) => {
-                    parallel(&mine.direction()?, &theirs.direction()?)
+                    haecceity::measure::parallel(direction(mine)?, direction(theirs)?)
                 }
                 (DatumKind::Axis, DatumKind::Axis) => coaxial(mine, theirs)?,
                 _ => false,
