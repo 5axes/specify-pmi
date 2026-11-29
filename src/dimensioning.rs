@@ -271,7 +271,6 @@ pub(crate) fn apply(
         &group_supports,
         &mut unresolved,
     );
-    filters::drop_faceless_supports(&mut required);
     intent
         .general
         .retain(|r| !baselines::same_span(&input, &required, &group_supports, r));

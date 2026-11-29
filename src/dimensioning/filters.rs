@@ -1,5 +1,4 @@
-//! Planner rows dropped after planning: curved ends and thread drilling (stay);
-//! faceless supports (joint list 1.6).
+//! Planner rows dropped after planning: curved ends and thread drilling.
 use quiddity::dimensioning::{Input, Kind, Required};
 use serde_json::Value;
 
@@ -29,14 +28,5 @@ pub(super) fn drop_thread_drilling(required: &mut Vec<Required>, input: &Input, 
                 && overlaps(&ids(a, "faces"), &h.support.faces)
                 && a.get(if role == "bore.depth" { "drill_depth" } else { "drill_diameter" })
                     .and_then(Value::as_f64).is_some_and(|n| (n-r.nominal).abs()<1e-4)))))
-    });
-}
-
-pub(super) fn drop_faceless_supports(required: &mut Vec<Required>) {
-    // Synthetic envelope supports are useful to a drawing, but cannot anchor our
-    // semantic location PMI. Keep the recognition deferrals and never invent faces.
-    required.retain(|r| {
-        !matches!(&r.kind, Kind::Location { from, to, .. }
-        if from.faces.is_empty() || to.faces.is_empty())
     });
 }
