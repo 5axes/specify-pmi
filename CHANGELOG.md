@@ -25,12 +25,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   plan's `start` faces (the surface the hole opens on, with its coplanar faces): on those faces when
   square to the axis, else at the axis point where the axis meets them. A depth that would start on a
   plane the plan does not name is not written, with its reason; a rim or axis start is unchanged.
-- **A location to a curved end is written at its tangent point** (#314): on the cylinder face where
-  the part's bound touches it, with that point as supplemental geometry, so it reads back as the
-  distance to the tangent, not to the axis (NIST CTC-02's 680, 375, 185 and 230 on its drafted
-  ends, CTC-03's ends, GRM-02's). A curved end quiddity gives no tangent (a bound reached only by
-  inclined faces, as CTC-04's 130.604) is listed as not written, with its reason, rather than
-  dropped silently.
+- **A location to a curved end is written at its tangent point** (#314): on the end's faces with
+  the point where the part's bound touches its cylinder as supplemental geometry, so it reads back
+  as the distance to the tangent, not to the axis (NIST CTC-02's drafted ends: 680 and 75; CTC-03's
+  ends; GRM-02's), and a reopened file states the row it was written for. A bound no cylinder
+  touches (reached only by inclined faces, as CTC-04's 130.604) is still left to a drawing.
 - **Depths are written from quiddity's published ends.** Each depth's two ends (the planes bounding
   its stage, else its circular rims, else a point on the axis) come from quiddity, not from the
   writer's own station search; old saved plans with a hole's floor among its carrier faces are

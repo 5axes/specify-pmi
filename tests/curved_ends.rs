@@ -1,6 +1,6 @@
 //! A location to a curved end (#314) is written to the point where the part's bound touches the
-//! cylinder (quiddity's `Support::tangent`), on that face: it reads back with its value, its
-//! face, and a measurement of that value, not one to the cylinder's axis.
+//! cylinder (quiddity's `Support::tangent`), on the end's faces: it reads back with its value, its
+//! faces, and a measurement of that value, not one to the cylinder's axis.
 mod common;
 
 use std::collections::BTreeSet;
@@ -36,8 +36,8 @@ fn save(loaded: &part::LoadedPart) -> (part::LoadedPart, Vec<String>) {
     )
 }
 
-/// Every written curved-end location: its nominal, after checking its value, its tangent face and
-/// its measured length.
+/// Every written curved-end location: its nominal, after checking its value, its faces (the end's,
+/// with the tangent face) and its measured length.
 fn check_saved(back: &part::LoadedPart) -> Vec<f64> {
     let read = pmi::read(
         &Document::parse(back.bytes.to_vec()).unwrap(),
@@ -85,7 +85,10 @@ fn check_saved(back: &part::LoadedPart) -> Vec<f64> {
                 .find(|s| s.feature == planned.feature)
                 .unwrap_or(planned);
             match &planned.tangent {
-                Some(tangent) => assert_eq!(faces, BTreeSet::from([tangent.face]), "{}", r.id),
+                Some(tangent) => {
+                    assert!(faces.contains(&tangent.face), "{}", r.id);
+                    assert_eq!(faces, planned.faces.iter().copied().collect(), "{}", r.id);
+                }
                 None if planned.feature.starts_with("end:") => panic!("{}: no tangent", r.id),
                 None => {}
             }

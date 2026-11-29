@@ -253,6 +253,7 @@ pub(crate) fn apply(
     let (retained, kept) = specified::retained_rows(&mut input, intent, &without_levels);
     let (mut required, _) = shared::plan(&input);
     required.retain(|r| !retained.contains(&r.id));
+    filters::drop_tangentless_ends(&mut required);
     filters::drop_thread_drilling(&mut required, &input, intent);
     let mut unresolved = Vec::new();
     deferred::drop_shoulder_stations(&mut required, &mut unresolved);

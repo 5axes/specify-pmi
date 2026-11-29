@@ -11,6 +11,16 @@ use crate::rules::Intent;
 use super::baselines::depth_intervals;
 use super::{DEPTH_NEAR, ids, overlaps};
 
+pub(super) fn drop_tangentless_ends(required: &mut Vec<Required>) {
+    // A curved end is written at quiddity's tangent point (#314). A bound no cylinder touches
+    // (reached only by inclined faces) has none: a location to it could only read as one to an
+    // axis, so, like the bounding-box envelope's, it is left to a drawing.
+    required.retain(|r| {
+        !matches!(&r.kind, Kind::Location { from, to, .. }
+            if [from, to].into_iter().any(|s| s.feature.starts_with("end:") && s.tangent.is_none()))
+    });
+}
+
 pub(super) fn drop_thread_drilling(required: &mut Vec<Required>, input: &Input, intent: &Intent) {
     // The thread callout already carries these atomic drilling requirements.
     // Keep enlargements (counterbores, spotfaces, countersinks) independent.

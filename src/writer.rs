@@ -2853,8 +2853,9 @@ fn planned_kind(
                 .find(|s| s.feature == id)
                 .ok_or_else(|| WriteError::Invalid(format!("planner support {id} is absent")))?;
             // A curved end (`end:`) is measured at the point where the part's bound touches
-            // its cylinder: a point-specific aspect, that face and the tangent point on it. On
-            // the face alone a reader would measure to the cylinder's axis (#314).
+            // its cylinder: a point-specific aspect, the end's faces with the tangent point on
+            // them. On the faces alone a reader would measure to the cylinder's axis (#314); the
+            // faces stay the support's, so a reopened file states the row it was written for.
             let tangent = support.tangent.as_deref();
             if support.feature.starts_with("end:") && tangent.is_none() {
                 return invalid(format!(
@@ -2900,7 +2901,12 @@ fn planned_kind(
                     });
                 let point = Anchor::Geometry(pmi::GeometryId(i));
                 Feature::Items(match tangent {
-                    Some(t) => vec![Anchor::Face(FaceIndex(t.face)), point],
+                    Some(_) => support
+                        .faces
+                        .iter()
+                        .map(|&i| Anchor::Face(FaceIndex(i)))
+                        .chain([point])
+                        .collect(),
                     None => vec![point],
                 })
             }
