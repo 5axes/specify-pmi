@@ -323,7 +323,7 @@ pub fn interpret<S: AsRef<str>>(
         });
         let offered = options
             .iter()
-            .any(|o| crate::general::plus_minus(o.as_ref()).is_some());
+            .any(|o| crate::tolerancing::plus_minus(o.as_ref()).is_some());
         if offered && let Some(figure) = FIGURE.captures(&typed.to_lowercase()) {
             let number = |m: &str| pyfmt::parse_float(m).map(pyfmt::g);
             if let Some(mm) = number(&figure[1]) {
@@ -331,7 +331,7 @@ pub fn interpret<S: AsRef<str>>(
                     Some(percent) => format!("±{mm} mm or ±{percent} %"),
                     None => format!("±{mm} mm"),
                 };
-                if crate::general::plus_minus(&named).is_some() {
+                if crate::tolerancing::plus_minus(&named).is_some() {
                     return Ok(named);
                 }
             }

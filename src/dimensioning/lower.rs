@@ -186,7 +186,7 @@ pub(super) fn lower(
                     .and_then(|g| {
                         // Match the six-decimal nominal written to STEP; rigid-frame
                         // noise at an ISO range boundary must not widen the tolerance.
-                        crate::general::deviation(g, crate::rules::round(required.nominal, 6))
+                        crate::tolerancing::deviation(g, crate::rules::round(required.nominal, 6))
                     })
                 {
                     row.insert("upper".into(), json!(t));

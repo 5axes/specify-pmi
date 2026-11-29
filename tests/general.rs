@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
-use specify_pmi::general::deviation;
+use specify_pmi::tolerancing::deviation;
 use specify_pmi::rules::{Intent, apply_with_defaults};
 
 fn analysis(case: &str) -> Value {

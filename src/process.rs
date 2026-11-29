@@ -535,7 +535,7 @@ pub(crate) fn lapsed(ctx: &Ctx<'_>, answers: &Map<String, Value>) -> Vec<(String
         let lapses = if id.starts_with("hole.function:") {
             crate::choices::PRINTED_HOLES.contains(&text) && !printed_plastic(process)
         } else if id == "part.general_tolerance" {
-            crate::general::plus_minus(text).is_some() && general_tolerance(process).is_none()
+            crate::tolerancing::plus_minus(text).is_some() && general_tolerance(process).is_none()
         } else {
             false
         };

@@ -4,7 +4,7 @@ mod common;
 use haecceity::{p21::Document, pmi};
 use serde_json::{Map, Value, json};
 use specify_pmi::{
-    api, choices, existing, general, part, pmi_scene, revision, rules, standards, writer,
+    api, choices, existing, part, pmi_scene, revision, rules, standards, tolerancing, writer,
 };
 use std::path::Path;
 
@@ -262,8 +262,8 @@ fn combined_classes_are_choices_and_round_trip_without_changing_defaults() {
             let name = format!("ISO 2768-{linear}{geometric}");
             assert!(q.options.contains(&name));
             assert_eq!(
-                general::deviation(&name, 24.),
-                general::deviation(&format!("ISO 2768-{linear}"), 24.)
+                tolerancing::deviation(&name, 24.),
+                tolerancing::deviation(&format!("ISO 2768-{linear}"), 24.)
             );
             assert_eq!(
                 choices::interpret(

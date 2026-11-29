@@ -4068,7 +4068,7 @@ fn part_pmi_observed(
                 }
                 lines.written.push(format!("general tolerance {new}"));
             }
-        } else if crate::general::plus_minus(&text).is_some() {
+        } else if crate::tolerancing::plus_minus(&text).is_some() {
             // A ± figure is no ISO 2768 class, which the kernel's general tolerance carries:
             // it is written as the part's general tolerance note.
             if stated("general tolerance", old, &text, &mut lines)? {

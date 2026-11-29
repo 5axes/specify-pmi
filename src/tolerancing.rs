@@ -240,6 +240,113 @@ pub fn settle(analysis: &Value, state: &State) -> api::Result<(Value, State)> {
     Ok((review, state))
 }
 
+// The general tolerance's linear deviations (ISO 2768-1 or a ± figure), as the planner's
+// General rows and the tolerance questions read them.
+
+/// ISO 2768-1 permissible deviations (±mm) for linear dimensions, by class, for nominal sizes
+/// up to each bound in [`BOUNDS`] (over 0.5 mm); None where the class sets none.
+pub const ISO_2768: [(char, [Option<f64>; 8]); 4] = [
+    (
+        'f',
+        [
+            Some(0.05),
+            Some(0.05),
+            Some(0.1),
+            Some(0.15),
+            Some(0.2),
+            Some(0.3),
+            Some(0.5),
+            None,
+        ],
+    ),
+    (
+        'm',
+        [
+            Some(0.1),
+            Some(0.1),
+            Some(0.2),
+            Some(0.3),
+            Some(0.5),
+            Some(0.8),
+            Some(1.2),
+            Some(2.0),
+        ],
+    ),
+    (
+        'c',
+        [
+            Some(0.2),
+            Some(0.3),
+            Some(0.5),
+            Some(0.8),
+            Some(1.2),
+            Some(2.0),
+            Some(3.0),
+            Some(4.0),
+        ],
+    ),
+    (
+        'v',
+        [
+            None,
+            Some(0.5),
+            Some(1.0),
+            Some(1.5),
+            Some(2.5),
+            Some(4.0),
+            Some(6.0),
+            Some(8.0),
+        ],
+    ),
+];
+
+/// The upper bound of each range of nominal sizes, mm.
+pub const BOUNDS: [f64; 8] = [3.0, 6.0, 30.0, 120.0, 400.0, 1000.0, 2000.0, 4000.0];
+
+/// A ± general tolerance figure (`±0.3 mm`, `±0.3 mm or ±0.3 %`, with a parenthesised
+/// note after it): millimetres and, if given, the percentage of the nominal, the greater of
+/// which applies. None for anything else, an ISO 2768 class among them.
+pub fn plus_minus(general: &str) -> Option<(f64, Option<f64>)> {
+    static FIGURE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^±([0-9]+(?:\.[0-9]+)?) mm(?: or ±([0-9]+(?:\.[0-9]+)?) %)?(?: \([^()]*\))?$",
+        )
+        .expect("a valid pattern")
+    });
+    let caps = FIGURE.captures(general)?;
+    let mm: f64 = caps[1].parse().ok()?;
+    let percent = match caps.get(2) {
+        Some(p) => Some(p.as_str().parse().ok()?),
+        None => None,
+    };
+    (mm > 0.0 && percent.is_none_or(|p: f64| p > 0.0)).then_some((mm, percent))
+}
+
+/// The ± `general` (e.g. `ISO 2768-m`, or a ± figure) allows `nominal`; None where the class
+/// sets none.
+pub fn deviation(general: &str, nominal: f64) -> Option<f64> {
+    if let Some((mm, percent)) = plus_minus(general) {
+        return Some(percent.map_or(mm, |p| mm.max(nominal * p / 100.0)));
+    }
+    let text = crate::pyfmt::strip(general);
+    let class = text.rsplit('-').next().unwrap_or(text).to_lowercase();
+    let mut chars = class.chars();
+    let letter = chars.next()?;
+    // A combined designation keeps the same ISO 2768-1 linear table. Specify
+    // has no ISO 2768-2 tables, so the geometric class adds no invented defaults.
+    if !matches!(chars.next(), None | Some('h' | 'k' | 'l')) || chars.next().is_some() {
+        return None;
+    };
+    let (_, row) = ISO_2768.iter().find(|(c, _)| *c == letter)?;
+    // BOUNDS is a nonempty constant table.
+    if !(0.5 <= nominal && nominal <= BOUNDS[BOUNDS.len() - 1]) {
+        return None;
+    }
+    // bisect_left: the first range whose bound is at least the nominal size.
+    // nominal is bounded by the last BOUNDS entry; every constant row has BOUNDS.len() entries.
+    row[BOUNDS.partition_point(|&b| b < nominal)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
