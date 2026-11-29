@@ -4,7 +4,7 @@
 import type { ComponentProps } from 'react';
 import type { WorkerClient } from '../../engine/rpc.ts';
 import type { EngineFile } from '../../engine/save.ts';
-import type { IntentReview, PmiAnalysis, PmiAnswers, PmiExtra, PmiQuestion } from '../../types/pmi.ts';
+import type { IntentReview, PmiAnalysis, PmiAnswers, PmiExtra, PmiMesh, PmiQuestion } from '../../types/pmi.ts';
 import type { SpecifyReview, CalledOut } from '../SpecifyReview.tsx';
 import type { DrawnPmi } from '../drawn.ts';
 import { describe as describeExtra } from '../added.ts';
@@ -32,21 +32,23 @@ export interface HostRead {
   model: PanelModel;
   /** The file's length unit. */
   units: 'in' | 'mm';
+  /** The part's mesh, when the read had it (the drawn scene's layout needs it). */
+  mesh?: PmiMesh;
 }
 
 /** Reads ``file``'s table from the engine (`open`, whose analysis carries it) and the questions its rows answer. */
 export async function readHost(client: Pick<WorkerClient, 'request'>, file: EngineFile): Promise<HostRead> {
-  const snapshot = await client.request<{ analysis: PmiAnalysis }>('open', file);
-  return readAnalysis(client, file, snapshot.analysis);
+  const snapshot = await client.request<{ analysis: PmiAnalysis; mesh?: PmiMesh }>('open', file);
+  return readAnalysis(client, file, snapshot.analysis, snapshot.mesh);
 }
 
 /** The same from an analysis the host already has (it opened the file for its mesh too). */
-export async function readAnalysis(client: Pick<WorkerClient, 'request'>, file: EngineFile, analysis: PmiAnalysis): Promise<HostRead> {
+export async function readAnalysis(client: Pick<WorkerClient, 'request'>, file: EngineFile, analysis: PmiAnalysis, mesh?: PmiMesh): Promise<HostRead> {
   const bare = await client.request<IntentReview>('review-analysis-given', { analysis: bareAnalysis(analysis), answers: {} });
   const table = tableOf(analysis);
   return {
     file, analysis, table, bare: bare.questions, stated: statedRows(table, bare.questions, analysis),
-    model: panelModel(table, bare.questions, analysis.features), units: fileLengthUnit(file.bytes),
+    model: panelModel(table, bare.questions, analysis.features), units: fileLengthUnit(file.bytes), ...(mesh ? { mesh } : {}),
   };
 }
 

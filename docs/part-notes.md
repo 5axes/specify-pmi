@@ -10,6 +10,9 @@ kind is `text_list`, with default `[]`. Non-array answers and non-string members
 by both the rules and the direct intent writer. An empty list writes nothing; every member
 of a nonempty list is written literally, including empty strings, whitespace, duplicates and
 words such as `None`. The intent carries the list as `part.notes` (key `notes` within `part`).
+In an edit list, a value meaning none (`"none"`, the shape a host may keep a "None needed" answer in,
+or `[]`) and a `none` entry store the notes' none, `[]`: over a file stating notes, a `change` to it
+removes them and decides the notes none.
 
 Each note is a part-owned `AttributeSet` named `semantic text`, following the existing part
 notes and PMI practice §7.4. It holds:

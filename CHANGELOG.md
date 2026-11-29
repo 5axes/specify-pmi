@@ -6,6 +6,16 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **`useSpecifyHost({ scene: true })` builds the 3D view's `drawn`**: the hook returns `drawn` and `sceneSemantic` (also in
+  `reviewProps`), the PMI the local app draws: the engine's exact scene of the host's answers and the part's held edits,
+  Specify's un-asked defaults as "Suggested by Specify", laid out on the annotation planes, rebuilt when the answers or held
+  edits change. The code moved from `ui/app` into the package (`sceneStateFor`, `drawnScene`; `SpecifyHost.drawnScene`), and
+  the app uses it, so there is one copy. `HostRead` carries the part's `mesh` when the read had it.
+- **`"none"` for `part.notes` is no notes**: an edit list's `"none"` (or `[]`) for the part's notes, the shape a host kept a
+  "None needed" answer in, is stored as the notes' none, an empty list, on every surface (CLI `write`, WASM `edit`, Python):
+  over a file stating notes, a `change` to it removes them and decides the notes none; it was refused ("'none' is not an
+  answer to part.notes: expected an ordered list of strings"), as was a `change` to `[]`. The package's `asEngineTakes`
+  reads a `'none'` notes answer as `[]` (it made it the one note "none").
 - **`useSpecifyHost`'s `externalReview` is the engine's whole review, and a refused review sets `error`**: the hook's
   review (now `SpecifyHost.review(read, stated)`) comes from the file's engine, the worker's `review` with
   `acceptDefaults` (what Save writes: defaults accepted, so `intent.general` lists the general dimensions) and

@@ -45,3 +45,4 @@ export type {
 export { useSpecifyHost, type UseSpecifyHost } from './specify/host/use-specify-host';
 export { SpecifyHost, type HeldEdits, type SavedElsewhere, type SpecifyHostOptions, type SpecifyHostState, type ReviewPropsFromHost } from './specify/host/specify-host';
 export { readHost, readAnalysis, type HostRead } from './specify/host/compose';
+export { sceneStateFor, drawnScene, type SceneState, type DrawnScene } from './specify/host/scene';

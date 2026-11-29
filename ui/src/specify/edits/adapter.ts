@@ -63,10 +63,12 @@ export function statedRows(table: FeatureTable, bare: readonly PmiQuestion[], an
 }
 
 /** ``answers`` in the shapes the 0.3 engine takes: the part's notes as a list of lines (the
- * editor's field gives one text). */
+ * editor's field gives one text), and ``'none'`` for them (the shape a "None needed" answer was kept in)
+ * as no notes, ``[]``. */
 export function asEngineTakes(answers: PmiAnswers): PmiAnswers {
   const notes = answers['part.notes'];
   if (typeof notes !== 'string') return answers;
+  if (/^none$/i.test(notes.trim())) return { ...answers, 'part.notes': [] };
   return { ...answers, 'part.notes': notes.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) };
 }
 
