@@ -156,7 +156,12 @@ Questions use `to_presented_dict()` with `diameter` and `depth` added when prese
 holes position"), with no question mark or input hint; show `prompt` where the question is
 asked. A question
 with a default has `source` beside `basis`, the rule behind the default
-([rule-sources.md](rule-sources.md#rule-ids)). `open`
+([rule-sources.md](rule-sources.md#rule-ids)). When a datum moves, a general dimension is
+re-planned under a new id (`location:holes:1-9` becomes `location:holes:3-9`); the review takes
+the answer given to the row as it was as the new row's, in its terms, and lists each move in
+`followed` (`{from, to, value}`), which the package's host applies to the answers it shows. A
+file's stored answers are resumed under the new id the same way (`resume.followed`, `[old, new]`
+pairs, as `resume.migrated`). `open`
 is the list of ids returned by `rules::open_questions`. `intent` is `api::preview(...).to_dict()`;
 `sources` maps the ID of each answer that is its question's default to that default's source;
 `problems` comes from `problems::problems`. Native front ends can use `api::review` directly.
