@@ -495,10 +495,28 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
                 }
             }
         }
+        // An axial frame fixes only its axis: its x and y are any pair about it, so a moved
+        // turned part may report another pair (quiddity 0.7.0 plans the pin's step levels).
+        let mut actual_intent = ib.to_dict();
+        for intent in [&mut expected_intent, &mut actual_intent] {
+            for collection in ["requirements", "general"] {
+                for row in intent[collection].as_array_mut().unwrap() {
+                    if let Some(frame) = row
+                        .get_mut("planner")
+                        .and_then(|p| p.get_mut("frame"))
+                        .and_then(Value::as_object_mut)
+                        .filter(|frame| frame.get("gauge") == Some(&json!("axial")))
+                    {
+                        frame.remove("x");
+                        frame.remove("y");
+                    }
+                }
+            }
+        }
         let differences = common::compare(
             name,
             &expected_intent,
-            &ib.to_dict(),
+            &actual_intent,
             &common::Tolerances::default().with("*", 1e-5, 1e-8),
         );
         assert!(differences.is_empty(), "{name}: {differences:?}");

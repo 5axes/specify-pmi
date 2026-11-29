@@ -1726,10 +1726,9 @@ fn raw_intent(
     if let Some(metadata) = ctx.analysis.get("dimensioning")
         && metadata.get("applicable") != Some(&Value::Bool(false))
     {
-        let mut input = serde_json::from_value(metadata.clone())
+        let input = serde_json::from_value(metadata.clone())
             .map_err(|e| Error::Invalid(format!("dimensioning input: {e}")))?;
         crate::dimensioning::general_plane_rows(&mut intent.general, metadata);
-        crate::dimensioning::step_levels(&mut input, &ctx.features, &intent.general)?;
         if let Some(stated) = ctx.analysis.get("dimensioning_stated") {
             intent.requirements.extend(
                 serde_json::from_value::<Vec<Map<String, Value>>>(stated.clone())

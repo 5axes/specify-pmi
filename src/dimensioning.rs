@@ -62,68 +62,6 @@ pub(crate) fn input(part: &haecceity::Part) -> Result<Input, String> {
     Input::from_recognition(part, vec![], Policy::default())
 }
 
-/// The shared planner has a single height ladder. Feed any other recognised
-/// levels through its per-axis plane stations, using exact plane coordinates.
-pub(crate) fn step_levels(
-    input: &mut Input,
-    features: &[crate::rules::records::Feature<'_>],
-    general: &[Map<String, Value>],
-) -> Result<(), crate::rules::Error> {
-    use haecceity::geom::dot;
-
-    let axes = [input.frame.x, input.frame.y, input.frame.z];
-    // A retained physical measurement already gives this station its row.
-    // Keep its original reference faces and therefore its existing ID.
-    let measured: BTreeSet<_> = general
-        .iter()
-        .filter(|row| {
-            row.get("kind").and_then(Value::as_str) == Some("location")
-                && row.get("feature").and_then(Value::as_str) == Some("")
-                && deferred(input, row)
-        })
-        .flat_map(|row| ids(row, "faces"))
-        .collect();
-    for level in features.iter().filter(|f| f.family == "step_levels") {
-        let Some(direction) = level
-            .get("height_axis")?
-            .and_then(crate::features::axis_direction)
-        else {
-            continue;
-        };
-        let Some(axis) = axes
-            .iter()
-            .position(|&a| dot(a, direction).abs() > 1.0 - 1e-6)
-        else {
-            continue;
-        };
-        let faces: Vec<_> = level
-            .faces()?
-            .iter()
-            .filter_map(|&f| usize::try_from(f).ok())
-            .collect();
-        for plane in input
-            .planes
-            .iter()
-            .filter(|p| p.axis == axis && overlaps(&faces, &p.support.faces))
-        {
-            let at = plane.support.at[axis];
-            let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane.support.faces.iter().any(|f| measured.contains(f))
-                || (axis == input.steps.axis && input.steps.heights.iter().any(same))
-                || input
-                    .steps
-                    .shoulders
-                    .iter()
-                    .any(|p| p.axis == axis && same(&p.support))
-            {
-                continue;
-            }
-            input.steps.shoulders.push(plane.clone());
-        }
-    }
-    Ok(())
-}
-
 /// A supporting cap has no standalone location. Quiddity's own level
 /// inventory determines step measurements, independently of other plane lengths.
 pub(crate) fn general_plane_rows(general: &mut Vec<Map<String, Value>>, metadata: &Value) {
@@ -877,7 +815,64 @@ pub(crate) fn apply(
             input.specified.push(s.clone());
         }
     }
+    // A retained physical measurement already locates its station. State it to the planner
+    // so specified-wins retires the generated location there; the row itself stays as it is,
+    // keeping its reference faces and therefore its ID. A row is retained on its own
+    // account, not merely because a step level's shoulder now sits on its station.
+    let mut without_levels = input.clone();
+    without_levels
+        .steps
+        .shoulders
+        .retain(|p| !p.support.feature.starts_with("plane:"));
+    let mut retained = BTreeSet::new();
+    for r in &intent.general {
+        if r.get("kind").and_then(Value::as_str) != Some("location")
+            || r.get("feature").and_then(Value::as_str) != Some("")
+            || !deferred(&without_levels, r)
+        {
+            continue;
+        }
+        let faces = ids(r, "faces");
+        // Only the recognised step levels the planner locates as plane shoulders.
+        if !input
+            .steps
+            .shoulders
+            .iter()
+            .any(|p| p.support.feature.starts_with("plane:") && overlaps(&faces, &p.support.faces))
+        {
+            continue;
+        }
+        let (Some(from), Some(to)) = (
+            support(&input, &ids(r, "reference"), &[]),
+            support(&input, &faces, &[]),
+        ) else {
+            continue;
+        };
+        let Some(axis) = input
+            .planes
+            .iter()
+            .find(|p| p.support == from)
+            .map(|p| p.axis)
+        else {
+            continue;
+        };
+        let mut s = Required::new(
+            format!("retained:dim:{}/to/{}/{axis}", from.feature, to.feature),
+            Kind::Location {
+                from,
+                to: to.clone(),
+                axis,
+            },
+            r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+            1,
+            contract(r),
+        );
+        s.covers = vec![to.feature];
+        retained.insert(s.id.clone());
+        input.specified.push(s);
+    }
     let (mut required, _) = shared::plan(&input);
+    required.retain(|r| !retained.contains(&r.id));
     // The thread callout already carries these atomic drilling requirements.
     // Keep enlargements (counterbores, spotfaces, countersinks) independent.
     required.retain(|r| {

@@ -6,6 +6,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **quiddity's planner locates the step levels; Specify no longer adds them.** `dimensioning::step_levels`
+  is deleted: quiddity 0.7.0's plan already gives each recognised step level on every frame axis its
+  shoulder location. A station a retained General location already measures is stated to the planner
+  as a specified requirement, so the planner's own location there retires and the row keeps its
+  reference faces and ID. A hole's counterbore or step floor is no longer a shoulder (its depth
+  measures it): CTC-02 loses those plane-to-floor locations, such as `length:planes:146-149`.
 - **Saved answers are rebound by quiddity's own unchanged verdict** (#271). `resume` no longer matches
   fingerprints itself: it calls `quiddity::correspondence::correspond` and reads its `verdict`
   (`Unchanged` rebinds through `face_map()`, `Symmetric` holds face answers back as the axisymmetric
