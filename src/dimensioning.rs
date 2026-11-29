@@ -11,7 +11,6 @@ mod contracts;
 mod deferred;
 mod filters;
 mod lower;
-mod origins;
 mod positioned;
 mod specified;
 mod stated;
@@ -229,7 +228,7 @@ pub(crate) fn apply(
     let (hole_requirements, _) = shared::plan(&holes);
     // Resolve an already-stated pattern origin through the shared planner, including
     // origins that its all-General pass conveyed through a coincident neighbouring hole.
-    let group_supports = origins::pattern_origins(&input, &holes);
+    let group_supports = shared::pattern_origins(&holes);
     let covered_locations =
         contracts::answered_contracts(&mut input, intent, &holes, &mut authorities);
     // A step level's shoulder (a `plane:` support the planner locates itself) does not defer
