@@ -9,11 +9,10 @@
 //! What differs from Python:
 //!
 //! - The point. Python takes Quiddity's `inspect_face(face).anchor`, a point proved to lie on the
-//!   face's trim. haecceity has no such point (upstream need U6), so the stand-in is
-//!   `Part::face_centre` (build123d's `Face.center()`) when the face's domain contains it, else
-//!   the parameter-space centroid of the face's largest triangle ([`crate::triangulate`]) mapped
-//!   onto the surface, else no anchor (the page falls back to its own guess). The points are
-//!   therefore not Python's; both lie on the same face.
+//!   face's trim; here it is haecceity's `Part::face_anchor` (the face's centre where its domain
+//!   contains it, else the parameter centroid of a triangle inside it), else no anchor (the page
+//!   falls back to its own guess). The points are therefore not Python's; both lie on the same
+//!   face.
 //! - The reach. It is [`REACH`] of the caller's diagonal; the Rust caller passes the exact box's
 //!   ([`crate::mesh::diagonal`]) where Python's `serve._diagonal` is OpenCascade's loose
 //!   `BRepBndLib` box, so a hole's anchor, moved to its rim, and every leader's clear run scale by
@@ -29,7 +28,6 @@
 use haecceity::geom::{Surface, V3};
 use serde_json::{Map, Value, json};
 
-use crate::mesh;
 /// The exact box's diagonal that scales the reach (the mesh's, `mesh::diagonal`).
 pub use crate::mesh::diagonal;
 use crate::part::LoadedPart;
@@ -97,7 +95,8 @@ fn anchor(
         return None;
     }
     let face = face?;
-    let (at, uv) = point_on(loaded, face)?;
+    let found = part.face_anchor(face).ok()?;
+    let (at, uv) = (found.point, found.uv);
     leader(loaded, face, at, uv, tester, trusted)
 }
 
@@ -141,40 +140,11 @@ fn leader(
 
 /// The anchor `face` would have if it landed at `at` (a point on its surface), with leaders
 /// `diagonal * REACH` long: for comparing with another engine's anchor point, the point being
-/// the one thing the U6 stand-in chooses differently. None where the face has no normal there.
+/// the one thing `Part::face_anchor` chooses differently. None where the face has no normal there.
 pub fn anchor_from_point(loaded: &LoadedPart, face: usize, at: V3, diagonal: f64) -> Option<Value> {
     let uv = loaded.part.faces.get(face)?.surface.parameters(at, None)?;
     let tester = SightTester::new(&loaded.part, diagonal * REACH);
     leader(loaded, face, at, uv, &tester, loaded.degraded().is_none())
-}
-
-/// A point on `face`'s trimmed region and its parameters (the U6 stand-in): the face's centre
-/// when its domain contains it, else the parameter centroid of its largest triangle on the
-/// surface, else None.
-fn point_on(loaded: &LoadedPart, face: usize) -> Option<(V3, (f64, f64))> {
-    let part = &loaded.part;
-    let surface = &part.faces.get(face)?.surface;
-    let domain = part.domain(face)?;
-    if let Some(centre) = part.face_centre(face)
-        && let Some((u, v)) = surface.parameters(centre, None)
-        && domain.contains(u, v)
-    {
-        return Some((centre, (u, v)));
-    }
-    let triangles = mesh::face_mesh(loaded, face, mesh::deflection(loaded)).ok()?;
-    let mut largest = None;
-    let mut area = 0.0;
-    for t in 0..triangles.triangles.len() {
-        let a = triangles.triangle_area(t);
-        if a > area {
-            (largest, area) = (Some(t), a);
-        }
-    }
-    // largest is a triangle index from the loop; finish() builds uv and triangle vertices together.
-    let corners = triangles.triangles[largest?].map(|k| triangles.uv[k]);
-    let u = corners.iter().map(|c| c.0).sum::<f64>() / 3.0;
-    let v = corners.iter().map(|c| c.1).sum::<f64>() / 3.0;
-    domain.contains(u, v).then(|| (surface.value(u, v), (u, v)))
 }
 
 /// Whether `normal` at `at` on a cylinder (axis through `origin` along unit `axis`) points
