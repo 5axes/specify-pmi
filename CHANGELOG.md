@@ -22,6 +22,21 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   none answered with the value it stores no longer becomes a clear and a fill; and `SpecifyHost.compose()`/`save()`
   drop the entries the engine reports unchanged, so a host that re-applies its stored answers (defaults accepted) to
   a written file gets no edit list and `unchanged: true`.
+- **Breaking: saving is by edit list everywhere (0.4.0).** The whole-intent writers are removed:
+  Rust `api::{write, write_file, write_parts, write_bytes}` and `api::IN_MEMORY` (use
+  `writer::apply::{apply, apply_to, apply_parts_to, apply_bytes}`; `writer::write*` stay for a caller
+  that builds an intent itself), and `serve`'s `write` of `{analysis, answers[, parts]}`, which is
+  refused with a message naming the new form. `serve`'s `write` now takes
+  `{step, edits, output[, part]}` (an edit list or a 0.2 answers file), as `specify-pmi write STEP
+  EDITS.json -o OUT [--part K]` does. Python `write_parts` keeps its name and now takes edits:
+  `write_parts(step, edits: dict[int, dict | str], output) -> dict[int, WriteReport]`, one edit list per
+  part (or a 0.2 answers map), applied in part order, all or nothing (`EditsRefused`, its entries named
+  `part K: ...`).
+- **An analysis of a newer schema is refused.** The analysis JSON's `schema` was written but never
+  checked. Anything that reads an analysis back (`specify-pmi questions`, `serve`, Python `questions`,
+  `apply`, `preview`, the library's rules) now refuses one newer than this build's (`schema` 1) with an
+  error naming the schemas it reads (1 to 1, the oldest accepted being 1). Older ones, and an analysis
+  with no `schema`, are read as before.
 - **A hole's location left to the general tolerance saves.** `hole.location:<feature> = "general"` (the
   question's default under `part.locating` "± dimensions", so what the editor's accept-defaults sends) was
   refused by `edit` and `write` as writing no requirement. It is now a decided answer, like a size left to
