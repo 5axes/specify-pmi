@@ -47,9 +47,6 @@ step-io = "0.4.0"
 base64 = "0.22.1"
 # Gzipped STEP input is decompressed in memory, and a `.gz` destination written gzipped.
 flate2 = "1.1.10"
-# Overlap area of two facing flat faces (mates::contacts): haecceity has no face boolean yet
-# (upstream need U5), so the faces' boundaries are intersected as polygons with holes.
-i_overlay = "8.1.2"
 # specify-pmi reads typed specs and added requirements with regular expressions (choices, extras).
 regex = "1.11.1"
 # The revision picture (revision.rs) is written as a PNG.

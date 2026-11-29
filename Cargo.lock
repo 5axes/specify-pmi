@@ -760,7 +760,6 @@ dependencies = [
  "clap_complete",
  "flate2",
  "haecceity",
- "i_overlay",
  "png",
  "quiddity",
  "regex",
