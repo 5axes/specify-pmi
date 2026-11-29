@@ -113,6 +113,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (which does not load it) got an unstyled tree: no flex column or scroll box, rows with no height, so one empty
   `/Part` node and no `.tv-node-label`. It now logs a `console.error` naming the fix: import `three-cad-viewer/css`
   (or `@draftwright/specify-ui/style.css`) in the host.
+- **A fitted hole's position tolerance states its row in a file without stored answers.** A hole whose diameter fits no
+  clearance or tap size (⌀8) is planned as a general-purpose hole, which is asked no position, so a file stating `⌀8 H7`
+  and `⌖ ⌀0.05 A B C` on it had no `hole.position` row: the tolerance was listed in `file_pmi` and the hole's location
+  dimensions shown only on its neighbours' rows. The feature table now takes the file's fit as the hole's function when
+  no answer is stored, as it already takes the file's datums, so the row is there and stated.
 - **`@draftwright/specify-ui`: `PmiExisting.provenance` and `waitingOf` are public.** An existing item's
   `provenance` (the STEP authorship token, `specify-core:written:v1` when Specify wrote it) is now in the
   `PmiExisting` type, as the engine already sent it; `waitingOf(report, part)` and `WaitingAnswer` are exported from the
