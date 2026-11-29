@@ -6,6 +6,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A hole's function answer approves the other general sizes on its faces.** A counterbore's diameter
+  beside a bore that takes H11 was written only when the function was left "general"; any answered
+  `hole.function` (or fit) now approves it under the general tolerance, as accepting the whole intent did.
 - **An edit list can set how holes are located and accept the location rows that creates.** An
   `accept_suggestions` entry for a row that exists only once `part.locating` is answered in the same
   list (a hole's location, say) was silently dropped, so the hole stayed open. Such an entry is now

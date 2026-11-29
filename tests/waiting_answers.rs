@@ -332,3 +332,50 @@ fn a_location_left_general_writes_the_holes_general_dimensions() {
         assert!(!open, "{id}");
     }
 }
+
+/// One list sets how holes are located and accepts the location rows that creates, and accepts a
+/// hole's function: every general dimension those answers own is written (a counterbore's
+/// diameter beside a bore that takes H11, a pattern's pitches), and nothing is left unreported.
+#[test]
+fn one_list_locates_holes_and_accepts_what_that_asks() {
+    let part = load(
+        &common::fixtures().join("parts/general_locations_plate.step"),
+        None,
+    )
+    .unwrap();
+    let list = json!({
+        "fill": {"part.material": "Aluminium 6061-T6", "part.general_tolerance": "ISO 2768-m",
+                 "part.locating": "± dimensions"},
+        "accept_suggestions": [
+            "hole.function:holes:13.25",
+            "hole.location:holes:13.25",
+            "hole.function:hole_patterns.rectangle:6.12.15.24",
+            "hole.location:hole_patterns.rectangle:6.12.15.24",
+            "hole.function:hole_patterns.set:7.14",
+            "hole.location:hole_patterns.set:7.14"
+        ]
+    })
+    .to_string();
+    let applied = run(&part, &list).unwrap();
+    let saved = load_bytes("a.step", applied.bytes).unwrap();
+    let analysis = api::analyse(&saved).unwrap();
+    let open: Vec<&str> = analysis["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["open"] == json!(true))
+        .filter_map(|r| r["id"].as_str())
+        .filter(|id| id.starts_with("hole."))
+        .collect();
+    assert!(open.is_empty(), "{open:?}");
+    let existing = analysis["existing"].clone();
+    let has = |value: f64| {
+        existing
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["value"].as_f64() == Some(value))
+    };
+    assert!(has(32.0), "the counterbore diameter");
+    assert!(has(96.0) && has(60.0), "the rectangle's pitches");
+}

@@ -1126,7 +1126,7 @@ pub(crate) fn planned_intent(
         .part
         .retain(|key, _| given.contains_key(&format!("part.{key}")));
     // A general tolerance note does not approve dimensions. A hole-function answer
-    // approves the bore's depth and, if left to the general tolerance, its size.
+    // approves the bore's depth and the other general sizes on its faces.
     let functions: Vec<_> = given
         .iter()
         .filter(|(id, _)| id.starts_with("hole.function:") || id.starts_with("diameter.fit:"))
@@ -1182,13 +1182,11 @@ pub(crate) fn planned_intent(
         Some(
             functions
                 .iter()
-                .filter(|(id, value, on)| {
-                    !faces.is_disjoint(on)
-                        && if depth.is_some() {
-                            id.starts_with("hole.function:")
-                        } else {
-                            *value == "general"
-                        }
+                .filter(|(id, _, on)| {
+                    // A planned depth belongs to the hole function row alone. Any answered
+                    // function or fit owns the other general sizes on its faces (a
+                    // counterbore's diameter beside a bore that takes H11).
+                    !faces.is_disjoint(on) && (depth.is_none() || id.starts_with("hole.function:"))
                 })
                 .map(|(id, _, _)| *id)
                 .collect(),
