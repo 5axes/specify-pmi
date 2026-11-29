@@ -421,6 +421,7 @@ fn planned_states(
     intent
         .requirements
         .retain(|r| r.get("question").and_then(Json::as_str) == Some(id));
+    let asked = !intent.requirements.is_empty();
     intent
         .datums
         .retain(|d| d.get("existing") == Some(&Json::Bool(true)));
@@ -428,7 +429,14 @@ fn planned_states(
     let Ok((planned, _)) = super::part_pmi(loaded, &intent, before, Mode::Add, &[]) else {
         return Vec::new();
     };
-    crate::characteristics::against(&planned, before, prov, &source.doc)
+    let states = crate::characteristics::against(&planned, before, prov, &source.doc);
+    // The datums kept above are the file's own, so they always read as stated the same. An
+    // answer the rules give requirements, none of which the plan wrote (a fit over a tapped
+    // hole, the file's thread standing in Add mode), is not shown to be the file's own.
+    if asked && states.iter().all(|(what, _)| what.starts_with("datum ")) {
+        return Vec::new();
+    }
+    states
 }
 
 /// A fill or change on a stated feature-and-kind whose value is the file's own, or is written
@@ -481,19 +489,38 @@ fn same_as_stated(
     for (section, id, value) in stated {
         let own = section == "change"
             && shown_of(&id).is_some_and(|shown| edits::same_for(&id, &shown, &value));
-        let same = own || approves_general_dimension(analysis, table, &id, &value) || {
-            // A change to a none or a setting is one; a datum is `own` above.
-            let changes =
-                section == "change" && (edits::is_none_answer(&value) || id.starts_with("part."));
-            let states = if changes {
-                Vec::new()
-            } else {
-                planned_states(
-                    loaded, analysis, &choices, before, prov, &source, &id, &value,
-                )
-            };
-            !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _))))
+        // A datum is the same only as `own` (its faces): the planner keeps only the file's
+        // datums, so one on another face would plan as the file's. A setting plans nothing
+        // here: a fill of it is the same only as its text, whatever its case ("Steel" for the
+        // file's "steel").
+        let datum = id
+            .strip_prefix("datum.")
+            .is_some_and(|letter| !letter.contains('.'));
+        let setting = id.starts_with("part.");
+        let same_text = || {
+            section == "fill"
+                && shown_of(&id)
+                    .as_ref()
+                    .and_then(Json::as_str)
+                    .zip(value.as_str())
+                    .is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(b.trim()))
         };
+        let same = own
+            || setting && same_text()
+            || approves_general_dimension(analysis, table, &id, &value)
+            || {
+                // A change to a none is one.
+                let changes =
+                    datum || setting || section == "change" && edits::is_none_answer(&value);
+                let states = if changes {
+                    Vec::new()
+                } else {
+                    planned_states(
+                        loaded, analysis, &choices, before, prov, &source, &id, &value,
+                    )
+                };
+                !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _))))
+            };
         if same {
             if section == "fill" {
                 list.fill.remove(&id);

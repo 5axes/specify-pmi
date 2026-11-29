@@ -297,10 +297,22 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     a == b || matches!((text(a), text(b)), (Some(x), Some(y)) if x == y)
 }
 
-/// [`same_value`] as row `id` reads it: a general tolerance by its class, and a part setting
+/// [`same_value`] as row `id` reads it: a general tolerance by its class, a part setting
 /// given as a list (`part.notes` `["deburr", "break edges"]`) by the text the row states for it
-/// (`"deburr; break edges"`).
+/// (`"deburr; break edges"`), and a datum's faces as a set.
 pub(crate) fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+    if id.strip_prefix("datum.").is_some_and(|l| !l.contains('.'))
+        && let (Some(x), Some(y)) = (a.as_array(), b.as_array())
+    {
+        let faces = |v: &[Value]| {
+            v.iter()
+                .map(Value::as_u64)
+                .collect::<Option<BTreeSet<u64>>>()
+        };
+        if let (Some(x), Some(y)) = (faces(x), faces(y)) {
+            return x == y;
+        }
+    }
     if id.starts_with("part.") && (a.is_array() || b.is_array()) {
         let text = |v: &Value| crate::feature_table::setting_text(v).trim().to_owned();
         return text(a) == text(b);
