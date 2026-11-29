@@ -40,8 +40,8 @@ clap_complete = { version = "4.6", optional = true }
 # pzfreo/quiddity: feature recognition (quiddity) and the geometry kernel with STEP import and
 # AP242 semantic PMI (haecceity). Both use release tag v0.7.0-rc.3.
 # See docs/design.md, "Dependency plan".
-quiddity = { version = "=0.7.0-rc.3", git = "https://github.com/pzfreo/quiddity", rev = "dd92ebcd46810259b2c639ed663e12248c78cc83", default-features = false, features = ["presentation"] }
-haecceity = { version = "=0.7.0-rc.3", git = "https://github.com/pzfreo/quiddity", rev = "dd92ebcd46810259b2c639ed663e12248c78cc83", features = ["json"] }
+quiddity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", rev = "8979d52a33c29595ea4dd8f78e079c23a9aa8a5d", default-features = false, features = ["presentation"] }
+haecceity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", rev = "8979d52a33c29595ea4dd8f78e079c23a9aa8a5d", features = ["json"] }
 # The kernel's own unit reader also converts planner supplemental points into file units.
 step-io = "0.4.0"
 base64 = "0.22.1"
