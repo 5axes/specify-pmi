@@ -18,7 +18,6 @@ pub mod existing;
 pub mod extras;
 pub mod feature_table;
 pub mod features;
-pub mod general;
 pub mod input;
 pub mod locations;
 pub mod materials;

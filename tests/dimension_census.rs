@@ -24,8 +24,481 @@ const PARTS: [&str; 9] = [
     "corpus:nist/nist_ctc_05_asme1_rd.stp",
 ];
 
+// Why a census entry changed when general.rs's selection gave way to quiddity's plan (2.1-2.4).
+const ORIGIN: &str = "the axis origin is quiddity's (a datum plane on the axis, else its minimum \
+    bound), not general.rs's lowest level along the first plane's normal: the same planes are \
+    located from the other end";
+const CURVED_END: &str = "quiddity's origin on this axis is a curved end (an end: support); \
+    Specify drops end-anchored locations (filters::drop_curved_ends) until it writes tangent \
+    anchors (#314)";
+const DRAFT: &str = "a plane within Policy.draft_angle_max_deg (5 deg) of a principal direction is \
+    a draft face: quiddity defers it as an inclined plane, where general.rs located it by centroid";
+const INCLINED_ORIGIN: &str = "located along the inclined line's normal from quiddity's line \
+    origin (a datum plane on the line, else its lowest station)";
+const COINCIDENT: &str = "the plane is on a hole location's station: quiddity states the span once \
+    (same physical span and tolerance class)";
+const OWN_FACES: &str = "the plan states the same quantity from the same reference on its own \
+    support faces";
+const DEPTH_PATH: &str = "the counterbore floor is conveyed by the counterbore depth from plane 2, \
+    which the plan locates from datum A";
+const CHAMFER: &str = "a chamfer face is deferred to the chamfer family (a later slice); general.rs \
+    located it by centroid";
+const REFUSED: &str = "general.rs and the plan disagreed on this length's reference face, so its \
+    default approval was refused; with general.rs gone the plan's row is approved";
+const SPLIT: &str = "the plan states the coplanar step and plane as two supports, both 43.75 from \
+    381 (already in the census)";
+const ENVELOPE: &str = "the turned envelope's overall length (quiddity stage 2)";
+const ENVELOPE_DEFECT: &str = "awaiting quiddity fix (accepted; quiddity-defects.md, planner-12): \
+    the envelope's ends are not yet tied to the interior datum B origin (next stage23 head adds \
+    plane 2 to plane 3, 14)";
+
 /// Each listed difference: part, `lost` or `added`, the census entry, and why.
-const DIFFERENCES: &[(&str, &str, &str, &str)] = &[];
+const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
+    (
+        "fixtures/parts/GRM-02_shaft.step",
+        "lost",
+        "location [12] from [4] = 4.7500 [general  0.1 -0.1]",
+        CURVED_END,
+    ),
+    (
+        "fixtures/parts/GRM-02_shaft.step",
+        "lost",
+        "location [2, 6] from [10] = 4.9000 [general  0.1 -0.1]",
+        ORIGIN,
+    ),
+    (
+        "fixtures/parts/GRM-02_shaft.step",
+        "lost",
+        "location [8] from [10] = 3.0000 [general  0.1 -0.1]",
+        ORIGIN,
+    ),
+    (
+        "fixtures/parts/GRM-02_shaft.step",
+        "added",
+        "location [10] from [2, 6] = 4.9000 [general  0.1 -0.1]",
+        ORIGIN,
+    ),
+    (
+        "fixtures/parts/GRM-02_shaft.step",
+        "added",
+        "location [8] from [2, 6] = 1.9000 [general  0.1 -0.1]",
+        ORIGIN,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "lost",
+        "location [3] from [2] = 14.0000 [general  0.2 -0.2]",
+        ENVELOPE_DEFECT,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "lost",
+        "location [8] from [2] = 18.0000 [general  0.2 -0.2]",
+        ENVELOPE_DEFECT,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "added",
+        "location [8] from [3] = 32.0000 [general  0.3 -0.3]",
+        ENVELOPE,
+    ),
+    (
+        "fixtures/parts/general_locations_plate.step",
+        "lost",
+        "location [26, 27] from [4] = 8.0000 [general  0.2 -0.2]",
+        DEPTH_PATH,
+    ),
+    (
+        "fixtures/parts/general_locations_plate.step",
+        "added",
+        "location [2] from [4] = 12.0000 [general  0.2 -0.2]",
+        DEPTH_PATH,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [121] from [137] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [141] from [554] = 114.9543 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [154] from [554] = 74.9543 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [157] from [232] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [165, 167] from [146] = 230.0000 [general  0.5 -0.5]",
+        COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [171, 173] from [146] = 300.0000 [general  0.5 -0.5]",
+        COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [181] from [554] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [205] from [323] = 6.5367 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [211, 218] from [405] = 408.4763 [general  0.8 -0.8]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [216] from [202] = 206.5262 [general  0.5 -0.5]",
+        INCLINED_ORIGIN,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [220] from [312] = 321.8116 [general  0.5 -0.5]",
+        INCLINED_ORIGIN,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [222] from [405] = 373.5243 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [304] from [552] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [306] from [232] = 74.9543 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [318] from [405] = 333.5791 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [339, 663] from [134] = 852.0000 [general  0.8 -0.8]",
+        OWN_FACES,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [351] from [434] = 373.5243 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [355, 362] from [434] = 408.4763 [general  0.8 -0.8]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [367] from [390] = 6.5367 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [396] from [434] = 333.5791 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [421] from [415] = 304.5820 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [424] from [434] = 224.6916 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [430] from [405] = 224.6916 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [432] from [407] = 304.5820 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [569] from [232] = 114.9543 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [626, 644, 650] from [620, 640, 653] = 15.0000 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [627] from [146] = 415.0000 [general  0.8 -0.8]",
+        COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [632, 633] from [137] = 2.0000 [general  0.1 -0.1]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [636] from [620, 640, 653] = 11.8968 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [638] from [620, 640, 653] = 9.0804 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [642, 646] from [620, 640, 653] = 3.1610 [general  0.1 -0.1]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [648] from [620, 640, 653] = 5.9771 [general  0.1 -0.1]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "refused approval: length:planes:202-310: choose 527.896 ±0.8 from face 310 or none",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "refused approval: length:planes:213-312: choose 528.338 ±0.8 from face 213 or none",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "refused approval: length:planes:330-573: choose 40 ±0.3 from face 330 or none",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "refused approval: length:planes:439-461: choose 8 ±0.2 from face 461 or none",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [202] from [310] = 527.8962 [general  0.8 -0.8]",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [312] from [213] = 528.3378 [general  0.8 -0.8]",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [439] from [461] = 8.0000 [general  0.2 -0.2]",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [573] from [330] = 40.0000 [general  0.3 -0.3]",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [148, 149] from [234] = 155.0000 [general  0.5 -0.5]",
+        COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [150, 151] from [234] = 155.0000 [general  0.5 -0.5]",
+        OWN_FACES,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [165, 166] from [234] = 345.0000 [general  0.5 -0.5]",
+        COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [167, 168] from [234] = 345.0000 [general  0.5 -0.5]",
+        COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [279] from [347] = 15.9670 [general  0.2 -0.2]",
+        INCLINED_ORIGIN,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [423, 429, 517] from [381] = 43.7500 [general  0.3 -0.3]",
+        SPLIT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [453] from [474] = 156.0594 [general  0.5 -0.5]",
+        CHAMFER,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [455] from [472] = 164.7559 [general  0.5 -0.5]",
+        CHAMFER,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [478] from [449] = 156.0594 [general  0.5 -0.5]",
+        CHAMFER,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [480] from [447] = 164.7559 [general  0.5 -0.5]",
+        CHAMFER,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "refused approval: length:planes:239-347: choose 70.967 ±0.3 from face 239 or none",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "refused approval: length:planes:436-460: choose 220.701 ±0.5 from face 436 or none",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [347] from [239] = 70.9670 [general  0.3 -0.3]",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [460] from [436] = 220.7013 [general  0.5 -0.5]",
+        REFUSED,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [137, 160, 166] from [12, 13] = 38.1000 [general  0.3 -0.3]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [143, 149, 156] from [12, 13] = 23.1000 [general  0.2 -0.2]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [152] from [12, 13] = 34.9968 [general  0.3 -0.3]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [154] from [12, 13] = 32.1804 [general  0.3 -0.3]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [158, 162] from [12, 13] = 26.2610 [general  0.2 -0.2]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [164] from [12, 13] = 29.0771 [general  0.2 -0.2]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [177, 178] from [12, 13] = 139.7000 [general  0.5 -0.5]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [2, 208] from [18] = 527.0500 [general  0.8 -0.8]",
+        OWN_FACES,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [4, 183] from [12, 13] = 50.8000 [general  0.3 -0.3]",
+        CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [6, 185] from [12, 13] = 88.9000 [general  0.3 -0.3]",
+        CURVED_END,
+    ),
+];
 
 fn path(name: &str) -> Option<PathBuf> {
     match name.strip_prefix("corpus:") {

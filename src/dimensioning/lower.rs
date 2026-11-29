@@ -19,6 +19,7 @@ pub(super) fn supports_and_groups(
         .map(|h| h.support.clone())
         .chain(input.planes.iter().map(|p| p.support.clone()))
         .chain(input.steps.heights.iter().cloned())
+        .chain(input.sizes.iter().map(|s| s.support.clone()))
         .chain(group_supports.iter().cloned())
         .collect();
     let mut groups = BTreeMap::new();
@@ -110,8 +111,15 @@ pub(super) fn lower(
                 let faces: Vec<_> = required
                     .covers
                     .iter()
-                    .flat_map(|id| input.holes.iter().filter(move |h| &h.support.feature == id))
-                    .flat_map(|h| h.support.faces.clone())
+                    .flat_map(|id| {
+                        input
+                            .holes
+                            .iter()
+                            .map(|h| &h.support)
+                            .chain(input.sizes.iter().map(|s| &s.support))
+                            .filter(move |s| &s.feature == id)
+                    })
+                    .flat_map(|s| s.faces.clone())
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect();
@@ -144,6 +152,9 @@ pub(super) fn lower(
             .unwrap_or_else(|| {
                 if feature.starts_with("hole:") {
                     json!(feature.replacen("hole:", "holes:", 1))
+                } else if feature.starts_with("turned_steps:") {
+                    // quiddity's turned-step id is Specify's recognised feature id.
+                    json!(feature)
                 } else {
                     row.get("feature").cloned().unwrap_or_else(|| json!(""))
                 }

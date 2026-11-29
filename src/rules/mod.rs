@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::choices::{self, SpecError};
 use crate::rule_sources::{self as sources, Rule};
-use crate::{extras, general, locations, materials, standards};
+use crate::{extras, locations, materials, standards};
 
 pub mod datums;
 pub(crate) mod general_rows;
@@ -1823,9 +1823,6 @@ fn raw_intent(
         })
         .transpose()?
         .or(stated_tolerance);
-    if let Some(tolerance) = tolerance {
-        intent.general = general::dimensions(ctx, &datums, &intent.requirements, tolerance)?;
-    }
     if let Some(metadata) = ctx.analysis.get("dimensioning")
         && metadata.get("applicable") != Some(&Value::Bool(false))
     {

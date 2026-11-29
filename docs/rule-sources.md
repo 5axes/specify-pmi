@@ -23,8 +23,8 @@ numbers.
 
 | Standard | Edition | Supplies | Kind | Code |
 | --- | --- | --- | --- | --- |
-| ISO 2768-1 | not recorded | General tolerances for linear dimensions, classes f/m/c/v (±mm by nominal range, 0.5 to 4000 mm). The default class is `ISO 2768-m` (a convention, below). Only the linear table is held: no angular, radius or chamfer table. | `standard` | `src/general.rs` `ISO_2768`, `BOUNDS`, `deviation`; offered as `src/standards.rs` `GENERAL_TOLERANCES` |
-| ISO 2768-2 | not recorded | Classes H/K/L are accepted and written in combined designations (`ISO 2768-mK`), but **no ISO 2768-2 table is held**: the geometric class adds no default. The linear deviation comes from ISO 2768-1 for the first letter. | `standard` (designation only) | `src/general.rs` `deviation` (comment), `src/standards.rs` `GENERAL_TOLERANCES` |
+| ISO 2768-1 | not recorded | General tolerances for linear dimensions, classes f/m/c/v (±mm by nominal range, 0.5 to 4000 mm). The default class is `ISO 2768-m` (a convention, below). Only the linear table is held: no angular, radius or chamfer table. | `standard` | `src/tolerancing.rs` `ISO_2768`, `BOUNDS`, `deviation`; offered as `src/standards.rs` `GENERAL_TOLERANCES` |
+| ISO 2768-2 | not recorded | Classes H/K/L are accepted and written in combined designations (`ISO 2768-mK`), but **no ISO 2768-2 table is held**: the geometric class adds no default. The linear deviation comes from ISO 2768-1 for the first letter. | `standard` (designation only) | `src/tolerancing.rs` `deviation` (comment), `src/standards.rs` `GENERAL_TOLERANCES` |
 | ISO 286-1 | 2010 | Standard tolerance grades IT5 to IT11 (Table 1) and shaft fundamental deviations f, g, h (Table 2), k, m, n, p (Table 3), for nominal sizes up to 3150 mm; hole H is 0 at every size. | `standard` | `src/standards.rs` `RANGES`, `IT`, `SHAFT`, `fit_limits` |
 | ISO 286-2 | 2010 | Cross-check of the 500 to 3150 mm values (Table 17: h6, k6, m6, g6, f7). | `standard` | `src/standards.rs` `IT` (comment) |
 | ISO 273 | not recorded | Clearance holes for bolts M1.6 to M24, fine, medium and coarse series. A hole between a bolt's fine and coarse size is a plausible clearance hole for it; medium is the mating hole in the tapped-hole position formula. | `standard` | `src/standards.rs` `CLEARANCE_FINE`, `CLEARANCE`, `CLEARANCE_COARSE`, `clearance_bolts`, `largest_bolt_below`; used by `src/rules/holes.rs` |
@@ -136,8 +136,8 @@ These are not question defaults but values the rules or the writer derive from a
 | Knurl tooth depth | P/2, the depth of the sharp 90° profile; crest and root rounding not counted. No table gives it. | — | `assumption` | `src/standards.rs` `knurl_parameters` |
 | Knurl root fillet | 0.1 mm for P ≤ 1.0 mm, 0.15 mm above | IS 6776:1980 §4.3 | `standard` | `src/standards.rs` `knurl_parameters` |
 | Knurl helix | 30° each way, no hand (diamond) | DIN 82 type RGE via IS 6776:1980 | `standard` | `src/standards.rs` `KNURL_HELIX_ANGLE` |
-| General dimensions | every undimensioned length and diameter, baseline from the datum planes, toleranced by the ISO 2768-1 linear table | ISO 2768-1 table; the scheme is Specify's | `convention` | `src/general.rs`, `src/dimensioning.rs` |
-| Printed ± general tolerance | the greater of the millimetres and the percentage of the nominal; written as a note | vendor figures | `vendor` | `src/general.rs` `plus_minus`, `deviation`; `src/writer.rs` |
+| General dimensions | every undimensioned length and diameter, from quiddity's dimensioning plan (its origins: a datum plane on the axis, else the axis's bound), toleranced by the ISO 2768-1 linear table | ISO 2768-1 table; the plan is quiddity's | `convention` | `src/dimensioning.rs`, `src/tolerancing.rs` |
+| Printed ± general tolerance | the greater of the millimetres and the percentage of the nominal; written as a note | vendor figures | `vendor` | `src/tolerancing.rs` `plus_minus`, `deviation`; `src/writer.rs` |
 
 ## Rule ids
 

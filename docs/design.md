@@ -141,7 +141,7 @@ the resume correspondence rule below handles feature-ID changes.
 | `choices.py` | `choices.rs` | `describe`, `split`, `code`, `callout`, `interpret`, `check`, `SpecError`. |
 | `rules.py` | `rules/` (`mod.rs` Question, Intent, questions, apply, preview, with_all_defaults, IncompleteError; `datums.rs`; `holes.rs`; `turned.rs`) | Pure functions of the analysis JSON and the answers JSON; no geometry. |
 | `extras.py` | `extras.rs` | Added requirements, checked and turned into requirements. |
-| `general.py` | `general.rs` | ISO 2768-1 deviations and the general dimensions. |
+| `general.py` | `tolerancing.rs` (deviations); quiddity's plan (the dimensions) | ISO 2768-1 deviations; the general dimensions are now quiddity's plan. |
 | `locations.py` | `locations.rs` | `along`, `references`, `distance`, `dimensions`, `parse`. `mark_basic` is not ported (basic is `DimTolerance::Basic`). |
 | `problems.py` | `problems.rs` | |
 | `mates.py` | `mates.rs` | Cylinders and planes per instance, `mates`, `contacts`, `suggestion`. Overlap area of facing planes by a local polygon intersection of the faces' boundaries (stand-in for U5). |
@@ -628,7 +628,7 @@ are the specification now.
 | `standards.rs`, `materials.rs`, `choices.rs`, `pyfmt.rs`, `pyjson.rs` | `tests/standards.rs`, `tests/materials.rs`, `tests/choices.rs`, `tests/pyfmt.rs`: equal to frozen tables (`iso286_oracle.json.gz`, `choices_oracle.json.gz`, `pyfmt.json`) |
 | `features.rs` | `tests/features.rs`, `tests/schema6.rs`, the corpus pass |
 | `existing.rs` | `tests/existing.rs` |
-| `rules/`, `extras.rs`, `general.rs`, `locations.rs`, `problems.rs` | `tests/rules.rs`, `tests/datums.rs`, `tests/general.rs`, `tests/locations.rs`, `tests/extras.rs`, `tests/problems.rs`, `tests/attention.rs`, `tests/basis.rs`, `tests/call_out.rs`, `tests/same_as.rs`, `tests/profile_runout.rs`, `tests/threads.rs`, `tests/mmc_finish_notes.rs`, `tests/preview.rs`, `tests/rust_analyses.rs` |
+| `rules/`, `extras.rs`, `locations.rs`, `problems.rs` | `tests/rules.rs`, `tests/datums.rs`, `tests/general.rs`, `tests/locations.rs`, `tests/extras.rs`, `tests/problems.rs`, `tests/attention.rs`, `tests/basis.rs`, `tests/call_out.rs`, `tests/same_as.rs`, `tests/profile_runout.rs`, `tests/threads.rs`, `tests/mmc_finish_notes.rs`, `tests/preview.rs`, `tests/rust_analyses.rs` |
 | `mates.rs` | `tests/mates.rs` |
 | `mesh.rs` | `tests/mesh.rs` (every captured part against the exact geometry) |
 | `anchors.rs`, `sightlines.rs` | `tests/anchors.rs` |

@@ -5,7 +5,6 @@
 //! Analyses carry the typed recognition input so rules can plan without reopening geometry.
 //! Older snapshots are upgraded at the writer boundary using the loaded part. Legacy rows
 //! survive only for explicitly deferred owners (including round Cartesian envelopes).
-mod baselines;
 mod bores;
 mod contracts;
 mod deferred;
@@ -268,12 +267,6 @@ pub(crate) fn apply(
         &group_supports,
         &mut unresolved,
     );
-    intent
-        .general
-        .retain(|r| !baselines::same_span(&input, &required, &group_supports, r));
-
-    baselines::reference_proofs(&input, intent, &authorities, &mut required);
-
     let (supports, groups) = lower::supports_and_groups(&input, &required, &group_supports);
     let old = intent.requirements.clone();
     let is_authority = |r: &Map<String, Value>| authorities.values().any(|a| a == r);
