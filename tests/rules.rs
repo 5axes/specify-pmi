@@ -126,13 +126,10 @@ fn intent_from_defaults() {
         .collect();
     kinds.sort_unstable();
     assert_eq!(kinds, ["position", "position", "size", "thread"]);
-    // Each positioned hole has basic dimensions from B and C: 6 + 1 holes, 2 each.
-    let basic = intent
-        .requirements
-        .iter()
-        .filter(|r| r.get("basic") == Some(&json!(true)))
-        .count();
-    assert_eq!(basic, 14);
+    // A position is a location contract (joint list 3.1): its Basic dimensions from B and C
+    // are planned from it, not listed per member here. This captured analysis has no planner
+    // input, so the writer plans them when it upgrades the intent.
+    assert!(!intent.requirements.iter().any(|r| r["kind"] == "location"));
     let letters: Vec<&Value> = intent.datums.iter().map(|d| &d["letter"]).collect();
     assert_eq!(letters, [&json!("A"), &json!("B"), &json!("C")]);
 }

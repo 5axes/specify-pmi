@@ -160,9 +160,8 @@ pub(super) fn contracts(input: &Input, intent: &Intent) -> Vec<Answered> {
     out.into_values().collect()
 }
 
-/// The answered row a contract claim is written as: the row on the claim's own target when
-/// there is one (an old per-member row), else the contract's first row on its members, named
-/// for the first member it covers.
+/// The answered row a contract claim is written as, for one member hole: the first answer on
+/// the claim's target hole, else the first answer on any hole it covers, named for that hole.
 pub(super) fn authority(
     input: &Input,
     contracts: &[Answered],
@@ -178,34 +177,31 @@ pub(super) fn authority(
             .iter()
             .any(|h| a.contract.members.contains(&h.support.feature))
     })?;
-    let on = |row: &Map<String, Value>| {
-        covered
-            .iter()
-            .any(|h| overlaps(&ids(row, "faces"), &h.support.faces))
-    };
     let target = match &r.kind {
-        quiddity::dimensioning::Kind::Location { to, .. } => Some(&to.faces),
+        Kind::Location { to, .. } => covered.iter().find(|h| h.support.feature == to.feature),
         _ => None,
     };
-    if let Some(row) = a
-        .rows
-        .iter()
-        .find(|row| target.is_some_and(|t| &ids(row, "faces") == t))
-    {
-        return Some(row.clone());
-    }
-    let mut row = a.rows.iter().find(|row| on(row))?.clone();
-    let faces = ids(&row, "faces");
-    if let Some(first) = covered
-        .iter()
-        .find(|h| overlaps(&faces, &h.support.faces))
-        .filter(|h| h.support.faces.len() < faces.len())
-    {
-        row.insert(
-            "feature".into(),
-            json!(first.support.feature.replacen("hole:", "holes:", 1)),
-        );
-    }
+    let (row, hole) = target
+        .and_then(|h| {
+            a.rows
+                .iter()
+                .find(|row| overlaps(&ids(row, "faces"), &h.support.faces))
+                .map(|row| (row, *h))
+        })
+        .or_else(|| {
+            a.rows.iter().find_map(|row| {
+                let faces = ids(row, "faces");
+                covered
+                    .iter()
+                    .find(|h| overlaps(&faces, &h.support.faces))
+                    .map(|h| (row, *h))
+            })
+        })?;
+    let mut row = row.clone();
+    row.insert(
+        "feature".into(),
+        json!(hole.support.feature.replacen("hole:", "holes:", 1)),
+    );
     Some(row)
 }
 
