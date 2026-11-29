@@ -3196,7 +3196,15 @@ fn part_pmi_observed(
                 .extend(crate::dimensioning::stated(before));
         }
         match crate::dimensioning::input(&loaded.part) {
-            Ok(input) => {
+            Ok(mut input) => {
+                // Draft follows the intent's process (the answer), else machined.
+                input.policy.draft_angle_max_deg = crate::process::draft_angle_max_deg(
+                    intent
+                        .part
+                        .get(crate::process::INTENT_KEY)
+                        .and_then(Json::as_str)
+                        .unwrap_or(crate::process::MACHINED),
+                );
                 crate::dimensioning::upgrade(input, &mut upgraded, same_general_measurement)
                     .map_err(WriteError::Failed)?;
                 for row in &mut upgraded.general {

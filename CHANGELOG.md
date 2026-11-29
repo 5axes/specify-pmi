@@ -6,6 +6,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Tilted faces on machined, printed and sheet-metal parts are dimensioned; on moulded and cast
+  parts faces within 5° are treated as draft.** The dimensioning plan takes its draft limit from the
+  part's process (the answer, else the file's, else machined).
 - **Thread depths are checked against the depth from the opening face** (#316). A blind hole's
   full-thread limit, its default full thread, its thread drill depth and the depth a question
   quotes now use the depth the plan states and the writer writes (from the surface the hole opens
