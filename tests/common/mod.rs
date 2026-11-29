@@ -33,6 +33,7 @@
 
 pub mod accept_all;
 pub(crate) mod corpus;
+pub mod depths;
 pub mod numbering;
 pub mod whole_intent;
 
