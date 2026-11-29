@@ -702,7 +702,7 @@ fn unresolved_pattern_depth_rolls_back_its_partial_endpoint_geometry() {
     .unwrap();
     let input = crate::dimensioning::input(&loaded.part).unwrap();
     let hole = input.holes.iter().find(|h| h.depth == Some(8.)).unwrap();
-    let mut planned = crate::dimensioning::Planned {
+    let planned = crate::dimensioning::Planned {
         required: {
             let mut required = quiddity::dimensioning::Required::new(
                 "test:unresolved-pattern.depth".into(),
@@ -725,7 +725,6 @@ fn unresolved_pattern_depth_rolls_back_its_partial_endpoint_geometry() {
         frame: input.frame,
         witnesses: None,
     };
-    planned.bore_supports(&loaded.part);
     let mut features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
     let prior = features.clone();
     let mut model = PartPmi::default();

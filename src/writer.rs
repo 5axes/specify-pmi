@@ -3346,7 +3346,7 @@ fn part_pmi_observed(
         let Some(value) = row.get("planner") else {
             continue;
         };
-        let mut plan: crate::dimensioning::Planned = serde_json::from_value(value.clone())
+        let plan: crate::dimensioning::Planned = serde_json::from_value(value.clone())
             .map_err(|e| WriteError::Invalid(format!("planned dimension: {e}")))?;
         if !crate::dimensioning::is_straight_depth(&plan.required.kind)
             || !legacy_spans
@@ -3359,7 +3359,6 @@ fn part_pmi_observed(
         else {
             continue;
         };
-        plan.bore_supports(&loaded.part);
         let mut scratch = Vec::new();
         let Ok(kind) = planned_depth_kind(
             &plan,
@@ -3552,7 +3551,6 @@ fn part_pmi_observed(
                 skip("the file's thread manufacturing data already states it");
                 continue;
             }
-            planned.bore_supports(&loaded.part);
             let dimension_kind = if crate::dimensioning::is_straight_depth(&planned.required.kind) {
                 let result = match depth_input
                     .get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
