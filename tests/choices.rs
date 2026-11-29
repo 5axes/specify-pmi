@@ -284,7 +284,7 @@ fn opt_f64(v: &Value) -> Option<f64> {
     v.as_f64()
 }
 
-/// A Rust result as the oracle records Python's: `{"ok": value}` or `{"err": message}` (the
+/// A result as the frozen table records it: `{"ok": value}` or `{"err": message}` (the
 /// exception's type is not compared: Rust's error types are not Python's).
 fn record<T: Into<Value>, E: ToString>(result: Result<T, E>) -> Value {
     match result {

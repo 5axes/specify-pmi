@@ -6,6 +6,16 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Tests only: the Python oracle is gone, and the corpus is checked by one pass of rules.** The ledger of judged
+  differences from specify-core 0.2.x (`tests/fixtures/known_differences/`, `docs/known-differences.md`), the comparison
+  sweeps that used it, the exact departure snapshots (`cli_datum_origins.json.gz`, `rule_defaults_oracle.json.gz`), the
+  OpenCascade read-back of Rust-written files (`tests/fixtures/cross_engine/`, `examples/write_fixtures.rs`), the capture
+  tools and the opt-in live Python checks are removed. Captured analyses, intents and the files 0.2.x wrote remain as
+  frozen inputs. The five corpus sweeps (feature-table defaults and rows, the write oracle, resume and planner locations)
+  are one test per input file, `tests/corpus_pass.rs`: analyse, write once with an edit list accepting the suggestions,
+  analyse again, and check every rule; cgb202 runs on main only (`SPECIFY_CORPUS_MAIN=1`). The mesh checks and the
+  reopening of 0.2.x files assert directly. No engine behaviour changes.
+
 - **A held change of what the file states is drawn as the change, unsaved**: given an answer to a stated row other than
   the file's value (the file's hole position ⌀0.2 changed to ⌀0.17), the engine's scene (`pmiScene` with a state, and so
   the app's and `useSpecifyHost`'s `drawn`) draws the new requirement as Save writes it, applying the change in memory as

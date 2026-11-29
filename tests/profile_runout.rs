@@ -1,5 +1,5 @@
 //! Runout on turned diameters, and profile and runout added on any faces: the rules side of
-//! specify-core's `tests/test_profile_runout.py`, on the oracle's captured analyses of the pin
+//! specify-core's `tests/test_profile_runout.py`, on the captured analyses of the pin
 //! and the plate. Writing each and reading it back is the writer's (stage 3).
 
 mod common;

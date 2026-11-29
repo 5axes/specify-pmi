@@ -1,6 +1,6 @@
 //! Locating holes by ± dimensions and the problems list: the locating and problems tests of
 //! specify-core's `tests/test_locating_problems_extras.py` (its added-requirement tests are in
-//! `tests/extras.rs`), on the oracle's captured analysis of the plate.
+//! `tests/extras.rs`), on the captured analysis of the plate.
 
 mod common;
 

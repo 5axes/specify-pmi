@@ -1,5 +1,5 @@
 //! Every default specify-pmi chooses says why, so it can be shown as a choice made:
-//! specify-core's `tests/test_basis.py`, on the oracle's captured analysis of the plate.
+//! specify-core's `tests/test_basis.py`, on the captured analysis of the plate.
 
 mod common;
 

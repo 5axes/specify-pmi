@@ -2,19 +2,16 @@
 //! U1 stand-in, checked against specify-pmi's own outputs.
 //!
 //! Ports `tests/test_load.py`'s behavioural tests and `tests/test_assembly.py`'s parts listing.
-//! Expected values come from Python: written below as literals (with the command that produced
-//! them) for the committed synthetic parts, and compared live for corpus and NIST files when
-//! `SPECIFY_TEST_PYTHON` is set (skipped otherwise, as are files that are absent).
+//! Expected faces of the committed synthetic parts are written below as literals (with the
+//! command that produced them).
 
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use haecceity::Part;
 use haecceity::geom::Surface;
 use haecceity::step::Placement;
-use serde_json::{Value, json};
 use specify_pmi::part::{self, Binding, LOADER_VERSION, LoadedPart};
 
 fn fixture(name: &str) -> PathBuf {
@@ -42,27 +39,6 @@ fn corpus(relative: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// One file and part from each of five corpus subdirectories (and a sixth), and the corpus's
-/// NIST geometry files: the files the live face-by-face comparison runs on.
-const CORPUS_SAMPLE: [&str; 16] = [
-    "cadgenbench/flanged_spool_132.step",
-    "gramel/GRM-03_thumbwheel_drive_screw.step",
-    "mfcadpp/1000.step",
-    "mfcadpp_holdout/118.step",
-    "ttt_inputs/sm-hanger.step",
-    "cadgenbench_inputs/cgb203.step",
-    "nist/nist_ctc_01_asme1_rd.stp",
-    "nist/nist_ctc_02_asme1_rc.stp",
-    "nist/nist_ctc_03_asme1_rc.stp",
-    "nist/nist_ctc_04_asme1_rd.stp",
-    "nist/nist_ctc_05_asme1_rd.stp",
-    "nist/nist_ftc_06_asme1_rd.stp",
-    "nist/nist_ftc_07_asme1_rd.stp",
-    "nist/nist_ftc_08_asme1_rc.stp",
-    "nist/nist_ftc_09_asme1_rd.stp",
-    "nist/nist_ftc_10_asme1_rb.stp",
-];
-
 /// Python's `describe_faces` kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -81,16 +57,6 @@ impl Kind {
             Surface::Cylinder { .. } => C,
             Surface::Cone { .. } => K,
             Surface::Torus { .. } => Kind::T,
-            _ => O,
-        }
-    }
-
-    fn python(name: &str) -> Kind {
-        match name {
-            "plane" => P,
-            "cylinder" => C,
-            "cone" => K,
-            "torus" => Kind::T,
             _ => O,
         }
     }
@@ -129,51 +95,6 @@ fn mismatches(loaded: &LoadedPart, python: &[(Kind, [f64; 3])]) -> Vec<String> {
         }
     }
     out
-}
-
-/// Whether face `i` is Python's face `i`, where the centroids are not equal to Python's 6
-/// decimals: the faces are the same kind at every index, and Python's face nearest to each face's
-/// centroid, among faces of its kind, is the face at the same index. Returns the indices where
-/// that fails, and the largest centroid distance from Python's face at the same index.
-fn numbering_mismatches(loaded: &LoadedPart, python: &[(Kind, [f64; 3])]) -> (Vec<String>, f64) {
-    let dist = |a: [f64; 3], b: [f64; 3]| {
-        a.iter()
-            .zip(&b)
-            .map(|(x, y)| (x - y) * (x - y))
-            .sum::<f64>()
-            .sqrt()
-    };
-    let mut bad = Vec::new();
-    if loaded.part.faces.len() != python.len() {
-        bad.push(format!(
-            "{} faces, Python {}",
-            loaded.part.faces.len(),
-            python.len()
-        ));
-        return (bad, f64::NAN);
-    }
-    let mut worst = 0.0_f64;
-    for (i, &(kind, centroid)) in python.iter().enumerate() {
-        let (k, c) = face(&loaded.part, i);
-        let own = dist(c, centroid);
-        worst = worst.max(own);
-        if k != kind {
-            bad.push(format!("face {i}: {k:?}, Python {kind:?}"));
-            continue;
-        }
-        if let Some((j, d)) = python
-            .iter()
-            .enumerate()
-            .filter(|(j, (pk, _))| *j != i && *pk == k)
-            .map(|(j, (_, pc))| (j, dist(c, *pc)))
-            .find(|&(_, d)| d < own)
-        {
-            bad.push(format!(
-                "face {i}: nearer Python face {j} ({d:e}) than face {i} ({own:e})"
-            ));
-        }
-    }
-    (bad, worst)
 }
 
 // --- the synthetic parts, against literals from Python ---------------------------------------
@@ -690,172 +611,4 @@ fn a_part_with_an_unresolved_face_keeps_haecceitys_record() {
     let plate = part::load(&path, Some(0)).unwrap();
     assert!(plate.unresolved_faces.is_empty());
     check_own(&path, &plate, &whole);
-}
-
-// --- live comparison with Python on corpus and NIST files -----------------------------------
-
-/// Python's `parts`, bindings and faces for `paths`, using `SPECIFY_TEST_PYTHON`;
-/// `None` when it is unset or `paths` is empty.
-fn python_parts(paths: &[PathBuf]) -> Option<serde_json::Map<String, Value>> {
-    let python = common::live_python()?;
-    if paths.is_empty() {
-        return None;
-    }
-    const SCRIPT: &str = r#"
-import json, sys
-from specify_pmi.load import load_all, parts
-from specify_pmi.features import describe_faces
-out = {}
-for path in sys.argv[1:]:
-    try:
-        loaded = load_all(path)
-        out[path] = {"parts": parts(path), "bindings": [l.binding.to_dict() for l in loaded],
-                     "faces": [[[f.kind, list(f.centroid)] for f in describe_faces(l)] for l in loaded]}
-    except Exception as e:
-        out[path] = {"error": f"{type(e).__name__}: {e}"}
-json.dump(out, sys.stdout)
-"#;
-    let output = Command::new(python)
-        .arg("-c")
-        .arg(SCRIPT)
-        .args(paths)
-        .output()
-        .expect("run specify-pmi's venv");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    match serde_json::from_slice(&output.stdout).unwrap() {
-        Value::Object(map) => Some(map),
-        other => panic!("{other}"),
-    }
-}
-
-/// The files where OpenCascade's XCAF makes a part of each shape representation of one product
-/// (the solid, and each surface model beside it): NIST CTC-02, 04 and 05 (but not CTC-05's AP242
-/// edition, which has no surface model). haecceity has one part per product definition, holding
-/// the solid's faces and then the surface models'. On these files the one Rust part's faces are
-/// Python's parts' faces in turn.
-fn xcaf_splits(file: &str) -> bool {
-    ["nist_ctc_02", "nist_ctc_04", "nist_ctc_05"]
-        .iter()
-        .any(|n| file.contains(n) && !file.contains("ctc_05_asme1_ap242"))
-}
-
-/// Where XCAF makes those components, Python names a part by OpenCascade's label for its shape,
-/// `SOLID`; this port names it by its product. Any other name must be Python's.
-fn same_name(rust: &Value, python: &Value) -> bool {
-    rust == python || python == "SOLID"
-}
-
-/// Face by face against Python on five corpus subdirectories' files, the corpus's NIST geometry
-/// files and the NIST AP242 editions: the same kind at every index and the same face by centroid
-/// (see `numbering_mismatches`); the parts listing and bindings Python's, but for the differences
-/// `xcaf_splits` and `same_name` describe. Centroids that differ from Python's beyond its 6
-/// decimals are printed (their verdicts belong to the features stream, which owns faces).
-#[test]
-fn corpus_and_nist_faces_are_pythons_at_every_index() {
-    let mut paths: Vec<PathBuf> = CORPUS_SAMPLE.iter().filter_map(|f| corpus(f)).collect();
-    if let Some(root) = std::env::var_os("SPECIFY_TEST_NIST_AP242").map(PathBuf::from) {
-        for k in 1..=5 {
-            let path = root.join(format!("nist_ctc_0{k}_asme1_ap242.stp"));
-            assert!(
-                path.is_file(),
-                "SPECIFY_TEST_NIST_AP242 lacks {}",
-                path.display()
-            );
-            paths.push(path);
-        }
-    }
-    let Some(python) = python_parts(&paths) else {
-        eprintln!("skipped: specify-pmi's venv or the files are not present");
-        return;
-    };
-    let mut report = Vec::new();
-    for path in &paths {
-        let key = path.to_str().unwrap();
-        let py = &python[key];
-        assert!(py.get("error").is_none(), "{key}: {py}");
-        let rust = part::load_all(path).unwrap();
-        let listed = part::parts(path).unwrap();
-        let py_parts = py["parts"].as_array().unwrap();
-        let py_faces: Vec<Vec<(Kind, [f64; 3])>> = py["faces"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|faces| {
-                faces
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|f| {
-                        let c = f[1].as_array().unwrap();
-                        (
-                            Kind::python(f[0].as_str().unwrap()),
-                            [0, 1, 2].map(|i| c[i].as_f64().unwrap()),
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-        let sha = py["bindings"][0]["source_sha256"].as_str().unwrap();
-        assert!(rust.iter().all(|lp| lp.binding.source_sha256 == sha));
-        let compare = |lp: &LoadedPart, faces: &[(Kind, [f64; 3])], report: &mut Vec<String>| {
-            let (bad, worst) = numbering_mismatches(lp, faces);
-            assert!(bad.is_empty(), "{key} part {}: {bad:#?}", lp.binding.part);
-            let off = mismatches(lp, faces).len();
-            if off > 0 {
-                report.push(format!(
-                    "{key} part {}: {off} of {} centroids beyond 1e-6 of Python's, at most {worst:.3e}",
-                    lp.binding.part,
-                    faces.len()
-                ));
-            }
-        };
-        if xcaf_splits(key) {
-            assert_eq!(rust.len(), 1, "{key}");
-            compare(&rust[0], &py_faces.concat(), &mut report);
-            report.push(format!(
-                "{key}: one part of {} faces; Python {} parts {:?}",
-                rust[0].binding.face_count,
-                py_parts.len(),
-                py_parts
-                    .iter()
-                    .map(|p| (p["name"].as_str().unwrap(), p["faces"].as_u64().unwrap()))
-                    .collect::<Vec<_>>()
-            ));
-            continue;
-        }
-        assert_eq!(rust.len(), py_parts.len(), "{key}");
-        for (k, lp) in rust.iter().enumerate() {
-            compare(lp, &py_faces[k], &mut report);
-            assert_eq!(
-                serde_json::to_value(&lp.binding).unwrap(),
-                py["bindings"][k],
-                "{key} part {k}"
-            );
-            let mut want = py_parts[k].clone();
-            let mut got = serde_json::to_value(&listed[k]).unwrap();
-            // The product's id is reported beside the name (decision D1), not by Python.
-            let product_id = got.as_object_mut().unwrap().remove("product_id");
-            assert_eq!(
-                product_id,
-                Some(json!(lp.definition.product_id)),
-                "{key} part {k}"
-            );
-            assert!(same_name(&got["name"], &want["name"]), "{key} part {k}");
-            if got["name"] != want["name"] {
-                report.push(format!(
-                    "{key} part {k}: name {}, Python {}",
-                    got["name"], want["name"]
-                ));
-                want["name"] = got["name"].clone();
-            }
-            assert_eq!(got, want, "{key} part {k}");
-        }
-    }
-    for line in &report {
-        eprintln!("differs: {line}");
-    }
 }
