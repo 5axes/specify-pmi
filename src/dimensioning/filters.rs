@@ -11,16 +11,6 @@ use crate::rules::Intent;
 use super::baselines::depth_intervals;
 use super::{DEPTH_NEAR, ids, overlaps};
 
-pub(super) fn drop_curved_ends(required: &mut Vec<Required>) {
-    // A curved end's tangent station (quiddity's `end:` support, which replaced the bounding-box
-    // envelope in 0.7.0) cannot anchor semantic location PMI: on its cylinder, a location reads
-    // as one to the cylinder's axis. Like the envelope's, these locations are left to a drawing.
-    required.retain(|r| {
-        !matches!(&r.kind, Kind::Location { from, to, .. }
-            if from.feature.starts_with("end:") || to.feature.starts_with("end:"))
-    });
-}
-
 pub(super) fn drop_thread_drilling(required: &mut Vec<Required>, input: &Input, intent: &Intent) {
     // The thread callout already carries these atomic drilling requirements.
     // Keep enlargements (counterbores, spotfaces, countersinks) independent.

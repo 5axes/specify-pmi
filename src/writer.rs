@@ -2799,7 +2799,16 @@ fn planned_kind(
                 .iter()
                 .find(|s| s.feature == id)
                 .ok_or_else(|| WriteError::Invalid(format!("planner support {id} is absent")))?;
-            if !support.faces.is_empty() {
+            // A curved end (`end:`) is measured at the point where the part's bound touches
+            // its cylinder: a point-specific aspect, that face and the tangent point on it. On
+            // the face alone a reader would measure to the cylinder's axis (#314).
+            let tangent = support.tangent.as_deref();
+            if support.feature.starts_with("end:") && tangent.is_none() {
+                return invalid(format!(
+                    "curved end {id} touches the part's bound on no cylinder"
+                ));
+            }
+            if !support.faces.is_empty() && tangent.is_none() {
                 Feature::Items(
                     support
                         .faces
@@ -2810,7 +2819,7 @@ fn planned_kind(
             } else {
                 let point = planned
                     .frame
-                    .to_world(support.at)
+                    .to_world(tangent.map_or(support.at, |t| t.point))
                     .map(|v| v / unit.millimetres());
                 let coords = point
                     .into_iter()
@@ -2826,11 +2835,21 @@ fn planned_kind(
                         ),
                     ],
                 )];
-                let i = geometry.len();
                 let mut item_geometry = pmi::Geometry::new(item);
                 item_geometry.length_unit = Some(unit.clone());
-                geometry.push(item_geometry);
-                Feature::Items(vec![Anchor::Geometry(pmi::GeometryId(i))])
+                // One point, one item: two dimensions from the same tangent share its aspect.
+                let i = geometry
+                    .iter()
+                    .position(|g| *g == item_geometry)
+                    .unwrap_or_else(|| {
+                        geometry.push(item_geometry);
+                        geometry.len() - 1
+                    });
+                let point = Anchor::Geometry(pmi::GeometryId(i));
+                Feature::Items(match tangent {
+                    Some(t) => vec![Anchor::Face(FaceIndex(t.face)), point],
+                    None => vec![point],
+                })
             }
         };
         let at = f.0.iter().position(|x| *x == feature).unwrap_or_else(|| {
@@ -3501,6 +3520,25 @@ fn part_pmi_observed(
             {
                 let reason = format!(
                     "location {} has a support with no faces; not written",
+                    planned.required.id
+                );
+                if general_row {
+                    skip(&reason);
+                } else {
+                    lines.not_written.push(reason);
+                }
+                continue;
+            }
+            // A curved end is written at its tangent point (#314); quiddity gives one only where
+            // the bound touches a cylinder. Without it a reader would measure to an axis.
+            if let quiddity::dimensioning::Kind::Location { from, to, .. } = &planned.required.kind
+                && [from, to]
+                    .into_iter()
+                    .chain(planned.witnesses.iter().flatten())
+                    .any(|s| s.feature.starts_with("end:") && s.tangent.is_none())
+            {
+                let reason = format!(
+                    "location {} measures from a curved end with no cylinder tangent; not written",
                     planned.required.id
                 );
                 if general_row {
