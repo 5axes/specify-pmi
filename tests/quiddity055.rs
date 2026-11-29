@@ -257,7 +257,7 @@ fn grm05_keeps_its_questions_and_three_lengths() {
         ("part.process", json!("machined")),
         ("length:planes:2-3", json!("14 ±0.2 from B")),
         ("length:planes:2-5", json!("5 ±0.1 from B")),
-        ("length:planes:2-8", json!("18 ±0.2 from B")),
+        ("length:planes:3-8", json!("32 ±0.3 from face 3")),
     ];
     assert_eq!(
         questions

@@ -48,9 +48,8 @@ const REFUSED: &str = "general.rs and the plan disagreed on this length's refere
 const SPLIT: &str = "the plan states the coplanar step and plane as two supports, both 43.75 from \
     381 (already in the census)";
 const ENVELOPE: &str = "the turned envelope's overall length (quiddity stage 2)";
-const ENVELOPE_DEFECT: &str = "awaiting quiddity fix (accepted; quiddity-defects.md, planner-12): \
-    the envelope's ends are not yet tied to the interior datum B origin (next stage23 head adds \
-    plane 2 to plane 3, 14)";
+const ENVELOPE_CHAIN: &str = "plane 8 is stated by the turned envelope's overall length from \
+    plane 3 (32), and plane 3 from datum B (14)";
 
 /// Each listed difference: part, `lost` or `added`, the census entry, and why.
 const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
@@ -87,14 +86,8 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
     (
         "corpus:gramel/GRM-05_depth_lock_bolt.step",
         "lost",
-        "location [3] from [2] = 14.0000 [general  0.2 -0.2]",
-        ENVELOPE_DEFECT,
-    ),
-    (
-        "corpus:gramel/GRM-05_depth_lock_bolt.step",
-        "lost",
         "location [8] from [2] = 18.0000 [general  0.2 -0.2]",
-        ENVELOPE_DEFECT,
+        ENVELOPE_CHAIN,
     ),
     (
         "corpus:gramel/GRM-05_depth_lock_bolt.step",
