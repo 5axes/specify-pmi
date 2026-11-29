@@ -268,9 +268,8 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                     .contains("General contract conflicts with an answered requirement")
             );
         } else {
-            // Quiddity 0.5.5 classifies the round boss cap (face 3) as supporting
-            // evidence. Its old 24 mm location is still in the file PMI.
-            assert_eq!(a["dimensioning"]["supporting_faces"], json!([3]));
+            // Quiddity classifies the round boss cap (face 3) as supporting evidence and plans
+            // no location to it. Its old 24 mm location is still in the file PMI.
             assert!(
                 annotated["table"]["file_pmi"]
                     .as_array()

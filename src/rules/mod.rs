@@ -1831,7 +1831,6 @@ fn raw_intent(
     {
         let input = serde_json::from_value(metadata.clone())
             .map_err(|e| Error::Invalid(format!("dimensioning input: {e}")))?;
-        crate::dimensioning::general_plane_rows(&mut intent.general, metadata);
         if let Some(stated) = ctx.analysis.get("dimensioning_stated") {
             intent.requirements.extend(
                 serde_json::from_value::<Vec<Map<String, Value>>>(stated.clone())
@@ -1855,7 +1854,6 @@ fn raw_intent(
                 .insert("general_tolerance".into(), Value::from(tolerance));
         }
         crate::dimensioning::apply(input, &mut intent, ctx.has_table()).map_err(Error::Invalid)?;
-        crate::dimensioning::general_plane_rows(&mut intent.general, metadata);
         if seed_tolerance.is_some() {
             intent.part.shift_remove("general_tolerance");
         }

@@ -15,11 +15,9 @@ mod origins;
 mod positioned;
 mod specified;
 mod stated;
-mod supporting;
 mod upgrade;
 
 pub(crate) use stated::stated;
-pub(crate) use supporting::general_plane_rows;
 pub(crate) use upgrade::upgrade;
 
 use std::collections::{BTreeMap, BTreeSet};

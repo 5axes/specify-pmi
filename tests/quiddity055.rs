@@ -156,7 +156,6 @@ fn threaded_connector_109_has_no_length_for_the_supporting_cap() {
             .any(|r| r["id"] == "length:planes:159-215"),
         "threaded_connector_109: cap 215 is only supporting evidence"
     );
-    assert_eq!(analysis["dimensioning"]["supporting_faces"], json!([215]));
 }
 
 #[test]
