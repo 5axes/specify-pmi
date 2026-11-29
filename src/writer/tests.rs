@@ -832,7 +832,7 @@ fn disjoint_coplanar_features_do_not_convey_each_others_dimensions() {
     let loaded = crate::part::load(&path, None).unwrap();
     let a = DepthPlane::of(&loaded.part, &[21]).unwrap();
     let b = DepthPlane::of(&loaded.part, &[22]).unwrap();
-    assert!(haecceity::geom::dot(haecceity::geom::sub(a.at, b.at), a.normal).abs() < 1e-8);
+    assert!(haecceity::measure::coplanar(&a.plane, &b.plane));
     assert!(
         !a.same(&b),
         "different hole floors remain different physical carriers"

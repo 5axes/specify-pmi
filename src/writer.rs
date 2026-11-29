@@ -2481,47 +2481,38 @@ fn faceless(kind: &str, req: &Map<String, Json>) -> Option<String> {
 }
 
 const NEAR: f64 = crate::dimensioning::DEPTH_NEAR;
-const PARALLEL: f64 = 0.999999;
-
+/// A legacy General plane span's end, or a written depth's end: coplanar planar faces of one
+/// body, compared by haecceity's exact plane (`measure::plane`, `measure::coplanar`).
 #[derive(Clone)]
 struct DepthPlane {
-    at: [f64; 3],
-    normal: [f64; 3],
+    plane: haecceity::measure::Plane,
     body: Option<usize>,
     faces: Vec<usize>,
 }
 
 impl DepthPlane {
     fn of(part: &haecceity::Part, faces: &[usize]) -> Option<Self> {
-        use haecceity::geom::{Surface, dot, sub};
-        let first = part.faces.get(*faces.first()?)?;
-        let Surface::Plane { frame } = &first.surface else {
-            return None;
-        };
-        let plane = Self {
-            at: frame.origin,
-            normal: frame.z,
-            body: first.solid,
+        use haecceity::measure::{coplanar, plane};
+        let first = *faces.first()?;
+        let depth = Self {
+            plane: plane(part, first)?,
+            body: part.faces.get(first)?.solid,
             faces: faces.to_vec(),
         };
         faces
             .iter()
             .all(|&i| {
-                part.faces.get(i).is_some_and(|face| {
-                    matches!(&face.surface, Surface::Plane { frame } if face.solid == plane.body
-                && dot(frame.z, plane.normal).abs() > PARALLEL
-                && dot(sub(frame.origin, plane.at), plane.normal).abs() < 1e-4)
-                })
+                part.faces.get(i).is_some_and(|f| f.solid == depth.body)
+                    && plane(part, i).is_some_and(|p| coplanar(&depth.plane, &p))
             })
-            .then_some(plane)
+            .then_some(depth)
     }
 
+    /// The same physical carrier: one body, a face in common, one plane.
     fn same(&self, other: &Self) -> bool {
-        use haecceity::geom::{dot, sub};
         self.body == other.body
             && self.faces.iter().any(|f| other.faces.contains(f))
-            && dot(self.normal, other.normal).abs() > PARALLEL
-            && dot(sub(self.at, other.at), self.normal).abs() < 1e-4
+            && haecceity::measure::coplanar(&self.plane, &other.plane)
     }
 
     fn feature(part: &haecceity::Part, features: &[Feature], id: FeatureId) -> Option<Self> {
