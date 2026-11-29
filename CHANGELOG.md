@@ -6,6 +6,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Equal holes are asked about as one set whatever their length**, as the drawing's callout groups
+  them: hole sets are quiddity's (`hole_sets`), so equal through holes of different lengths are
+  one question (cgb207's six ⌀10 holes; one more set of two on cgb217 and cgb243).
 - **A depth starts on the face quiddity names.** The writer anchors a planned depth's start on the
   plan's `start` faces (the surface the hole opens on, with its coplanar faces): on those faces when
   square to the axis, else at the axis point where the axis meets them. A depth that would start on a

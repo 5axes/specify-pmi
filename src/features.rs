@@ -487,7 +487,12 @@ pub(crate) fn recognise_with_accounting(
             });
         }
     }
-    let sets = hole_sets(&features);
+    let hole_ids = ids
+        .iter()
+        .find(|(family, _)| *family == "holes")
+        .map(|(_, v)| v.as_slice())
+        .unwrap_or_default();
+    let sets = hole_sets(&document.hole_sets, hole_ids, &features);
     features.extend(sets);
     Ok((features, document))
 }
@@ -692,62 +697,37 @@ fn object(family: &str, record: &Value) -> Result<Map<String, Value>, FeatureErr
     }
 }
 
-/// Groups of identical holes that no recognised pattern claims (Python's `_hole_sets`).
-///
-/// Quiddity recognises layouts (circles, rows, grids, rectangles); a pair of holes, or equal
-/// holes scattered over a part, are none of those, but they are specified together: one
-/// question, one position tolerance. Holes group when diameter, depth, bottom, entry treatment
-/// and drilling direction are all the same. These are sets of equal holes, not recognised
-/// layouts: nothing is claimed about their spacing.
-fn hole_sets(features: &[Feature]) -> Vec<Feature> {
-    let claimed: BTreeSet<&str> = features
-        .iter()
-        .filter(|f| f.family == "hole_patterns")
-        .flat_map(|f| f.members.iter().map(String::as_str))
-        .collect();
-    // Groups in order of first appearance, as Python's dict.
-    let mut groups: Vec<(String, Vec<&Feature>)> = Vec::new();
-    for hole in features {
-        if hole.family != "holes" || claimed.contains(hole.id.as_str()) {
-            continue;
-        }
-        let r = &hole.record;
-        let axis: Vec<Value> = r
-            .get("axis")
-            .and_then(axis_direction)
-            .map(|axis| {
-                axis.into_iter()
-                    .map(|x| rounded_value(&serde_json::json!(x)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let key = serde_json::json!([
-            rounded_value(r.get("diameter").unwrap_or(&Value::Null)),
-            rounded_value(r.get("depth").unwrap_or(&Value::Null)),
-            r.get("bottom").unwrap_or(&Value::Null),
-            truthy(r.get("cbore")),
-            truthy(r.get("spotface")),
-            truthy(r.get("csink")),
-            outer_step_key(r.get("outer_steps")),
-            axis,
-        ])
-        .to_string();
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, members)) => members.push(hole),
-            None => groups.push((key, vec![hole])),
-        }
-    }
-    groups
-        .into_iter()
-        .filter(|(_, members)| members.len() >= 2)
-        .map(|(_, members)| {
+/// Sets of equal holes that no recognised pattern claims, as quiddity groups them
+/// (`RecognitionDocument.hole_sets`: drilling direction, bore, bottom, blind depth and every
+/// step's and countersink's size, within quiddity's length tolerance; through holes whatever
+/// their length, as a drawing's callout groups them). They are specified together: one
+/// question, one position tolerance. A hole left out of the analysis (an unmeasured face) is
+/// left out of its set; a set left with fewer than two holes is none.
+fn hole_sets(
+    sets: &[quiddity::recognition::HoleSet],
+    hole_ids: &[Option<String>],
+    features: &[Feature],
+) -> Vec<Feature> {
+    sets.iter()
+        .filter_map(|set| {
+            let members: Vec<&Feature> = set
+                .members
+                .iter()
+                .filter_map(|m| {
+                    let k: usize = m.strip_prefix("holes/")?.parse().ok()?;
+                    let id = hole_ids.get(k)?.as_deref()?;
+                    features.iter().find(|f| f.id == id)
+                })
+                .collect();
+            if members.len() < 2 {
+                return None;
+            }
             let mut faces: Vec<usize> = members.iter().flat_map(|h| h.faces.clone()).collect();
             faces.sort_unstable();
             let mut record = Map::new();
             record.insert("kind".into(), Value::String("set".into()));
             record.insert(
                 "diameter".into(),
-                // This branch has already required at least two members.
                 members[0]
                     .record
                     .get("diameter")
@@ -763,14 +743,14 @@ fn hole_sets(features: &[Feature]) -> Vec<Feature> {
                         .collect(),
                 ),
             );
-            Feature {
+            Some(Feature {
                 id: feature_id("hole_patterns.set", &faces),
                 family: "hole_patterns".into(),
                 record,
                 faces,
                 members: members.iter().map(|h| h.id.clone()).collect(),
                 notes: Vec::new(),
-            }
+            })
         })
         .collect()
 }
@@ -793,18 +773,6 @@ pub(crate) fn outer_step_key(value: Option<&Value>) -> Vec<[Value; 2]> {
         .flatten()
         .map(|step| ["diameter", "depth"].map(|key| rounded_value(&step[key])))
         .collect()
-}
-
-/// Python's `bool(x)` of a JSON value.
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-    }
 }
 
 #[cfg(test)]
@@ -895,45 +863,34 @@ mod tests {
     }
 
     #[test]
-    fn equal_holes_form_a_set_and_negative_zero_axes_match() {
+    fn quiddity_hole_sets_keep_their_measured_members() {
+        // quiddity groups the equal holes (`RecognitionDocument.hole_sets`, through holes
+        // whatever their length); Specify names its own features and leaves out a hole the
+        // analysis left out (an unmeasured face).
         let features = vec![
             hole("holes:1", 5.5, [0.0, 0.0, -1.0]),
-            hole("holes:2", 5.5, [-0.0, 0.0, -1.0000000001]),
-            hole("holes:3", 6.0, [0.0, 0.0, -1.0]),
+            hole("holes:2", 5.5, [0.0, 0.0, -1.0]),
+            hole("holes:4", 5.5, [0.0, 0.0, -1.0]),
         ];
-        let sets = hole_sets(&features);
-        assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0].id, "hole_patterns.set:1.2");
-        assert_eq!(sets[0].members, ["holes:1", "holes:2"]);
-        assert_eq!(sets[0].record["kind"], "set");
-        assert_eq!(sets[0].record["diameter"], 5.5);
-    }
-
-    #[test]
-    fn outer_counterbores_separate_hole_sets() {
-        // quiddity #118: equal bores with different outer counterbores are not equal holes.
-        let mut holes = vec![
-            hole("holes:1", 6.0, [0.0, 0.0, 1.0]),
-            hole("holes:2", 6.0, [0.0, 0.0, 1.0]),
-            hole("holes:3", 6.0, [0.0, 0.0, 1.0]),
+        let sets: Vec<quiddity::recognition::HoleSet> = serde_json::from_value(json!([
+            {"members": ["holes/0", "holes/1", "holes/3"], "faces": [1, 2, 4], "diameter": 5.5},
+            {"members": ["holes/2", "holes/4"], "faces": [3, 5], "diameter": 6.0},
+        ]))
+        .unwrap();
+        let ids = [
+            Some("holes:1".to_string()),
+            None,
+            Some("holes:3".to_string()),
+            Some("holes:2".to_string()),
+            Some("holes:4".to_string()),
         ];
-        holes[0].record.insert("outer_steps".into(), json!([]));
-        assert_eq!(hole_sets(&holes)[0].members.len(), 3);
-        holes[2].record.insert(
-            "outer_steps".into(),
-            json!([{"diameter":18.0,"depth":2.0},{"diameter":15.0,"depth":1.0}]),
-        );
-        assert_eq!(hole_sets(&holes)[0].members, ["holes:1", "holes:2"]);
-        holes[0].record = holes[2].record.clone();
-        assert_eq!(hole_sets(&holes)[0].members, ["holes:1", "holes:3"]);
-        holes[0].record["outer_steps"][0]["depth"] = json!(3.0);
-        assert!(hole_sets(&holes).is_empty());
-    }
-
-    #[test]
-    fn python_truthiness() {
-        assert!(!truthy(None) && !truthy(Some(&Value::Null)));
-        assert!(truthy(Some(&json!({"diameter": 1.0}))));
-        assert!(!truthy(Some(&json!({}))));
+        let out = hole_sets(&sets, &ids, &features);
+        // The second set keeps one measured hole (holes:3 is no feature here): none.
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "hole_patterns.set:1.2");
+        assert_eq!(out[0].members, ["holes:1", "holes:2"]);
+        assert_eq!(out[0].record["kind"], "set");
+        assert_eq!(out[0].record["diameter"], 5.5);
+        assert_eq!(out[0].record["holes"].as_array().unwrap().len(), 2);
     }
 }
