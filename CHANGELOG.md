@@ -25,6 +25,8 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   plan's `start` faces (the surface the hole opens on, with its coplanar faces): on those faces when
   square to the axis, else at the axis point where the axis meets them. A depth that would start on a
   plane the plan does not name is not written, with its reason; a rim or axis start is unchanged.
+- **Reopening a file saved by an earlier Specify can ask for locations measured from a curved end**
+  (a turned diameter's edge), which were dropped before (#314).
 - **A location to a curved end is written at its tangent point** (#314): on the end's faces with
   the point where the part's bound touches its cylinder as supplemental geometry, so it reads back
   as the distance to the tangent, not to the axis (NIST CTC-02's drafted ends: 680 and 75; CTC-03's

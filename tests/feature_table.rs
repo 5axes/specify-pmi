@@ -685,18 +685,42 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
             .unwrap()
             .contains("⌖ ⌀0.3")
     );
-    // A save with the session's answers drops the repeats from the file, and changes no
+    // #314: the plan now measures the flats from the turned diameter's tangent (a curved end),
+    // which 0.2 never asked: those three rows are new questions, approved here as suggested.
+    let curved = [
+        "length:planes:0.1-12",
+        "length:planes:0.1-4",
+        "length:planes:0.1-2.6",
+    ];
+    let mut answers = resumed.clone();
+    for id in curved {
+        assert_eq!(row(&before, id)["state"], "gap", "{id}");
+        answers.insert(id.into(), row(&before, id)["suggestion"].clone());
+    }
+    // A save with the session's answers drops the repeats from the file, and changes no other
     // requirement.
-    let intent = api::apply(&analysis, resumed, false).unwrap();
+    let intent = api::apply(&analysis, &answers, false).unwrap();
     let (saved, _) =
-        common::whole_intent::write_bytes(old.bytes.to_vec(), &[(intent, Some(resumed.clone()))])
+        common::whole_intent::write_bytes(old.bytes.to_vec(), &[(intent, Some(answers.clone()))])
             .unwrap();
     let now = &resume::stored(&saved)[&0]["answers"];
     assert_eq!(now, &Value::Object(resumed.clone()));
     let reopened = load_bytes("spindle.step", saved).unwrap();
     let (after, warnings) = table(&reopened);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(shape(&before), shape(&after));
+    for id in curved {
+        assert_eq!(row(&after, id)["state"], "stated", "{id}");
+    }
+    let (rows_before, file_before) = shape(&before);
+    let (rows_after, file_after) = shape(&after);
+    let others = |rows: Vec<(String, String, Value)>| -> Vec<_> {
+        rows.into_iter()
+            .filter(|r| !curved.contains(&r.0.as_str()))
+            .collect()
+    };
+    assert_eq!(others(rows_before), others(rows_after));
+    // The new locations are on their rows (stated), not unattached file PMI.
+    assert_eq!(file_before, file_after);
     assert_eq!(before["decided_none"], after["decided_none"]);
     let numbers = |t: &Value| -> Vec<Value> {
         t["rows"]
@@ -707,7 +731,8 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
             .map(|q| q["number"].clone())
             .collect()
     };
-    assert_eq!(numbers(&before), numbers(&after));
+    let numbered = numbers(&after);
+    assert!(numbers(&before).iter().all(|n| numbered.contains(n)));
 }
 
 #[test]
