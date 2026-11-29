@@ -179,6 +179,10 @@ In an edit list, `fill` takes a general dimension row's displayed suggestion, an
 `accept_suggestions` uses the same value by id. `none` records a decision on that row.
 Once stated, the dimension can be removed through `items.remove` by row id or characteristic
 number. An approved dimension the planner cannot write is reported and stays open.
+`accept_suggestions` for a question Specify has no suggestion for (a part's material, say) does not
+refuse the list: the rest is saved, the question stays open, and the write report's `not_written`
+holds `accept_suggestions["part.material"]: Specify has no suggestion for this question; answer it`.
+An id that is no question at all is still refused.
 
 A hole located by position PMI has its location on the position row of the hole or its
 pattern. A shared general location includes only the holes that still need it. Basic dimensions

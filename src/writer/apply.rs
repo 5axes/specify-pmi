@@ -220,11 +220,13 @@ fn answers_refused(
         entries.push((edits::key("none", id), id, none_answer(table, id)));
     }
     let choices_asked = choice_questions(table, analysis);
+    let dependent = dependent_questions(list, table, analysis);
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
         if let Some(s) = suggestion {
             entries.push((edits::key("accept_suggestions", id), id, stored(id, &s)));
         }
@@ -250,6 +252,11 @@ fn answers_refused(
             ))
         })
         .collect()
+}
+
+/// The `not_written` line for an accepted question Specify has no suggestion for.
+fn no_suggestion_line(id: &str) -> String {
+    format!("accept_suggestions[\"{id}\"]: Specify has no suggestion for this question; answer it")
 }
 
 /// The choices the part asks that are not requirements and have no feature-table row (how holes
@@ -609,6 +616,15 @@ fn dependent_questions(
     answers.extend(list.change.iter().map(|(id, c)| (id.clone(), c.to.clone())));
     for id in &list.none {
         answers.insert(id.clone(), none_answer(table, id));
+    }
+    // A choice accepted at its suggestion (how holes are located) is answered too.
+    for (id, default) in choice_questions(table, analysis) {
+        if list.accept_suggestions.contains(&id)
+            && !answers.contains_key(&id)
+            && let Some(default) = default
+        {
+            answers.insert(id, default);
+        }
     }
     let mut dependent = BTreeMap::new();
     for question in crate::rules::questions(&bare(analysis), &answers).unwrap_or_default() {
@@ -1293,7 +1309,7 @@ pub(crate) fn planned_intent(
         .part
         .retain(|key, _| given.contains_key(&format!("part.{key}")));
     // A general tolerance note does not approve dimensions. A hole-function answer
-    // approves the bore's depth and, if left to the general tolerance, its size.
+    // approves the bore's depth and the other general sizes on its faces.
     let functions: Vec<_> = given
         .iter()
         .filter(|(id, _)| id.starts_with("hole.function:") || id.starts_with("diameter.fit:"))
@@ -1306,7 +1322,20 @@ pub(crate) fn planned_intent(
             ))
         })
         .collect();
+    // A hole's location left "general" is that location's answer: it approves the location
+    // dimensions the hole owns, written under the general tolerance, and writes no ± of its own.
+    let questions = crate::rules::questions(&analysis_clean, &answers).unwrap_or_default();
+    let location_owners = crate::rules::general_rows::Owners::new(&questions);
     let dimension_owners = |r: &Map<String, Json>| -> Option<Vec<&String>> {
+        if r.get("kind").and_then(Json::as_str) == Some("location") {
+            return Some(
+                location_owners
+                    .of(r)
+                    .filter_map(|id| choices.get_key_value(id).map(|(id, _)| id))
+                    .filter(|id| crate::feature_table::is_general_location(id, &choices[*id]))
+                    .collect(),
+            );
+        }
         let plan: Option<crate::dimensioning::Planned> = r
             .get("planner")
             .and_then(|p| serde_json::from_value(p.clone()).ok());
@@ -1336,13 +1365,11 @@ pub(crate) fn planned_intent(
         Some(
             functions
                 .iter()
-                .filter(|(id, value, on)| {
-                    !faces.is_disjoint(on)
-                        && if depth.is_some() {
-                            id.starts_with("hole.function:")
-                        } else {
-                            *value == "general"
-                        }
+                .filter(|(id, _, on)| {
+                    // A planned depth belongs to the hole function row alone. Any answered
+                    // function or fit owns the other general sizes on its faces (a
+                    // counterbore's diameter beside a bore that takes H11).
+                    !faces.is_disjoint(on) && (depth.is_none() || id.starts_with("hole.function:"))
                 })
                 .map(|(id, _, _)| *id)
                 .collect(),
@@ -1720,13 +1747,19 @@ fn applied_pmi(
         given.insert(id.clone(), change.to.clone());
     }
     let choices_asked = choice_questions(&table, &analysis);
+    let dependent = dependent_questions(&list, &table, &analysis);
+    let mut no_suggestion: Vec<String> = Vec::new();
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
-        if let Some(s) = suggestion {
-            given.insert(id.clone(), s);
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
+        match suggestion {
+            Some(s) => {
+                given.insert(id.clone(), s);
+            }
+            None => no_suggestion.push(no_suggestion_line(id)),
         }
     }
     // A choice with no table row (how holes are located) writes nothing of its own: it is
@@ -1779,6 +1812,7 @@ fn applied_pmi(
         && list.items.remove_ids.is_empty()
     {
         let mut lines = super::Lines::default();
+        lines.not_written.extend(no_suggestion);
         if let Some(note) = analysis["resume_warning"].as_str() {
             lines.warnings.push(note.to_string());
         }
@@ -2201,11 +2235,22 @@ fn applied_pmi(
                 planned.remove(id);
             }
         }
+        // The locations this list leaves general approve their dimensions, though they are
+        // decided rather than given.
+        let mut approving = choices.clone();
+        approving.extend(
+            stored
+                .iter()
+                .filter(|(id, _)| !list.clear.contains(*id))
+                .chain(none.iter())
+                .filter(|(id, value)| crate::feature_table::is_general_location(id, value))
+                .map(|(id, v)| (id.clone(), v.clone())),
+        );
         let (mut intent, general_approvals) = planned_intent(
             &analysis_clean,
             &table,
             &planned,
-            &choices,
+            &approving,
             !list.change.is_empty(),
         )
         .map_err(whole)?;
@@ -2408,6 +2453,7 @@ fn applied_pmi(
             }
         }
         lines.not_written.extend(held);
+        lines.not_written.extend(no_suggestion);
         let approved: Map<_, _> = given
             .iter()
             .filter(|(id, _)| !lines.waiting.iter().any(|w| &w.id == *id))
