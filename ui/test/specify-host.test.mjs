@@ -438,3 +438,27 @@ test('composing a partial answer set over a file Specify wrote is no edit (the e
   assert.deepEqual(await again.compose(), {}, 'nothing to write');
   assert.equal(await again.save(), null);
 });
+
+test('the hook returns the file\'s stated rows, and externalAnswers is the stated values with the host\'s answers over them', async () => {
+  const saved = await client.edit(file('plate.step', plate), { edits: { fill: { 'part.material': 'Aluminium 6061' } } });
+  const f = file('stated.step', saved.bytes);
+  const read = (await hostOn(f)).currentRead();
+  let seen;
+  const Probe = ({ generalDimensions }) => { seen = useSpecifyHost({ client, file: f, read, answers: { 'part.notes': 'x' }, generalDimensions }); return null; };
+  renderToString(createElement(Probe, {}));
+  assert.deepEqual([...seen.stated.ids], ['part.material']);
+  assert.match(String(seen.externalAnswers['part.material']), /Aluminium 6061/, 'a stated row reads as answered');
+  assert.equal(seen.externalAnswers['part.notes'], 'x');
+  assert.deepEqual(Object.keys(forEngine(seen.externalAnswers, seen.stated)).sort(), ['part.notes'], 'forEngine strips what the file states');
+  assert.deepEqual(Object.keys(forEngine(seen.externalAnswers, seen.stated, { keep: ['part.material'] })).sort(), ['part.material', 'part.notes']);
+  assert.equal(seen.externalReview, null, 'the review is made after render');
+  // The option reaches the stated rows the hook returns: a general dimension the file states is one with it, none without.
+  const withDims = { ...read, table: { ...read.table, rows: [...read.table.rows, { id: 'length:planes:1-2', state: 'stated', value: '±0.1' }] },
+    bare: [...read.bare, { id: 'length:planes:1-2', prompt: 'length', kind: 'text' }] };
+  const Dims = ({ on }) => { seen = useSpecifyHost({ client, file: f, read: withDims, answers: {}, generalDimensions: on }); return null; };
+  renderToString(createElement(Dims, { on: false }));
+  assert.equal(seen.stated.ids.has('length:planes:1-2'), false);
+  renderToString(createElement(Dims, { on: true }));
+  assert.equal(seen.stated.ids.has('length:planes:1-2'), true);
+  assert.equal(seen.externalAnswers['length:planes:1-2'], '±0.1');
+});

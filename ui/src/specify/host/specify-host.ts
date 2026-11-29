@@ -69,6 +69,8 @@ export interface SpecifyHostOptions {
   read?: HostRead | null;
   /** Held edits survive a new file: the host's file changes under it (a save by someone else reopens the part). */
   keepHeld?: boolean;
+  /** The hook's `stated`, `externalReview` and `externalAnswers` include the general dimensions' rows and questions (see `statedRows`). */
+  generalDimensions?: boolean;
   /** Held edits from an earlier session (``heldEdits()``, kept as JSON): taken once, at construction, and applied to the first file the host
    * shows (it survives that file even when it is not the one they were held on). Later changes to this option are ignored; an unknown version is none. */
   held?: HeldEdits;

@@ -250,8 +250,10 @@ rebases them on what a save wrote (an answer given while Save ran is rebuilt aga
 each answer as it is given calls `answered(part, id, value, { read })` instead of passing `answers`; `discard()` drops
 every held edit.
 
-The hook also returns `externalAnswers` and `externalReview` (SpecifyReview's props of those names: the host's answers,
-and the engine's review of the file under them as the screens show it), both `null` until the file's feature table is
+The hook also returns `stated` (the file's `StatedRows`, to call `forEngine(answers, stated, { keep })`), `externalAnswers` and
+`externalReview` (SpecifyReview's props of those names: the file's stated values with the host's answers over them, as the local
+app shows them, and the engine's review of the file under the answers as the screens show it; the option `generalDimensions: true`
+includes the general dimensions' rows and questions in all three), all `null` until the file's feature table is
 read (and the review made), and `ready: boolean`, true when they and `reviewProps` are all set. `reviewProps.waiting`
 is the last save's answers that wait on another answer (SpecifyReview's `waiting`); they stay held after the save. For
 the general dimensions: `statedRows(table, bare, analysis, { generalDimensions: true })` and

@@ -9,7 +9,7 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 - **`useSpecifyHost` for a host that lists the general dimensions and shows a save's waiting answers**: the hook returns
   `externalAnswers` / `externalReview` (`null` until the feature table is read) and `ready`; `reviewProps.waiting` is the
   last save's waiting entries, and `SpecifyHost` keeps them held after the save (a `saveVia` returns its `report`);
-  `statedRows` and `forScreens` take `{ generalDimensions: true }`, `forEngine` takes `{ keep }` for ids it would strip.
+  `statedRows` and `forScreens` take `{ generalDimensions: true }` (the hook's option `generalDimensions` applies it), `forEngine` takes `{ keep }` for ids it would strip; the hook returns `stated`, and `externalAnswers` is the stated values with the host's answers over them.
 - **`acceptDefaults` over a file Specify wrote keeps the file's stored choices**: the WASM `acceptDefaults` (and the
   worker's `accept-defaults` op) laid defaults over the caller's answers alone, so a partial answer set took the rule's
   default hole-locating strategy over the file's stored `part.locating`, and answered positions, datum controls and

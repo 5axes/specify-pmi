@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { IntentReview, PmiAnswers } from '../../types/pmi.ts';
-import { asEngineTakes, forEngine, forScreens } from '../edits/adapter.ts';
+import { asEngineTakes, forEngine, forScreens, statedRows, type StatedRows } from '../edits/adapter.ts';
 import type { EditOutcome } from '../../engine/save.ts';
 import type { PendingEdits } from '../edits/pending.ts';
 import type { EditList, SaveEdits } from '../edits/types.ts';
@@ -10,7 +10,10 @@ import { SpecifyHost, type HeldEdits, type ReviewPropsFromHost, type SavedElsewh
 export interface UseSpecifyHost {
   /** Spread into SpecifyReview; null until the file's table is read (and while another file is being read). */
   reviewProps: ReviewPropsFromHost | null;
-  /** The host's answers for ``SpecifyReview``'s ``externalAnswers``: null until the file's feature table has been read. */
+  /** The current file's stated rows (with the general dimensions when ``generalDimensions``), for ``forEngine(answers, stated, { keep })``: null until the table is read. */
+  stated: StatedRows | null;
+  /** ``SpecifyReview``'s ``externalAnswers``: the file's stated values with the host's answers over them (as the local app
+   * shows them), null until the file's feature table has been read. */
   externalAnswers: PmiAnswers | null;
   /** The engine's review of the file under those answers, as the screens show it (``SpecifyReview``'s ``externalReview``):
    * null until the table has been read and the review made, and again while another file is read. */
@@ -58,19 +61,22 @@ export function useSpecifyHost(options: SpecifyHostOptions): UseSpecifyHost {
   const pending = host.allPending();
   const read = host.currentRead();
   const [reviewed, setReviewed] = useState<{ read: HostRead; review: IntentReview } | null>(null);
+  const generalDimensions = Boolean(options.generalDimensions);
+  const stated = useMemo(() => !read ? null : generalDimensions ? statedRows(read.table, read.bare, read.analysis, { generalDimensions }) : read.stated, [read, generalDimensions]);
   const answersKey = JSON.stringify(options.answers);
   useEffect(() => {
     if (!read || !options.client) return;
     let current = true;
-    void options.client.request<IntentReview>('review-analysis-given', { analysis: read.analysis, answers: forEngine(asEngineTakes(options.answers), read.stated) })
-      .then((review) => { if (current) setReviewed({ read, review: forScreens(review, read.stated) }); }, () => {});
+    void options.client.request<IntentReview>('review-analysis-given', { analysis: read.analysis, answers: forEngine(asEngineTakes(options.answers), stated!) })
+      .then((review) => { if (current) setReviewed({ read, review: forScreens(review, stated!, { generalDimensions }) }); }, () => {});
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read, options.client, answersKey]);
-  const externalAnswers = read ? options.answers : null;
+  }, [read, stated, options.client, answersKey]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const externalAnswers = useMemo(() => stated ? { ...stated.values, ...options.answers } : null, [stated, answersKey]);
   const externalReview = read && reviewed?.read === read ? reviewed.review : null;
   return {
-    externalAnswers, externalReview, ready: externalAnswers !== null && externalReview !== null,
+    stated, externalAnswers, externalReview, ready: externalAnswers !== null && externalReview !== null,
     reviewProps, saving: state.saving, lastReport: state.lastReport, refused: state.refused, loading: state.loading, error: state.error,
     save: () => host.save(), refresh: () => host.refresh(), compose: () => host.compose(), composeAll: () => host.composeAll(),
     pending, partPending: host.pendingEdits(), setPending: (next) => host.setPending(next),
