@@ -1,5 +1,5 @@
 //! The intent the answers so far amount to, with defaults remaining suggestions (#20).
-//! Adapted from `tests/test_preview.py`, on the oracle's captured analysis of the plate. Label anchors for
+//! Adapted from `tests/test_preview.py`, on the captured analysis of the plate. Label anchors for
 //! the preview are stage 4's (serve).
 
 mod common;

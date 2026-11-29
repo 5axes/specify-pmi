@@ -5,13 +5,17 @@ use specify_pmi::input;
 use specify_pmi::{api, choices};
 pub mod session;
 
-/// Accept every unanswered default to the same fixed point as CLI/serve apply.
+/// Accept every unanswered default to the same fixed point as CLI/serve apply. What the file
+/// stores (a choice such as how holes are located, a decided none) is the file's answer, not a
+/// gap: it is laid under `answers` first, as every other route does (ADR P11), so a default
+/// never takes another strategy's questions over a file Specify wrote.
 pub fn accept_defaults(
     analysis: &Value,
     answers: &Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
     input::answers(analysis, answers).map_err(|e| e.to_string())?;
-    specify_pmi::rules::with_all_defaults(analysis, answers).map_err(|error| error.to_string())
+    let answers = api::with_stored(analysis, answers);
+    specify_pmi::rules::with_all_defaults(analysis, &answers).map_err(|error| error.to_string())
 }
 
 pub fn interpret(
@@ -95,11 +99,20 @@ export interface SavedViewFinding {
   entity: string;
   detail: string;
 }
+/** An answer not written yet because it waits on another answer; it stays open. */
+export interface WaitingAnswer {
+  entry: string;
+  id: string;
+  waits_for: string[];
+  message: string;
+}
 /** Report in edit JSON; optional diagnostic keys are absent when empty. */
 export interface WriteReport {
   output: string;
   written: string[];
   not_written: string[];
+  /** Answers that only wait on another answer: not written, still open, the rest saved. */
+  waiting?: WaitingAnswer[];
   warnings: string[];
   geometry_carrier_exemptions?: GeometryCarrierExemption[];
   presentation_warnings?: string[];

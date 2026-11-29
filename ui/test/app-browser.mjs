@@ -28,11 +28,16 @@ import { characteristicHistory, validateOpening, wasmDirectory } from './engine-
 //   SPECIFY_APP_BUILT_IN=1  serve the app and engine built into SPECIFY_PMI (ADR P12) instead
 //                 of passing --app dist-app --wasm SPECIFY_WASM_DIR (the release's check).
 //   SHOTS         a directory to save screenshots in (optional).
+//   APP_BROWSER_HALF=1|2  run only that half of the sessions (CI runs the two as parallel legs);
+//                 unset, all of them. Each half's sessions use only files it writes itself.
 const check = expect.configure({ timeout: 90000 });
 const cli = process.env.SPECIFY_PMI ?? process.env.SPECIFY_CORE ?? 'specify-pmi';
 const app = resolve('dist-app');
 const wasm = wasmDirectory;
 const shots = process.env.SHOTS;
+const half = process.env.APP_BROWSER_HALF || '';
+assert.ok(['', '1', '2'].includes(half), `APP_BROWSER_HALF is 1, 2 or unset, not ${half}`);
+const inHalf = n => !half || half === String(n);
 const lengthIds = [
   'length:planes:1-9', 'length:planes:1-5', 'length:planes:1-3', 'length:planes:8-10',
   'length:planes:2.6-10', 'length:planes:4-12', 'length:planes:1-7.11',
@@ -357,7 +362,7 @@ try {
   // A real assembly: edit the plate in place and compare the original assembly records and the
   // pin's PMI entity text. Seed the pin first so those records can be identified without pins
   // on entity numbers. The plate is seeded separately with the two requirements to edit.
-  {
+  if (inHalf(1)) {
     const fixture = '../tests/fixtures/parts/assembly.step';
     const asm = join(dir, 'plate-and-pin.step');
     const pinOnly = join(dir, 'pin-pmi.step');
@@ -496,7 +501,7 @@ try {
     reopened.stop();
   }
   // Specify: the review's edits, listed in the bar, written together by Save, read back.
-  {
+  if (inHalf(1)) {
     const server = await open(part);
     const { context, page, requests } = await load(server);
     await check(page).toHaveTitle('part.step — Specify');
@@ -581,19 +586,17 @@ try {
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await check(allListed(page)).toHaveCount(0);
     await answerPart(page, 'part.material', 'Aluminium 6082-T6');
-    // The bar is not checked edit by edit; Save checks the whole list, all or nothing: a hole's
-    // position before the datum it cites is refused at Save, saying so, and nothing is written.
+    // The bar is not checked edit by edit; Save checks the whole list, all or nothing. A hole's
+    // position before the datum it cites only waits (rule C: not a refusal, see tests/waiting_answers.rs);
+    // a genuine error still refuses the whole list, writes nothing, and is the only entry named.
     await keep(page, 'hole.position:holes:13');
-    const beforeEarly = problems.length;
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await check(page.getByRole('alert').first()).toContainText('nothing was written');
-    await check(page.getByRole('alert').first()).toContainText('fill["hole.position:holes:13"]');
-    await check(page.getByRole('alert').first()).toContainText('fill datum.A');
+    const { rev: waitRev } = await (await fetch(`${server.url}answers`)).json();
+    const early = await post(server, { rev: waitRev, edits: { fill: { 'part.material': 'Aluminium 6082-T6', 'nope.unknown': 1 } } });
+    assert.equal(early.status, 422);
+    assert.deepEqual((await early.json()).failures.map(f => f.entry), ['fill["nope.unknown"]'], 'only the genuine error refuses');
     await check(allListed(page)).toHaveCount(2);
     assert.deepEqual(readFileSync(specified), readFileSync(plainSave), 'a refused list writes nothing');
     assert.equal((server.output().match(/Saved /g) ?? []).length, 1);
-    problems.splice(beforeEarly, problems.length - beforeEarly,
-      ...problems.slice(beforeEarly).filter(p => !/^console: .*422/.test(p)));
     await keep(page, 'datum.A');
     await keep(page, 'hole.position:holes:14.15');
     // A choice with no none option offers none: the process's list has no such entry.
@@ -746,7 +749,7 @@ try {
     await context.close();
   }
   // The PMI Specify wrote reads back.
-  {
+  if (inHalf(1)) {
     const analysis = analyse(edited);
     const plain = (analyse(plainSave).characteristics ?? []).length;
     assert.ok((analysis.characteristics ?? []).length > plain, 'the save has the edits\' PMI');
@@ -754,7 +757,7 @@ try {
     assert.ok(kinds.has('datum') && kinds.has('geometric_tolerance'), `the PMI written reads back: ${[...kinds]}`);
   }
   // Reopening: the file Specify wrote opens with what it states.
-  {
+  if (inHalf(1)) {
     const server = await open(second);
     const { context, page, requests } = await load(server);
     await check(page).toHaveTitle('part.specified-3.step — Specify');
@@ -780,7 +783,7 @@ try {
     server.stop();
   }
   // The partial save reopens with nothing stated: the questions left open are gaps.
-  {
+  if (inHalf(1)) {
     const server = await open(plainSave);
     const { context, page, requests } = await load(server);
     await check(page).toHaveTitle('part.specified.step — Specify');
@@ -794,7 +797,7 @@ try {
   // An edit list the command refuses (all or nothing: 422, every failing entry named) writes nothing,
   // and the page says which change; a failed write (the folder read-only) is said, nothing is
   // written and the edits stay listed; writable again, the same Save writes them.
-  {
+  if (inHalf(1)) {
     const copy = join(dir, 'fresh');
     mkdirSync(copy);
     const file = join(copy, 'shaft.step');
@@ -851,7 +854,7 @@ try {
   // review offers queued as pending edits; a gap with none suggested is left alone. The general
   // dimensions, one row, are each called out at the tolerance it shows. Discard writes nothing;
   // Save writes them as one list.
-  {
+  if (inHalf(1)) {
     const copy = join(dir, 'all');
     mkdirSync(copy);
     const file = join(copy, 'shaft.step');
@@ -915,7 +918,7 @@ try {
   // GRM-05 has three plane lengths among its general dimensions (one row, change list item 1).
   // Called out, the file states those rows; one not called out stays a gap and is not written.
   const lengths = [['length:planes:2-3', 14], ['length:planes:2-5', 5], ['length:planes:2-8', 18]];
-  for (const declined of [null, lengths[0][0]]) {
+  if (inHalf(1)) for (const declined of [null, lengths[0][0]]) {
     const copy = join(dir, declined ? 'grm05-decline' : 'grm05-all');
     mkdirSync(copy);
     const file = join(copy, 'grm05.step');
@@ -956,7 +959,7 @@ try {
     } finally { server.stop(); }
   }
   // Read only: a viewer, no Save, and the command refuses one.
-  {
+  if (inHalf(1)) {
     const server = await open(edited, '--read-only');
     const { context, page, requests } = await load(server);
     await check(page.locator('.pmi-lab-panel')).toContainText('PMI (view only)');
@@ -973,7 +976,7 @@ try {
     server.stop();
   }
   // Decision 2026-11-19: local inspection downloads describe the last saved STEP, never live answers.
-  {
+  if (inHalf(2)) {
     const saved = join(dir, "inspection's in-place.step");
     writeFileSync(saved, gunzipSync(readFileSync('test/fixtures/gramil_shaft_before.step.gz')));
     const server = await open(saved, '--in-place');
@@ -1003,7 +1006,7 @@ try {
     readOnly.stop();
   }
   // Stored characteristics absent from an interview reconstruction must remain in the exports.
-  {
+  if (inHalf(2)) {
     const spindle = join(dir, 'stored-spindle.step');
     writeFileSync(spindle, gunzipSync(readFileSync('test/fixtures/spindle_pmi_after.step.gz')));
     const server = await open(spindle, '--read-only');
@@ -1016,7 +1019,7 @@ try {
   }
   // "Other PMI in the file" (requirements on no recognised feature): remove only, a bin per item. The
   // removed item's number is retired; every other requirement keeps its number and text.
-  {
+  if (inHalf(2)) {
     const spindle = join(dir, 'other-pmi.step');
     writeFileSync(spindle, gunzipSync(readFileSync('test/fixtures/spindle_pmi_after.step.gz')));
     const before = analyse(spindle);
@@ -1043,7 +1046,7 @@ try {
   }
   // An inch file: each length says its own unit. What the file states is in inches; suggestions, geometry
   // and what is typed, in the millimetres Specify works in; and what Specify then writes reads back in mm.
-  {
+  if (inHalf(2)) {
     const inch = join(dir, 'inch.stp');
     writeFileSync(inch, gunzipSync(readFileSync('../tests/fixtures/nist/nist_ctc_03_asme1_ap242.stp.gz')));
     const server = await open(inch);
@@ -1076,7 +1079,7 @@ try {
     await context.close();
     server.stop();
   }
-  {
+  if (inHalf(2)) {
     const metric = join(dir, 'metric.step');
     writeFileSync(metric, gunzipSync(readFileSync('test/fixtures/spindle_pmi_after.step.gz')));
     const server = await open(metric, '--read-only');
@@ -1087,7 +1090,7 @@ try {
   }
   // Saved to a copy, the page shows the copy: its name, its path and its notes once; and shows it again reloaded.
   // Removed by someone else, a reload says so and opens the file as it was opened.
-  {
+  if (inHalf(2)) {
     const named = join(dir, 'named.step');
     writeFileSync(named, gunzipSync(readFileSync('test/fixtures/gramil_shaft_before.step.gz')));
     const copy = join(dir, 'named.specified.step');
@@ -1129,7 +1132,7 @@ try {
   }
   // An edit landing while Save runs is not lost when the save reopens the file: only the edits sent
   // are cleared, and the next Save writes the remaining one too.
-  {
+  if (inHalf(2)) {
     const concurrent = join(dir, 'concurrent.step');
     writeFileSync(concurrent, gunzipSync(readFileSync('test/fixtures/gramil_shaft_before.step.gz')));
     const copy = join(dir, 'concurrent.specified.step');
@@ -1266,7 +1269,7 @@ try {
   // A dimension the file states with its nominal alone (under the general tolerance) is called out
   // in place: its feature-and-kind changed to take the tolerance; nothing is added beside it, and
   // every other requirement keeps its number and text.
-  {
+  if (inHalf(2)) {
     const spindle = join(dir, 'stated-call-out.step');
     writeFileSync(spindle, gunzipSync(readFileSync('test/fixtures/spindle_pmi_after.step.gz')));
     const before = analyse(spindle);
@@ -1299,7 +1302,7 @@ try {
   // Another tool's PMI (NIST CTC-01, from the NIST MBE PMI project): an edit in the review leaves every
   // entity it did not name byte for byte as it was (checklist 8). Its requirements carry no
   // characteristic number, so they can be changed but not removed by number.
-  {
+  if (inHalf(2)) {
     const nist = join(dir, 'nist-ctc-01.stp');
     writeFileSync(nist, gunzipSync(readFileSync('../tests/fixtures/nist/nist_ctc_01_asme1_ap242.stp.gz')));
     const server = await open(nist);
@@ -1342,7 +1345,7 @@ try {
     server.stop();
   }
   // Diff: what changed from OLD to NEW, what needs checking, and Save writes NEW with its own answers.
-  {
+  if (inHalf(2)) {
     // The enclosure: NEW's requirements on the resized holes to check (test/fixtures/README.md).
     const oldFile = join(dir, 'enclosure.step');
     const newFile = join(dir, 'enclosure-rev2.step');
@@ -1404,7 +1407,7 @@ try {
   }
   // --in-place: another program changes the file after it was opened. Save is refused as that,
   // its own error, with no "Save again" (it cannot succeed), and nothing is written over the file.
-  {
+  if (inHalf(2)) {
     const file = join(dir, 'in-place.step');
     writeFileSync(file, gunzipSync(readFileSync('test/fixtures/gramil_shaft_before.step.gz')));
     const server = await open(file, '--in-place');
@@ -1428,7 +1431,7 @@ try {
   }
   // The event stream refused (the command serves at most 4 at once: here all taken): the page says
   // it gets no live updates and keeps trying; once it gets a stream it shows what changed meanwhile.
-  {
+  if (inHalf(2)) {
     const server = await open(part);
     const taken = [];
     for (let n = 0; n < 4; n++) {
@@ -1455,7 +1458,7 @@ try {
   // `specify-pmi open` without a file: opens the empty viewer with a drop target / file picker,
   // refuses a .step.gz expanding past 64 MiB without consuming the upload, then picks the tracked
   // GRM-01 fixture (.step.gz) on the same page, shows the review, and saves into the working dir.
-  {
+  if (inHalf(2)) {
     const grm01 = resolve('../tests/fixtures/parts/GRM-01_shank.step.gz');
     assert.ok(existsSync(grm01), 'tests/fixtures/parts/GRM-01_shank.step.gz is present');
     const emptyDir = join(dir, 'empty-open');
@@ -1499,9 +1502,9 @@ try {
     server.stop();
   }
   // The first page's `closed` arrived: the command said so and stopped.
-  await check.poll(() => first.output().includes('Closed.'), { timeout: 150000 }).toBe(true);
+  if (inHalf(1)) await check.poll(() => first.output().includes('Closed.'), { timeout: 150000 }).toBe(true);
   assert.deepEqual(problems, [], 'no page errors');
-  console.log('app-browser passed');
+  console.log(`app-browser passed${half ? ` (half ${half})` : ''}`);
 } finally {
   for (const child of servers) child.kill();
   await browser.close();

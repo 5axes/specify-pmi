@@ -947,21 +947,33 @@ fn a_general_tolerance_fill_writes_the_class_alone() {
 }
 
 #[test]
-fn accepting_specifys_own_suggestion_applies_or_is_refused_by_the_check_alike() {
-    // A pattern left to the general tolerance writes its size under it: on a part with no
-    // general tolerance, the check and the write refuse it alike, saying so; with the general
-    // tolerance in the same list, it writes that one size and the class, nothing else.
+fn accepting_specifys_own_suggestion_applies_or_waits_by_the_check_alike() {
+    // A pattern left to the general tolerance writes its size under it. On a part with no
+    // general tolerance the answer waits (rule C): not written, still a gap, listed under
+    // `waiting` by the write and the check alike; with the general tolerance in the same
+    // list, it writes that one size and the class, nothing else.
     let part = fixture("revisions/complex_pattern.old.step.gz");
     let id = "hole.function:hole_patterns.rectangle:8.9.11.12";
     assert_eq!(row(&table(&part), id)["suggestion"], "general");
     let alone = json!({"accept_suggestions": [id]});
-    let failures = refused(&part, alone.clone());
-    assert!(
-        failures[0].reason.contains("part.general_tolerance"),
-        "{failures:?}"
+    let waited = applied(&part, alone.clone());
+    assert_eq!(waited.report.waiting.len(), 1, "{:?}", waited.report);
+    assert_eq!(waited.report.waiting[0].id, id);
+    assert_eq!(
+        waited.report.waiting[0].waits_for,
+        ["part.general_tolerance"]
     );
+    assert!(waited.report.written.is_empty(), "{:?}", waited.report);
+    let after = table(&reload(&waited.bytes));
+    assert_eq!(row(&after, id)["state"], "gap", "{after}");
+    assert_eq!(rows(&after), rows(&table(&part)), "nothing else changed");
     let checked = specify_pmi::writer::apply::check(&part, &alone.to_string());
-    assert_eq!(checked.failures, failures);
+    assert!(
+        checked.applicable && checked.failures.is_empty(),
+        "{checked:?}"
+    );
+    assert_eq!(checked.waiting, waited.report.waiting);
+    // A declined general tolerance will not appear by waiting: refused, saying how to replace it.
     let declined = applied(&part, json!({"none": ["part.general_tolerance"]}));
     let declined = reload(&declined.bytes);
     let failures = refused(&declined, json!({"fill": {id: "general"}}));
@@ -979,14 +991,29 @@ fn accepting_specifys_own_suggestion_applies_or_is_refused_by_the_check_alike() 
     assert_eq!(p1.dimensions.len(), p0.dimensions.len() + 1);
     let t = table(&reload(&saved.bytes));
     assert_eq!(row(&t, id)["state"], "stated", "{t}");
-    // A position on a part with no datums: the check refuses it with apply's reason, and
+    // A position on a part with no datums waits for them, in the write and the check alike;
     // filling the datums in the same list applies it.
     let cadgen = fixture("revisions/cadgen_pmi_plate.step.gz");
     let list = json!({"accept_suggestions": ["hole.position:holes:6"]});
-    let failures = refused(&cadgen, list.clone());
-    assert!(failures[0].reason.contains("datum"), "{failures:?}");
+    let waited = applied(&cadgen, list.clone());
+    assert_eq!(waited.report.waiting.len(), 1, "{:?}", waited.report);
+    assert_eq!(waited.report.waiting[0].id, "hole.position:holes:6");
+    assert!(
+        waited.report.waiting[0]
+            .waits_for
+            .iter()
+            .any(|w| w.starts_with("datum.")),
+        "{:?}",
+        waited.report.waiting
+    );
+    let t = table(&reload(&waited.bytes));
+    assert_eq!(row(&t, "hole.position:holes:6")["state"], "gap", "{t}");
     let checked = specify_pmi::writer::apply::check(&cadgen, &list.to_string());
-    assert_eq!(checked.failures, failures);
+    assert!(
+        checked.applicable && checked.failures.is_empty(),
+        "{checked:?}"
+    );
+    assert_eq!(checked.waiting, waited.report.waiting);
     let datums: Vec<String> = rows(&table(&cadgen))
         .into_iter()
         .map(|(id, _, _)| id)
@@ -1141,6 +1168,7 @@ fn accepting_any_one_suggestion_changes_that_row_alone() {
                 Err(failures) => assert_eq!(checked.failures, failures, "{name}: {id}"),
                 Ok(saved) => {
                     assert!(checked.applicable, "{name}: {id}: {checked:?}");
+                    assert_eq!(checked.waiting, saved.report.waiting, "{name}: {id}");
                     let now = table(&reload(&saved.bytes));
                     // The planner lists gaps first and recovers stated dimensions afterwards.
                     // Compare every original row by id so that reordering cannot hide a change.
@@ -1178,6 +1206,9 @@ fn accepting_any_one_suggestion_changes_that_row_alone() {
                         let (s1, v1) = (&after["state"], &after["value"]);
                         if rid != id {
                             assert_eq!((&s0, &v0), (s1, v1), "{name}: {id} changed {rid}");
+                        } else if saved.report.waiting.iter().any(|w| w.id == id) {
+                            // Rule C: waiting on another answer, so not written, still open.
+                            assert_eq!((&s0, &v0), (s1, v1), "{name}: {id} waits but changed");
                         } else {
                             assert_ne!(s1, "gap", "{name}: {id} still a gap");
                         }
@@ -1756,12 +1787,8 @@ fn a_stated_row_without_a_number_is_removed_by_its_id() {
         json!({"items": {"remove": [{"id": "datum.B.control"}]}}),
     );
     assert_eq!(by_id.retired, [18]);
-    // A gap has nothing to remove; a removal beside a change of the same row contradicts it.
-    let gap = refused(
-        &after,
-        json!({"items": {"remove": [{"id": "part.material"}]}}),
-    );
-    assert!(gap[0].reason.contains("nothing to remove"), "{gap:?}");
+    // A removal beside a change of the same row contradicts it (one sent again to a file
+    // that shows it done is unchanged: see `a_removal_sent_again_changes_nothing`).
     let both = refused(
         &plate,
         json!({"items": {"remove": [{"id": "part.material"}]},
@@ -1771,6 +1798,125 @@ fn a_stated_row_without_a_number_is_removed_by_its_id() {
         both.iter().any(|f| f.reason.contains("both removes")),
         "{both:?}"
     );
+}
+
+/// Re-saving is idempotent for removals as for fills: a removal or clear of what the file
+/// already lacks (the row open, as the removal leaves it; the number retired) is taken out of
+/// the list and reported unchanged, by `check` and `apply` alike, and nothing is written. An id
+/// or number the file never had is still refused.
+#[test]
+fn a_removal_sent_again_changes_nothing() {
+    let part = fixture("parts/plate.step");
+    let stated = reload(&applied(&part, json!({"fill": {"part.material": "steel"}})).bytes);
+    assert_eq!(row(&table(&stated), "part.material")["state"], "stated");
+    let remove = json!({"items": {"remove": [{"id": "part.material"}]}});
+    let removed = applied(&stated, remove.clone());
+    assert!(!removed.unchanged);
+    let after = reload(&removed.bytes);
+    assert_eq!(row(&table(&after), "part.material")["state"], "gap");
+    let entry = r#"items.remove[{"id":"part.material"}]"#;
+    let check = specify_pmi::writer::apply::check(&after, &remove.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged, [entry]);
+    let again = applied(&after, remove);
+    assert!(again.unchanged);
+    assert_eq!(again.outcome.unchanged, [entry]);
+    assert_eq!(again.bytes, removed.bytes, "nothing written");
+    // Beside an entry that does change the file, the removal is dropped and the rest written.
+    let with_fill = applied(
+        &after,
+        json!({"items": {"remove": [{"id": "part.material"}]}, "fill": {"part.coating": "Anodised"}}),
+    );
+    assert!(!with_fill.unchanged);
+    assert_eq!(with_fill.outcome.unchanged, [entry]);
+    // Removed and decided none, sent again: both unchanged.
+    let decided =
+        json!({"items": {"remove": [{"id": "part.material"}]}, "none": ["part.material"]});
+    let decided_file = reload(&applied(&stated, decided.clone()).bytes);
+    assert_eq!(
+        row(&table(&decided_file), "part.material")["state"],
+        "decided_none"
+    );
+    assert!(applied(&decided_file, decided).unchanged);
+
+    // A clear sent again: the decision taken back, nothing is stored.
+    let none = reload(&applied(&part, json!({"none": ["part.coating"]})).bytes);
+    let clear = json!({"clear": ["part.coating"]});
+    let cleared = applied(&none, clear.clone());
+    assert!(!cleared.unchanged);
+    let cleared_file = reload(&cleared.bytes);
+    assert_eq!(row(&table(&cleared_file), "part.coating")["state"], "gap");
+    let again = applied(&cleared_file, clear);
+    assert!(again.unchanged);
+    assert_eq!(again.outcome.unchanged, [r#"clear["part.coating"]"#]);
+    assert_eq!(again.bytes, cleared.bytes, "nothing written");
+
+    // By characteristic number: #18 removed, then sent again, is retired, so unchanged.
+    let plate = fixture("resume-p9/edited-plate.step.gz");
+    let by_number = json!({"items": {"remove": ["#18"]}});
+    let retired = applied(&plate, by_number.clone());
+    assert_eq!(retired.retired, [18]);
+    let again = applied(&reload(&retired.bytes), by_number);
+    assert!(again.unchanged);
+    assert_eq!(again.outcome.unchanged, [r##"items.remove["#18"]"##]);
+    assert_eq!(again.bytes, retired.bytes, "nothing written");
+
+    // What the file never had is refused.
+    let unknown = refused(
+        &after,
+        json!({"items": {"remove": [{"id": "part.nonesuch"}]}}),
+    );
+    assert!(
+        unknown[0].reason.contains("no feature-and-kind"),
+        "{unknown:?}"
+    );
+    let unknown = refused(&after, json!({"clear": ["part.nonesuch"]}));
+    assert!(
+        unknown[0].reason.contains("no feature-and-kind"),
+        "{unknown:?}"
+    );
+    let unknown = refused(
+        &reload(&retired.bytes),
+        json!({"items": {"remove": ["#999"]}}),
+    );
+    assert!(
+        unknown[0].reason.contains("no requirement numbered #999"),
+        "{unknown:?}"
+    );
+}
+
+/// Notes answered as a list are stated as one text ("deburr; break edges"): the same list sent
+/// again, as a fill or as a change against the stated text, is unchanged and nothing is written.
+#[test]
+fn notes_given_as_a_list_sent_again_change_nothing() {
+    let notes = json!(["deburr", "break edges"]);
+    let written = applied(
+        &fixture("parts/plate.step"),
+        json!({"fill": {"part.notes": notes}}),
+    );
+    let file = reload(&written.bytes);
+    let stated = row(&table(&file), "part.notes");
+    assert_eq!(stated["value"], "deburr; break edges");
+    for (list, entry) in [
+        (
+            json!({"fill": {"part.notes": notes}}),
+            r#"fill["part.notes"]"#,
+        ),
+        (
+            json!({"change": {"part.notes": {"to": notes, "expect": stated["value"]}}}),
+            r#"change["part.notes"]"#,
+        ),
+    ] {
+        let check = specify_pmi::writer::apply::check(&file, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert_eq!(check.unchanged, [entry], "{list}");
+        let again = applied(&file, list);
+        assert!(again.unchanged);
+        assert_eq!(again.bytes, written.bytes, "nothing written");
+    }
+    // Other notes are a change.
+    let other = json!({"change": {"part.notes": {"to": ["deburr"], "expect": stated["value"]}}});
+    assert!(!applied(&file, other).unchanged);
 }
 
 #[test]
@@ -2063,7 +2209,7 @@ fn an_added_requirement_the_file_states_is_a_no_op_or_refused() {
 
 /// `clear` takes back a stored decision that leaves no PMI (a decided none, a stored choice):
 /// the row is a gap, the choice unanswered, again. It never touches PMI: a clear of something
-/// stated, or of a gap, is refused.
+/// stated is refused (one of a gap changes nothing).
 #[test]
 fn clear_takes_back_a_stored_decision_and_never_pmi() {
     let part = fixture("parts/plate.step");
@@ -2130,10 +2276,6 @@ fn clear_takes_back_a_stored_decision_and_never_pmi() {
     );
     for (bad, why) in [
         (json!({"clear": ["part.material"]}), "never touches PMI"),
-        (
-            json!({"clear": ["part.surface_finish"]}),
-            "nothing is stored",
-        ),
         (
             json!({"clear": ["part.coating"], "none": ["part.coating"]}),
             "keep one of them",
@@ -2287,4 +2429,298 @@ fn filling_an_unowned_hole_location_preserves_imported_pmi() {
     for (entity, original) in imported {
         assert_eq!(new.get(entity), Some(original), "imported PMI #{entity}");
     }
+}
+
+/// A change to the value a stated row already says, in the answer's own form (a hole's function as
+/// `tapped:M5`, a position as its magnitude), changes nothing, as a fill of it does: a host that
+/// re-applies the answers it stored on a file Specify wrote sends changes, and gets no write.
+#[test]
+fn a_change_to_what_the_row_states_changes_nothing() {
+    let loaded = fixture("spindle.step");
+    let list = json!({"change": {
+        "hole.function:holes:3.5": {"to": "tapped:M5", "expect": "M5×0.8-6H ↧ 6.5"},
+        "hole.position:holes:3.5": {"to": "0.25", "expect": "⌖ ⌀0.25 A B"},
+    }});
+    let check = specify_pmi::writer::apply::check(&loaded, &list.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged.len(), 2, "{:?}", check.unchanged);
+    let same = applied(&loaded, list);
+    assert!(same.unchanged);
+    assert_eq!(same.bytes, *loaded.bytes);
+}
+
+/// `"none"` for the part's notes (the shape a host kept for "None needed") is the notes' none,
+/// an empty list: over a file stating notes, a change to it removes them and decides the notes
+/// none; over a file whose notes are decided none, it is unchanged; over a bare file, it
+/// decides them none.
+#[test]
+fn none_for_the_notes_is_no_notes() {
+    let written = applied(
+        &fixture("parts/plate.step"),
+        json!({"fill": {"part.notes": ["deburr", "break edges"]}}),
+    );
+    let file = reload(&written.bytes);
+    let stated = row(&table(&file), "part.notes");
+    assert_eq!(stated["state"], "stated");
+    let decided = |list: Value, on: &LoadedPart| {
+        let check = specify_pmi::writer::apply::check(on, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        let after = reload(&applied(on, list).bytes);
+        let notes = row(&table(&after), "part.notes");
+        assert_eq!(
+            (&notes["state"], &notes["value"]),
+            (&json!("decided_none"), &json!([]))
+        );
+        after
+    };
+    let none = decided(
+        json!({"change": {"part.notes": {"to": "none", "expect": stated["value"]}}}),
+        &file,
+    );
+    decided(
+        json!({"change": {"part.notes": {"to": [], "expect": stated["value"]}}}),
+        &file,
+    );
+    // Sent again over the file that has no notes: unchanged.
+    for (list, entry) in [
+        (
+            json!({"fill": {"part.notes": "none"}}),
+            r#"fill["part.notes"]"#,
+        ),
+        (json!({"none": ["part.notes"]}), r#"none["part.notes"]"#),
+    ] {
+        let check = specify_pmi::writer::apply::check(&none, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert_eq!(check.unchanged, [entry], "{list}");
+    }
+    // A bare file: "none" decides its notes none.
+    decided(
+        json!({"fill": {"part.notes": "none"}}),
+        &fixture("parts/plate.step"),
+    );
+}
+
+/// The datums of `loaded`, as (letter, faces), read back from the file.
+fn datums_of(loaded: &LoadedPart) -> Vec<(String, Vec<usize>)> {
+    let mut datums: Vec<(String, Vec<usize>)> = specify_pmi::existing::read_existing(loaded)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "datum")
+        .map(|e| (e.r#type, e.faces))
+        .collect();
+    datums.sort();
+    datums
+}
+
+/// A change of a datum to another face, on a file Specify wrote, is written: the datum moves
+/// there and leaves its old face. Sending the faces the file states (in any order) is unchanged.
+#[test]
+fn a_datum_changed_to_another_face_is_written() {
+    let plate = reload(
+        &applied(
+            &fixture("parts/plate.step"),
+            json!({"fill": {"part.material": "steel", "datum.A": [2], "datum.B": [1], "datum.C": [0]}}),
+        )
+        .bytes,
+    );
+    let datums = |a: usize, b: usize, c: usize| {
+        vec![
+            ("A".to_string(), vec![a]),
+            ("B".to_string(), vec![b]),
+            ("C".to_string(), vec![c]),
+        ]
+    };
+    assert_eq!(datums_of(&plate), datums(2, 1, 0));
+    for (letter, to, after) in [
+        ("A", 3, datums(3, 1, 0)),
+        ("B", 4, datums(2, 4, 0)),
+        ("C", 5, datums(2, 1, 5)),
+    ] {
+        let id = format!("datum.{letter}");
+        let list =
+            json!({"change": {&id: {"to": [to], "expect": row(&table(&plate), &id)["value"]}}});
+        let check = specify_pmi::writer::apply::check(&plate, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert!(check.unchanged.is_empty(), "{list}: {:?}", check.unchanged);
+        let written = applied(&plate, list.clone());
+        assert!(!written.unchanged, "{list}");
+        let moved = reload(&written.bytes);
+        assert_eq!(datums_of(&moved), after, "{list}");
+        assert_eq!(row(&table(&moved), &id)["faces"], json!([to]), "{list}");
+    }
+    // A fill of another face over the stated datum is not taken as the file's own.
+    let check =
+        specify_pmi::writer::apply::check(&plate, &json!({"fill": {"datum.A": [3]}}).to_string());
+    assert!(check.unchanged.is_empty(), "{:?}", check.unchanged);
+    // The faces the file states, sent again: unchanged.
+    let same = json!({
+        "fill": {"datum.C": [0]},
+        "change": {
+            "datum.A": {"to": [2], "expect": "datum A"},
+            "datum.B": {"to": [1], "expect": "datum B"},
+        },
+    });
+    let check = specify_pmi::writer::apply::check(&plate, &same.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged.len(), 3, "{:?}", check.unchanged);
+    let again = applied(&plate, same);
+    assert!(again.unchanged);
+    assert_eq!(again.bytes, *plate.bytes);
+}
+
+/// The case a host hit: on a saved plate, datum B changed to face 3 with `expect` as the faces
+/// list, holes located by position tolerances or by ± dimensions, moves datum B.
+#[test]
+fn datum_b_changed_with_expect_as_faces_moves_in_either_locating_mode() {
+    for locating in ["position tolerances", "± dimensions"] {
+        let plate = reload(
+            &applied(
+                &fixture("parts/plate.step"),
+                json!({"fill": {
+                    "part.material": "steel", "part.locating": locating,
+                    "datum.A": [2], "datum.B": [1], "datum.C": [0],
+                }}),
+            )
+            .bytes,
+        );
+        let list = json!({"change": {"datum.B": {"to": [3], "expect": [1]}}});
+        let check = specify_pmi::writer::apply::check(&plate, &list.to_string());
+        assert!(check.applicable, "{locating}: {}", check.message());
+        assert!(
+            check.unchanged.is_empty(),
+            "{locating}: {:?}",
+            check.unchanged
+        );
+        let written = applied(&plate, list);
+        assert!(!written.unchanged, "{locating}");
+        let datums = datums_of(&reload(&written.bytes));
+        assert!(
+            datums.contains(&("B".to_string(), vec![3])),
+            "{locating}: {datums:?}"
+        );
+        assert!(
+            !datums.contains(&("B".to_string(), vec![1])),
+            "{locating}: {datums:?}"
+        );
+    }
+}
+
+/// A change to a value other than the row states, for each kind a restating change is taken
+/// out as unchanged (a hole's function, a position's magnitude, a general dimension's
+/// approval), is written.
+#[test]
+fn a_change_to_another_value_than_the_row_states_is_written() {
+    let spindle = fixture("spindle.step");
+    for (id, to, expect, shown) in [
+        ("hole.function:holes:3.5", "fit:H7", "M5×0.8-6H ↧ 6.5", "H7"),
+        ("hole.position:holes:3.5", "0.3", "⌖ ⌀0.25 A B", "⌀0.3"),
+    ] {
+        let list = json!({"change": {id: {"to": to, "expect": expect}}});
+        let check = specify_pmi::writer::apply::check(&spindle, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert!(check.unchanged.is_empty(), "{list}: {:?}", check.unchanged);
+        let written = applied(&spindle, list.clone());
+        assert!(!written.unchanged, "{list}");
+        let value = row(&table(&reload(&written.bytes)), id)["value"].clone();
+        assert!(
+            value.as_str().is_some_and(|v| v.contains(shown)),
+            "{list}: {value}"
+        );
+    }
+    // A material other than the file's, filled over it, is refused, not taken as the file's.
+    let steel = reload(
+        &applied(
+            &fixture("parts/plate.step"),
+            json!({"fill": {"part.material": "steel", "datum.A": [2], "datum.B": [1]}}),
+        )
+        .bytes,
+    );
+    let check = specify_pmi::writer::apply::check(
+        &steel,
+        &json!({"fill": {"part.material": "aluminium"}}).to_string(),
+    );
+    assert!(!check.applicable && check.unchanged.is_empty(), "{check:?}");
+    // `general` over a stated fit takes the fit away: a change.
+    let fitted = reload(
+        &applied(
+            &fixture("parts/plate.step"),
+            json!({"fill": {"part.material": "steel", "hole.function:holes:9": "fit:H7"}}),
+        )
+        .bytes,
+    );
+    let list = json!({"change": {"hole.function:holes:9": {"to": "general", "expect": "⌀8 H7"}}});
+    let check = specify_pmi::writer::apply::check(&fitted, &list.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert!(check.unchanged.is_empty(), "{:?}", check.unchanged);
+    // A general dimension Specify wrote at the general tolerance: approving it again is
+    // unchanged; another tolerance is written.
+    let id = "location:holes:10-7";
+    let approval = row(&table(&spindle), id)["suggestion"].clone();
+    assert_eq!(approval, "23 ±0.2 from A");
+    let general = reload(&applied(&spindle, json!({"fill": {id: approval}})).bytes);
+    let stated = row(&table(&general), id)["value"].clone();
+    let again = json!({"change": {id: {"to": approval, "expect": stated}}});
+    let check = specify_pmi::writer::apply::check(&general, &again.to_string());
+    assert_eq!(check.unchanged.len(), 1, "{:?}", check.unchanged);
+    // Its only other answer is none (another tolerance is refused: "choose … or none").
+    let other = json!({"change": {id: {"to": "none", "expect": stated}}});
+    let check = specify_pmi::writer::apply::check(&general, &other.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert!(check.unchanged.is_empty(), "{:?}", check.unchanged);
+    let written = applied(&general, other);
+    assert!(!written.unchanged);
+    assert_eq!(
+        row(&table(&reload(&written.bytes)), id)["state"],
+        "decided_none"
+    );
+}
+
+/// Answers a host re-applies over a file Specify wrote that restate it while planning nothing
+/// beside it (the UI's idempotence cases): a material fill differing only in case, `general`
+/// for a stated plain size and hole function, a full thread's depth against its thread note.
+#[test]
+fn restating_answers_that_plan_nothing_new_change_nothing() {
+    let mut wrong = Vec::new();
+    let mut unchanged = |loaded: &LoadedPart, list: Value, n: usize| {
+        let check = specify_pmi::writer::apply::check(loaded, &list.to_string());
+        if !check.applicable || check.unchanged.len() != n {
+            wrong.push(format!("{list}: {:?} {}", check.unchanged, check.message()));
+        }
+    };
+    // Written as a host writes it: Specify's defaults accepted.
+    let written = |loaded: LoadedPart| {
+        let analysis = api::analyse(&loaded).unwrap();
+        reload(
+            &applied(
+                &loaded,
+                common::approve_edits(&analysis, &Default::default()),
+            )
+            .bytes,
+        )
+    };
+    unchanged(
+        &fixture("resume_alpha7/cgb217.step.gz"),
+        json!({"fill": {"part.material": "Steel"}}),
+        1,
+    );
+    unchanged(
+        &written(fixture("spindle.step")),
+        json!({"change": {
+            "diameter.fit:turned_steps:2": {"to": "general", "expect": "⌀10"},
+            "hole.function:holes:7": {"to": "general", "expect": "⌀4"},
+        }}),
+        2,
+    );
+    let shaft = load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("ui/test/fixtures/gramil_shaft_before.step.gz"),
+        None,
+    )
+    .unwrap();
+    unchanged(
+        &written(shaft),
+        json!({"change": {"hole.full_thread:holes:14.15": {"to": "2", "expect": "M2×0.4-6H ↧ 2"}}}),
+        1,
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

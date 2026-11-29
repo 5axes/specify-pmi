@@ -1,5 +1,5 @@
 //! Tapped holes, external threads and knurls as intent: the rules side of specify-pmi's
-//! `tests/test_threads.py`, on the oracle's captured analysis of the pin.
+//! `tests/test_threads.py`, on the captured analysis of the pin.
 //!
 //! Not here: writing a typed thread depth and reading it back (`test_a_typed_thread_depth_is_
 //! written_and_read_back`'s second half) is the writer's (stage 3); `test_the_serve_child_

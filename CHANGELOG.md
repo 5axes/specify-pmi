@@ -17,6 +17,136 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (which does not load it) got an unstyled tree: no flex column or scroll box, rows with no height, so one empty
   `/Part` node and no `.tv-node-label`. It now logs a `console.error` naming the fix: import `three-cad-viewer/css`
   (or `@draftwright/specify-ui/style.css`) in the host.
+- **`@draftwright/specify-ui`: `PmiExisting.provenance` and `waitingOf` are public.** An existing item's
+  `provenance` (the STEP authorship token, `specify-core:written:v1` when Specify wrote it) is now in the
+  `PmiExisting` type, as the engine already sent it; `waitingOf(report, part)` and `WaitingAnswer` are exported from the
+  package root and `/host`, so a host reads a write's waiting answers for any part of a `several` save.
+- **General-dimension answers follow a moved datum**: a `location:holes:…` or `length:planes:…` answer is keyed by the
+  faces it is measured between, so moving datum B from face 1 to face 3 re-planned `location:holes:1-9` as
+  `location:holes:3-9`: the old answer was reported "not asked of this part given the other answers" and the new row
+  left open (`apply` incomplete), and a row that kept its id (`length:planes:1-3`) refused its answer for naming the old
+  datum ("choose 60 ±0.3 from face 1 or none"). A saved answer whose row is gone now follows the one offered row that
+  measures the same feature or far plane along the same line, from the new reference (matched by faces; a reference
+  plane grown by a coplanar face, `17` to `5.17`, is the same plane), and is written in that row's terms. The engine
+  re-keys it: `review` reviews it under the new id and reports the move (`followed`), a file's stored answers are resumed
+  under the new id (`resume.followed`), and `useSpecifyHost`'s `externalAnswers` and the worker's review take the move, so
+  SpecifyReview shows the new row answered with nothing from the host. An approval that names the old reference on an
+  unchanged id is re-expressed. An answer more than one row could take, or one row could take from more than one answer,
+  is not guessed: the rows stay open and the old answer is reported with why. The same holds in an edit list that moves
+  the datum and approves the table's row.
+- **Tests only: the Python oracle is gone, and the corpus is checked by one pass of rules.** The ledger of judged
+  differences from specify-core 0.2.x (`tests/fixtures/known_differences/`, `docs/known-differences.md`), the comparison
+  sweeps that used it, the exact departure snapshots (`cli_datum_origins.json.gz`, `rule_defaults_oracle.json.gz`), the
+  OpenCascade read-back of Rust-written files (`tests/fixtures/cross_engine/`, `examples/write_fixtures.rs`), the capture
+  tools and the opt-in live Python checks are removed. Captured analyses, intents and the files 0.2.x wrote remain as
+  frozen inputs. The five corpus sweeps (feature-table defaults and rows, the write oracle, resume and planner locations)
+  are one test per input file, `tests/corpus_pass.rs`: analyse, write once with an edit list accepting the suggestions,
+  analyse again, and check every rule; cgb202 runs on main only (`SPECIFY_CORPUS_MAIN=1`). The mesh checks and the
+  reopening of 0.2.x files assert directly. No engine behaviour changes.
+
+- **A datum moved to another face, a hole function changed to another kind, or another material is written**: on a
+  file Specify wrote, a `change` of `datum.A` (or B, C) to another face, or of a tapped hole's `hole.function` to a fit,
+  was taken out of the edit list as unchanged, so Save wrote nothing and said nothing; so was a `fill` of a material (any
+  part setting) other than the one the file states. The check that an answer restates the row counted the file's own
+  datums, which its plan keeps and which always match. A datum is now the same only when its faces are the file's (as a
+  set); an answer whose requirements the plan cannot write over the file's (a fit over a thread) is not the file's own;
+  a setting's fill is the same only as its text, ignoring case (`Steel` for the file's `steel`). Answers that restate the
+  file and plan nothing of their own (`general` for a stated plain size, a full thread's depth) are still unchanged.
+- **A held change of what the file states is drawn as the change, unsaved**: given an answer to a stated row other than
+  the file's value (the file's hole position ⌀0.2 changed to ⌀0.17), the engine's scene (`pmiScene` with a state, and so
+  the app's and `useSpecifyHost`'s `drawn`) draws the new requirement as Save writes it, applying the change in memory as
+  Save does: planned (status `gap`), with the number Save keeps for it, in the unsaved colour with the colour key; the
+  file's item it replaces is not drawn, and what the change keeps (a frame's basic dimensions) stays stated. A change
+  Save would refuse draws the file's. It drew the file's ⌀0.2, and the app and host left the stated row's held change
+  out of the scene's answers. Covers a tolerance's magnitude, a fit or thread (`hole.function`), a change to none, and
+  any other stated row Save can change. After Save the scene is as before: the file's ⌀0.17, stated.
+
+- **`useSpecifyHost({ scene: true })` builds the 3D view's `drawn`**: the hook returns `drawn` and `sceneSemantic` (also in
+  `reviewProps`), the PMI the local app draws: the engine's exact scene of the host's answers and the part's held edits,
+  Specify's un-asked defaults as "Suggested by Specify", laid out on the annotation planes, rebuilt when the answers or held
+  edits change. The code moved from `ui/app` into the package (`sceneStateFor`, `drawnScene`; `SpecifyHost.drawnScene`), and
+  the app uses it, so there is one copy. `HostRead` carries the part's `mesh` when the read had it.
+- **`"none"` for `part.notes` is no notes**: an edit list's `"none"` (or `[]`) for the part's notes, the shape a host kept a
+  "None needed" answer in, is stored as the notes' none, an empty list, on every surface (CLI `write`, WASM `edit`, Python):
+  over a file stating notes, a `change` to it removes them and decides the notes none; it was refused ("'none' is not an
+  answer to part.notes: expected an ordered list of strings"), as was a `change` to `[]`. The package's `asEngineTakes`
+  reads a `'none'` notes answer as `[]` (it made it the one note "none").
+- **`useSpecifyHost`'s `externalReview` is the engine's whole review, and a refused review sets `error`**: the hook's
+  review (now `SpecifyHost.review(read, stated)`) comes from the file's engine, the worker's `review` with
+  `acceptDefaults` (what Save writes: defaults accepted, so `intent.general` lists the general dimensions) and
+  `review-given` without, keeping its `intent` (general dimensions, characteristic numbers, anchors) and `problems`
+  with the questions and `open` as the screens show them, so a host passes it straight to `SpecifyReview`. It was the
+  analysis-only review of the answers alone, whose intent had no general dimensions and no numbers or anchors. A review
+  the engine refuses sets `error` to its message (it was swallowed, leaving `ready` false and `error` null).
+- **A removal sent again is no edit**: the engine's edit check (and `edit`) treats an `items.remove` of a row the file
+  already shows open (a gap, or decided none) or of a characteristic number the file's history retired, and a `clear`
+  of a row nothing is stored for, as unchanged and takes it out of the list, as it does a `fill` or `change` restating
+  a row; it refused them ("the file states nothing for part.material, so there is nothing to remove"), taking the
+  whole list down. An id or number the file never had is still refused. A part setting answered as a list
+  (`part.notes` `["deburr", "break edges"]`) is compared with the text the row states for it (`"deburr; break edges"`),
+  so the same notes sent again, as a `fill` or a `change`, are unchanged too. `SpecifyHost`'s save and `compose()` drop
+  every entry the check reports unchanged (removals, `clear`, `none` as well as `fill` and `change`).
+- **Accepting a question Specify has no suggestion for no longer refuses the edit list.** Such an
+  `accept_suggestions` entry (a part's material, say) was refused, blocking the rest of the save. It now
+  writes nothing, the question stays open, and the write report lists it under `not_written`. An unknown
+  id is still refused.
+- **A hole's function answer approves the other general sizes on its faces.** A counterbore's diameter
+  beside a bore that takes H11 was written only when the function was left "general"; any answered
+  `hole.function` (or fit) now approves it under the general tolerance, as accepting the whole intent did.
+- **An edit list can set how holes are located and accept the location rows that creates.** An
+  `accept_suggestions` entry for a row that exists only once `part.locating` is answered in the same
+  list (a hole's location, say) was silently dropped, so the hole stayed open. Such an entry is now
+  resolved against the questions the list's own answers ask.
+- **A hole's location left "general" in an edit list wrote none of its general dimensions.** Regression
+  from the waiting-answers change: `hole.location:<feature> = "general"` was decided but no longer
+  counted as that location's answer, so the location dimensions it owns (a hole's distances from the
+  datums, a shared offset, a pattern's pitches) stayed unapproved and were not written. The answer now
+  approves them, written under the general tolerance, and still writes no ± of its own.
+- **`useSpecifyHost` for a host that lists the general dimensions and shows a save's waiting answers**: the hook returns
+  `externalAnswers` / `externalReview` (`null` until the feature table is read) and `ready`; `reviewProps.waiting` is the
+  last save's waiting entries, and `SpecifyHost` keeps them held after the save (a `saveVia` returns its `report`);
+  `statedRows` and `forScreens` take `{ generalDimensions: true }` (the hook's option `generalDimensions` applies it), `forEngine` takes `{ keep }` for ids it would strip; the hook returns `stated`, and `externalAnswers` is the stated values with the host's answers over them.
+- **`acceptDefaults` over a file Specify wrote keeps the file's stored choices**: the WASM `acceptDefaults` (and the
+  worker's `accept-defaults` op) laid defaults over the caller's answers alone, so a partial answer set took the rule's
+  default hole-locating strategy over the file's stored `part.locating`, and answered positions, datum controls and
+  runouts the written file has no rows for; the engine then refused the whole composed list. What the file stores is
+  now laid under the caller's answers first, as the CLI, `serve` and Python routes already did (ADR P11); the caller's
+  own answer still wins.
+- **An answer the file already states is no edit, so composing over a file Specify wrote is idempotent**: the engine's
+  edit check (and `edit`) now treats a `change` whose value restates what the row states (a datum's faces, a hole's
+  `tapped:M5` for the file's thread note, a position's magnitude) as unchanged, as it already did a `fill`; a decided
+  none answered with the value it stores no longer becomes a clear and a fill; and `SpecifyHost.compose()`/`save()`
+  drop the entries the engine reports unchanged, so a host that re-applies its stored answers (defaults accepted) to
+  a written file gets no edit list and `unchanged: true`.
+- **Breaking: saving is by edit list everywhere (0.4.0).** The whole-intent writers are removed:
+  Rust `api::{write, write_file, write_parts, write_bytes}` and `api::IN_MEMORY` (use
+  `writer::apply::{apply, apply_to, apply_parts_to, apply_bytes}`; `writer::write*` stay for a caller
+  that builds an intent itself), and `serve`'s `write` of `{analysis, answers[, parts]}`, which is
+  refused with a message naming the new form. `serve`'s `write` now takes
+  `{step, edits, output[, part]}` (an edit list or a 0.2 answers file), as `specify-pmi write STEP
+  EDITS.json -o OUT [--part K]` does. Python `write_parts` keeps its name and now takes edits:
+  `write_parts(step, edits: dict[int, dict | str], output) -> dict[int, WriteReport]`, one edit list per
+  part (or a 0.2 answers map), applied in part order, all or nothing (`EditsRefused`, its entries named
+  `part K: ...`).
+- **An analysis of a newer schema is refused.** The analysis JSON's `schema` was written but never
+  checked. Anything that reads an analysis back (`specify-pmi questions`, `serve`, Python `questions`,
+  `apply`, `preview`, the library's rules) now refuses one newer than this build's (`schema` 1) with an
+  error naming the schemas it reads (1 to 1, the oldest accepted being 1). Older ones, and an analysis
+  with no `schema`, are read as before.
+- **A hole's location left to the general tolerance saves.** `hole.location:<feature> = "general"` (the
+  question's default under `part.locating` "± dimensions", so what the editor's accept-defaults sends) was
+  refused by `edit` and `write` as writing no requirement. It is now a decided answer, like a size left to
+  the general tolerance: no ± is written, the row reads back decided (not an open gap), in edit lists and
+  0.2 answers files. A tighter value (`±0.1`) still writes its requirement.
+- **An answer that only waits on another answer no longer refuses the save.** A hole left to the
+  `general` tolerance before the part states one, and a hole's position or frame before its datums exist,
+  are not written: the rest of the list is, the answer stays open, and the write report lists it in a new
+  `waiting` field (`[{entry, id, waits_for, message}]`; `write --check`, `checkEdits`, Python's
+  `WriteReport.waiting`, the MCP and session `save` report show it; `SpecifyReview` takes an optional
+  `waiting` prop and shows "Waits for the general tolerance" / "Waits for datums A, B, C" on the question and
+  its row until it is written or answered; the app passes its last save's and keeps the answer pending). A later save with the prerequisite writes it. Edit lists and 0.2 answers files
+  follow the one rule; an unknown id, an invalid value, an answer the file contradicts and a malformed
+  entry still refuse the whole save.
 - **`WorkerClient.acceptDefaults(file, answers)`** returns `answers` with Specify's defaults accepted for the file
   (the worker's `accept-defaults` op, the engine's free `acceptDefaults` on its analysis); a host saves them with
   `edit(file, { edits: accepted })`. Reads only.
@@ -29,6 +159,19 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   `intentParts`, `intentPart`, `editorDefault` (and the `GdtMode` and `IntentPart` types) and `readCarried`, beside the characteristics and AS9102
   helpers it had. The root entry imports CSS, which Node cannot load. `test/helpers-node.test.mjs` imports the built
   entry in a fresh Node.
+- **`useSpecifyHost` (and `SpecifyHost`, from the root entry and `/host`) is the host side of `SpecifyReview` as one piece**: on open it
+  reads the file's table and builds the review's props (`stated`, `otherPmi`, `callOutDimension`, `calledOutDimensions`,
+  `calledOutNumbers`, `takenKeys`, `oneView`, `lengthUnit`); `save()` composes the host's answers, removals and call-outs into one
+  edit list (defaults accepted if asked; `bom.*` only when the table has them; `beforeSave` gets the list), applies it
+  with `edit` or the host's own `saveVia`, and reads the saved file again. The local app builds the same props with the same functions.
+- **`SpecifyHost` held edits survive a reload**: `heldEdits()` (also on `useSpecifyHost`) returns them as JSON (`HeldEdits`),
+  the new `held` option gives them back to the first file the host shows, and `onHeldChange` now passes the `HeldEdits`
+  (and fires after a save's rebase). `several` without `saveVia` throws before anything is sent. `HostRead`, `readHost`
+  and `readAnalysis` are exported from `/host` and the root entry. `composeAll()` gives what Save would send for every
+  part (a list per part with `several`), sending nothing and keeping the held edits, for a host that writes a derived
+  file itself. The answers a host gives are composed as a 0.2 answers file writes them: a general dimension's
+  value approves it and an empty list is a decision of none, so a save with `acceptDefaults` writes the general
+  dimensions and the "none needed" decisions the defaults give.
 - **`rematchAnswers` reads schema 1 evidence held outside the STEP** (a saved project's, from the pre-alpha browser
   writer). Its fingerprint keeps the signs of zero and is not reproduced by this kernel; with the same face count it
   is now read as the file's own copy is, answers matched by feature ID with `unverified` saying why, where it held
@@ -95,9 +238,18 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ### WASM API
 
+- **`review` gains optional `followed: {from, to, value}[]`**, and an analysis's `resume` optional `followed: [old, new][]`
+  (as `migrated`): a general dimension's answer taken under its row's new id after its reference moved. The package's
+  `IntentReview.followed` (`PmiFollowed`) and `followedAnswers(answers, review)` apply it. No signature changes.
+- **`WriteReport` gains optional `waiting: WaitingAnswer[]`** (new `WaitingAnswer { entry, id, waits_for, message }`).
+  An answer that only waits on another answer (a hole's position or frame before its datums exist, a hole's
+  location before the part states a general tolerance) no longer refuses `edit`/`write`: it is skipped, stays
+  open, and is listed here. Unknown ids, invalid values and contradictions still refuse the whole save.
 - `IntentEngine.editFile(editsJson, project?, payload?)`: as `edit`, but returns an `EditedFile` whose `json`
   is the outcome without `bytes` (`EditFileResult`) and whose `bytes()` gives the new file as a `Uint8Array`.
   Free it (or `using`) when done. `edit` is unchanged.
+- `checkEdits`, `edit` and `editFile`: a `change` entry whose `to` restates what the row states is reported under
+  `unchanged` and not written (as a `fill` of it already was). No signature changes.
 
 ## 0.3.0 (2026-11-27)
 

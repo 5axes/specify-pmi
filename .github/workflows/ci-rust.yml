@@ -21,6 +21,9 @@ env:
   QUIDDITY_CORPUS: ${{ github.workspace }}/quiddity-corpus
   SPECIFY_CORPUS: ${{ github.workspace }}/quiddity-corpus
   QUIDDITY_CORPUS_REQUIRED: "1"
+  # The corpus pass's slowest file (cgb202, several minutes) runs on pushes to main, nightly
+  # and on dispatch, not on pull requests (tests/corpus_pass.rs, MAIN_ONLY).
+  SPECIFY_CORPUS_MAIN: ${{ github.event_name != 'pull_request' && '1' || '0' }}
 
 jobs:
   build:
@@ -76,11 +79,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Run 45116003511 and local split timings project an 11–12 minute tail
-        # with five hash shards. Four project over 13 minutes including setup.
+        # Shard 1 runs SLOW_TESTS; the others slice the rest. Modelled from PR run 46255199112
+        # (95 test-minutes, 4 threads a shard): about 5–5.5 minutes of tests a shard, bound by
+        # cgb243 (5 minutes). Four shards model about 7; six save under half a minute.
+        # On main, cgb202 alone takes 8.5 minutes (run 46256856251) whichever shard has it.
         shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 28
+    env:
+      # The seven slowest pull-request tests (1,150 test-seconds, cgb243 alone 301) and the
+      # main-only cgb202. A renamed test drops out of this set into the sliced shards, so every
+      # test still runs exactly once.
+      SLOW_TESTS: >-
+        test(=corpus_cadgenbench_inputs_cgb202)
+        | test(=corpus_cadgenbench_inputs_cgb243)
+        | test(=an_assembly_parts_requirements_carry_through_the_in_place_writer)
+        | test(=corpus_nist_nist_ctc_02_asme1_rc)
+        | test(=every_none_is_refused_or_reads_again)
+        | test(=every_captured_part_meshes_to_its_exact_geometry)
+        | test(=twenty_named_corpus_parts_preserve_geometric_analysis_write_and_resume)
+        | test(=gramil_acceptance)
     steps:
       - *checkout
       - *corpus
@@ -97,11 +115,16 @@ jobs:
       - name: Run the archived tests
         # Restore target/ at the build's checkout path for the tests' compile-time paths.
         env:
-          PARTITION: hash:${{ matrix.shard }}/${{ strategy.job-total }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
           mkdir -p target/tmp
-          cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast \
-            --partition "$PARTITION"
+          if [ "$SHARD" = 1 ]; then
+            set -- -E "$SLOW_TESTS" --no-tests=warn
+          else
+            set -- -E "not ($SLOW_TESTS)" --partition "slice:$((SHARD - 1))/$((SHARDS - 1))"
+          fi
+          cargo nextest run --archive-file tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast "$@"
 
   # Maintainer decision, 2026-10-26: macOS PRs (and, since 2026-11-27, main pushes) build and
   # run only float-sensitive expectations; five macOS runners are shared across repos, so reduce runner-minutes

@@ -1,6 +1,6 @@
 //! Requirements a person adds where nothing asked: the added-requirement tests of
 //! specify-core's `tests/test_locating_problems_extras.py` (its locating and problems tests
-//! are in `tests/problems.rs`), on the oracle's captured analysis of the plate.
+//! are in `tests/problems.rs`), on the captured analysis of the plate.
 //!
 //! `test_added_requirements_are_written_and_read_back`'s write is the writer's (stage 3); the
 //! requirements it asserts are here.

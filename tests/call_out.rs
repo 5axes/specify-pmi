@@ -1,6 +1,6 @@
 //! Calling out a dimension: a size or a distance a person tolerances themselves, in place of
 //! what the general tolerance would have said of it. The rules side of specify-pmi's
-//! `tests/test_call_out.py`, on the oracle's captured analysis of the plate.
+//! `tests/test_call_out.py`, on the captured analysis of the plate.
 //!
 //! Each test's write and read-back is the writer's (stage 3). `test_a_distance_leaves_the_
 //! general_list_by_place_not_by_the_faces_picked` tests `general._between`, an internal, and

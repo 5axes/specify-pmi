@@ -282,13 +282,26 @@ fn session_reports_an_answered_control_until_its_frame_is_accepted() {
             .iter()
             .any(|p| p["code"] == "awaits_datum_frame" && p["about"] == position)
     );
-    // Was: written without its position (the frame is not accepted). An edit list refuses the
-    // position, naming the datums to fill in the same list, and writes nothing.
+    // The frame is not accepted, so the position waits (rule C): the edit list writes, leaves
+    // the position out and still open, and names the datums it waits for.
     let pending = edit(&session, &given);
-    assert_eq!(pending["written"], json!(false), "{pending}");
-    assert!(
-        pending["message"].as_str().unwrap().contains("datum.A"),
+    assert_eq!(pending["written"], json!(true), "{pending}");
+    let waiting = pending["report"]["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1, "{pending}");
+    assert_eq!(waiting[0]["id"], position, "{pending}");
+    assert_eq!(
+        waiting[0]["waits_for"],
+        json!(["datum.A", "datum.B", "datum.C"]),
         "{pending}"
+    );
+    let bytes: Vec<u8> = serde_json::from_value(pending["bytes"].clone()).unwrap();
+    let loaded = specify_pmi::part::load_bytes("waiting.step", bytes).unwrap();
+    assert!(
+        !specify_pmi::existing::read_existing(&loaded)
+            .unwrap()
+            .iter()
+            .any(|p| p.kind == "geometric_tolerance" && p.r#type == "Position"),
+        "the waiting position must not be written"
     );
     for q in questions {
         if q["id"]
@@ -575,5 +588,53 @@ fn a_partial_write_is_written_and_says_what_is_open() {
     assert!(
         specify_pmi::api::apply(&reanalysed, &resumed, false).is_ok(),
         "the plate saved with every answer is complete"
+    );
+}
+
+/// The editor's sequence on a file Specify wrote: the first write chose how holes are located
+/// (`part.locating`, a choice with no table row, so it is only stored); a second compose, with
+/// accept-defaults and answers that do not repeat it, takes the file's choice, not the rule's
+/// default strategy, so it answers no question the file has no row for, and changes nothing.
+#[test]
+fn accepting_defaults_over_a_written_file_keeps_the_choice_it_stores() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let bytes = std::fs::read(root.join("spindle-sample.step")).unwrap();
+    let session = Session::open("spindle-sample.step", &bytes).unwrap();
+    let first = json!({
+        "part.locating": "± dimensions",
+        "part.material": "6082-T6",
+        "datum.A": [6],
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let wrote = written(&session, &first);
+
+    let again = Session::open("spindle-sample.step", &wrote).unwrap();
+    assert_eq!(
+        stored(&again.snapshot())["part.locating"],
+        json!("± dimensions")
+    );
+    let second = json!({"part.material": "6082-T6", "datum.A": [6]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let accepted = accept_defaults(&again, &second).unwrap();
+    assert_eq!(accepted["part.locating"], json!("± dimensions"));
+    // The list is accepted (the defaults it adds are the file's own strategy's), and once
+    // written, composing the same again changes nothing.
+    let settled = written(&again, &accepted);
+    let third = Session::open("spindle-sample.step", &settled).unwrap();
+    let accepted = accept_defaults(&third, &second).unwrap();
+    let out = edit(&third, &accepted);
+    assert_eq!(out["report"]["unchanged"], json!(true), "{out}");
+    assert_eq!(out["report"]["written"], json!([]), "{out}");
+
+    // A caller's own answer still wins over the file's choice.
+    let mut other = second.clone();
+    other.insert("part.locating".into(), json!("positions"));
+    assert_eq!(
+        accept_defaults(&third, &other).unwrap()["part.locating"],
+        json!("positions")
     );
 }

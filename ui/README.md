@@ -219,6 +219,70 @@ const done = await engine.edit(file, { edits: editList(pending.values()) });   /
 if (done.written) store(done.bytes); else show(done.failures);
 ```
 
+`useSpecifyHost` (from `@draftwright/specify-ui` or `/host`) is the composition the local app does around
+`SpecifyReview`, as one hook, so a host does not re-write it. It reads the file's table and returns the review's
+props (`stated`, `otherPmi`, `callOutDimension`, `calledOutDimensions`, `calledOutNumbers`, `takenKeys`,
+`oneView`, `lengthUnit`); Save composes the host's answers, the person's removals (bins) and call-outs into one edit
+list, applies it with `edit`, and reads the saved file again. The host keeps its engine, session, 3D view and
+answers; a call-out is reported to `onAnswers` as an `extra.N` answer, and a new `file` (or another `part`)
+re-reads the table without a remount. Removals and call-outs are held per part, so they outlast a part switch, and
+go with a new file.
+
+```tsx
+import { SpecifyReview, useSpecifyHost } from '@draftwright/specify-ui/host';
+
+const host = useSpecifyHost({
+  client: engine,                         // createIntentEngine(...)
+  file,                                   // { name, bytes, sourceId, part? }; the host draws its own part picker
+  answers, onAnswers: setAnswers,         // the host's own store
+  project, acceptDefaults: true,          // optional: written into the file; Specify's defaults accepted
+  beforeSave: (edits) => edits,           // the composed edit list (answers, removals, call-outs, BOM rule)
+  onSaved: (done, saved) => store(done.bytes),
+});
+// <SpecifyReview {...host.reviewProps} engine={...} session={...} view={view} /> once reviewProps is not null;
+// <button onClick={() => host.save()} disabled={host.saving}>Save</button>; host.lastReport, host.refused.
+```
+
+The hook holds the person's edits per part (bins, call-outs, answers), with the agent's `drafts` laid under them, and
+rebases them on what a save wrote (an answer given while Save ran is rebuilt against the saved file). The local app
+(`ui/app`) is a host of this hook: it passes the `read` it already made, its session's `drafts`, `several`, `keepHeld`
+(its file changes under it when an agent saves) and a `saveVia`, and keeps only its HTTP session. A host that reports
+each answer as it is given calls `answered(part, id, value, { read })` instead of passing `answers`; `discard()` drops
+every held edit.
+
+The hook also returns `stated` (the file's `StatedRows`, to call `forEngine(answers, stated, { keep })`), `externalAnswers` and
+`externalReview` (SpecifyReview's props of those names: the file's stated values with the host's answers over them, as the local
+app shows them, and the engine's whole review of the file under the answers, to pass straight to `externalReview`; the option
+`generalDimensions: true` includes the general dimensions' rows and questions in all three), all `null` until the file's
+feature table is read (and the review made), and `ready: boolean`, true when they and `reviewProps` are all set. The review
+(`SpecifyHost.review(read, stated)`) is the engine's, nothing stripped or recomputed: its questions and `open` as the
+screens show them, its `intent` (the general dimensions in `intent.general`, characteristic numbers, anchors) and
+`problems`; with `acceptDefaults` it is the review of what Save writes (Specify's defaults accepted and marked as
+defaults), otherwise of the answers alone. If the engine refuses the table read or the review, `error` is its message
+(and `ready` stays false), so a host that waits on `ready || error` shows it. `reviewProps.waiting`
+is the last save's answers that wait on another answer (SpecifyReview's `waiting`); they stay held after the save. For
+the general dimensions: `statedRows(table, bare, analysis, { generalDimensions: true })` and
+`forScreens(review, stated, { generalDimensions: true })` include their rows and questions, and
+`forEngine(answers, stated, { keep: ids })` keeps the listed ids that it would strip as stated rows.
+
+With `scene: true` the hook also builds the 3D view's PMI, as the local app does (`host/scene.ts`, one copy:
+`sceneStateFor` → the engine's exact `pmiScene` → `reviewDrawnFromScene` → `normalizeDraftingPmi`): it returns `drawn`
+and `sceneSemantic` (SpecifyReview's props of those names, also in `reviewProps`), rebuilt when the answers or the held
+edits change (the last one stays while the next is built; `null` until the review is made). The scene shows the host's
+answers and held edits, Specify's defaults for the questions left open as "Suggested by Specify" (numbered by nothing:
+every number drawn is one Save writes), and what the file states as the file draws it; a held change to a stated row is
+drawn as Save will write it (the file's ⌀0.2 changed to ⌀0.17 draws ⌀0.17, not ⌀0.2), its new requirement planned (status
+`gap`) and so in the unsaved colour with the colour key, and after Save the file's, stated. Without `scene` the host passes its
+own `drawn`. A host that is not React calls `SpecifyHost.drawnScene(read, review)` (and `sceneState(read, review)`).
+
+Options: `saveVia(edits, file)` sends the edits (a list, or a list per part when `several`) through the host's own
+transport (an HTTP session) instead of the worker, and may return `{ written: true, file, read, review }` for the part
+it reopened (and its write `report`, whose `waiting` entries stay held); `payload` is stored beside `project`; `bom: false` writes `bom.*` answers even when the file's table has no
+`bom.*` rows (otherwise they are left out). `save()` resolves to the outcome (`Edited`, `EditRefused`), or `null` when
+there is nothing to write. Save and `compose()` send only what changes the file: an entry the engine's check reports
+unchanged is dropped, whether an answer the file already states or a removal (or `clear`) of what it already lacks, so
+held edits re-applied to the file they were saved into send nothing.
+
 Styling: import `@draftwright/specify-ui/review.css` (the review alone; `style.css` adds the diff components). A review
 pane (`.pmi-lab-pane`) fills its nearest positioned container, so give the host element `position: relative` and a
 size. The package loads no font: set `--specify-mono-font`. The CSP needs `worker-src 'self'` (the worker is

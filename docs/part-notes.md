@@ -10,6 +10,9 @@ kind is `text_list`, with default `[]`. Non-array answers and non-string members
 by both the rules and the direct intent writer. An empty list writes nothing; every member
 of a nonempty list is written literally, including empty strings, whitespace, duplicates and
 words such as `None`. The intent carries the list as `part.notes` (key `notes` within `part`).
+In an edit list, a value meaning none (`"none"`, the shape a host may keep a "None needed" answer in,
+or `[]`) and a `none` entry store the notes' none, `[]`: over a file stating notes, a `change` to it
+removes them and decides the notes none.
 
 Each note is a part-owned `AttributeSet` named `semantic text`, following the existing part
 notes and PMI practice §7.4. It holds:
@@ -62,9 +65,7 @@ and exact stored-answer payload already match it. Edits and removals use normal 
 
 `tests/part_notes.rs` checks literal text and ordering, write/read answer equality,
 byte-stable rewrite, edits and removal, foreign attribute sets without a resume payload,
-assembly ownership, invalid inputs and a live OpenCascade import when the Python venv is
-available. The complete Python/Rust rules departures are pinned in
-`tests/fixtures/rule_defaults_oracle.json.gz`; CLI envelopes have a separate exact snapshot.
+assembly ownership and invalid inputs.
 
 With quiddity-rust v0.2.6 (#137), written notes appear in the `General notes` callout.
 Blank and whitespace-only rows display `(blank)` to avoid an empty tessellated curve;

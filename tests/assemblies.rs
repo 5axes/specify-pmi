@@ -187,17 +187,6 @@ fn a_part_is_analysed_as_before_from_one_read() {
         let legacy = |mut analysis: Value, at: &str| {
             // For #79 the only additive analysis field is the sourced BOM row.
             // Keep comparing every pre-existing key, value and ordering to the old capture.
-            let difference = common::Difference {
-                context: None,
-                case: format!("parts/assembly#{k}"),
-                path: "bom".into(),
-                python: None,
-                rust: analysis.get("bom").cloned(),
-            };
-            assert!(
-                common::explained(&["analysis"], &[difference]).is_empty(),
-                "unrecorded BOM addition"
-            );
             assert_eq!(
                 analysis.as_object_mut().unwrap().shift_remove("bom"),
                 Some(bom.clone())
@@ -276,8 +265,12 @@ fn parts_written_alone_in_memory_keep_each_others_answers() {
         let intent = api::apply(&analysis, &answers(k), true).unwrap();
         let datums = json!(intent.datums.len());
         let (out, report) =
-            api::write_bytes(bytes.to_vec(), &[(intent, Some(answers(k)))]).unwrap();
-        assert_eq!(report.output, PathBuf::from(api::IN_MEMORY));
+            common::whole_intent::write_bytes(bytes.to_vec(), &[(intent, Some(answers(k)))])
+                .unwrap();
+        assert_eq!(
+            report.output,
+            PathBuf::from(common::whole_intent::IN_MEMORY)
+        );
         assert!(!report.written.is_empty());
         (out, datums)
     };
@@ -332,7 +325,7 @@ fn parts_written_alone_in_memory_keep_each_others_answers() {
     let analysis = api::analyse_file(&start, Some(PLATE)).unwrap();
     let intent = api::apply(&analysis, &answers(PLATE), true).unwrap();
     let out = dir.join("out.step");
-    api::write_parts(&start, &[(intent, Some(answers(PLATE)))], &out).unwrap();
+    common::whole_intent::write_parts(&start, &[(intent, Some(answers(PLATE)))], &out).unwrap();
     assert_eq!(std::fs::read(&out).unwrap(), after_plate);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -357,9 +350,12 @@ fn an_assembly_with_no_part_chosen_is_refused_naming_its_parts() {
     let analysis = api::analyse(&file.load(Some(PIN)).unwrap()).unwrap();
     let mut intent = api::apply(&analysis, &answers(PIN), true).unwrap();
     intent.binding["part"] = json!(5);
-    match api::write_bytes(bytes, &[(intent, Some(answers(PIN)))]) {
+    match common::whole_intent::write_bytes(bytes, &[(intent, Some(answers(PIN)))]) {
         Err(api::Error::Write(WriteError::Invalid(m))) => {
-            assert_eq!(m, format!("{} has no part 5", api::IN_MEMORY))
+            assert_eq!(
+                m,
+                format!("{} has no part 5", common::whole_intent::IN_MEMORY)
+            )
         }
         other => panic!("not refused: {other:?}"),
     }

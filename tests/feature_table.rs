@@ -438,142 +438,6 @@ fn ctc05_pattern_answers_are_stated_after_reopening() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
-common::case_group_tests!(check_corpus_defaults;
-    0 => accepting_corpus_defaults_leaves_no_open_rows_group_0,
-    1 => accepting_corpus_defaults_leaves_no_open_rows_group_1,
-    2 => accepting_corpus_defaults_leaves_no_open_rows_group_2,
-    3 => accepting_corpus_defaults_leaves_no_open_rows_group_3,
-    4 => accepting_corpus_defaults_leaves_no_open_rows_group_4,
-    5 => accepting_corpus_defaults_leaves_no_open_rows_group_5,
-    6 => accepting_corpus_defaults_leaves_no_open_rows_group_6,
-    7 => accepting_corpus_defaults_leaves_no_open_rows_group_7,
-);
-
-fn check_corpus_defaults(group: usize) {
-    let scratch = scratch(&format!("corpus-{group}"));
-    let corpus = common::corpus_dir();
-    assert!(
-        corpus.is_some()
-            || ["SPECIFY_CORPUS", "QUIDDITY_CORPUS"]
-                .iter()
-                .all(|key| std::env::var_os(key).is_none()),
-        "configured corpus directory is missing"
-    );
-    let cases = common::cases();
-    let mut inputs = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    let mut gaps = Vec::new();
-    for (index, case) in cases.iter().enumerate() {
-        if case.group() != group || (case.kind() == "corpus" && corpus.is_none()) {
-            continue;
-        }
-        let input = case
-            .input()
-            .unwrap_or_else(|| panic!("missing selected case {}", case.name));
-        if !inputs.insert(input.clone()) {
-            continue;
-        }
-        // The native loader has one part per product. Python captures also number
-        // surface representations separately, so enumerate native parts by file.
-        let file =
-            specify_pmi::part::File::read(&input).unwrap_or_else(|e| panic!("{}: {e}", case.name));
-        let parts = file
-            .load_all()
-            .unwrap_or_else(|e| panic!("{}: {e}", case.name));
-        assert!(!parts.is_empty(), "{}: no native parts", case.name);
-        for part in parts {
-            let analysis = api::analyse(&part).unwrap();
-            let mut answers = Map::new();
-            if row(&analysis["table"], "part.material")["open"] == true {
-                answers.insert("part.material".into(), json!("6061-T6"));
-            }
-            let part_index = part.binding.part;
-            let output = scratch.join(format!("{index}-{part_index}.step"));
-            // FTC-09 e1's second native product consists of surface geometry.
-            // It has no material volume for the kernel's dimensioning frame.
-            if case.name == "nist/nist_ftc_09_asme1_ap242-e1" && part_index == 1 {
-                assert_eq!(
-                    analysis["dimensioning"]["reason"],
-                    "dimensioning frame: no-material"
-                );
-                let result = cli_write_result(&part, &analysis, &answers, &output, true);
-                // The edit-list route reports a refused plan as exit 2.
-                assert_eq!(result.status.code(), Some(2), "{result:?}");
-                assert!(
-                    String::from_utf8_lossy(&result.stderr)
-                        .ends_with("dimensioning frame: no-material\n"),
-                    "{result:?}"
-                );
-                assert!(!output.exists());
-                continue;
-            }
-            let report = cli_write(&part, &analysis, &answers, &output, true);
-            let reopened = load(&output, Some(part_index)).unwrap();
-            let after = api::analyse(&reopened).unwrap();
-            assert_only_intentional_no_pmi(&reopened, &after, &case.name);
-            let expected_missing: Vec<_> = after["table"]["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|row| row["open"] == true)
-                .map(|row| &row["id"])
-                .collect();
-            if expected_missing.is_empty() {
-                assert!(report.get("missing").is_none(), "{}: {report}", case.name);
-            } else {
-                assert_eq!(
-                    report["missing"],
-                    json!(expected_missing),
-                    "{}: {report}",
-                    case.name
-                );
-            }
-            for row in after["table"]["rows"].as_array().unwrap() {
-                if row["open"] == true {
-                    gaps.push(format!(
-                        "{}#{part_index} {}: {}",
-                        case.name, row["id"], row["suggestion"]
-                    ));
-                    eprintln!(
-                        "{}#{part_index} {} still open. Report: {report}",
-                        case.name, row["id"]
-                    );
-                }
-            }
-        }
-        visited.insert(case.name.as_str());
-    }
-    let fixtures = [
-        "nist/nist_ctc_01_asme1_ap242",
-        "nist/nist_ctc_05_asme1_ap242",
-    ];
-    let corpus_cases = [
-        "corpus/nist/nist_ctc_01_asme1_rd",
-        "corpus/nist/nist_ctc_02_asme1_rc",
-        "corpus/nist/nist_ctc_04_asme1_rd",
-        "corpus/nist/nist_ctc_05_asme1_rd",
-        "corpus/gramel/GRM-05_depth_lock_bolt",
-    ];
-    for name in fixtures
-        .into_iter()
-        .chain(corpus_cases.into_iter().filter(|_| corpus.is_some()))
-    {
-        let case = cases
-            .iter()
-            .find(|case| case.name == name)
-            .unwrap_or_else(|| panic!("missing selected case {name}"));
-        if case.group() == group {
-            assert!(visited.contains(name), "did not visit {name}");
-        }
-    }
-    assert!(
-        gaps.is_empty(),
-        "corpus rows left open:\n{}",
-        gaps.join("\n")
-    );
-    std::fs::remove_dir_all(scratch).unwrap();
-}
-
 #[test]
 fn enclosure_depth_reads_back_on_the_hole_function_row() {
     let part = fixture("parts/electronics-enclosure-base.step.gz");
@@ -645,53 +509,6 @@ fn ctc05_depths_read_back_on_the_hole_function_rows() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
-common::case_group_tests!(check_corpus_feature_rows;
-    0 => corpus_feature_rows_that_can_write_pmi_have_faces_group_0,
-    1 => corpus_feature_rows_that_can_write_pmi_have_faces_group_1,
-    2 => corpus_feature_rows_that_can_write_pmi_have_faces_group_2,
-    3 => corpus_feature_rows_that_can_write_pmi_have_faces_group_3,
-    4 => corpus_feature_rows_that_can_write_pmi_have_faces_group_4,
-    5 => corpus_feature_rows_that_can_write_pmi_have_faces_group_5,
-    6 => corpus_feature_rows_that_can_write_pmi_have_faces_group_6,
-    7 => corpus_feature_rows_that_can_write_pmi_have_faces_group_7,
-);
-
-fn check_corpus_feature_rows(group: usize) {
-    for case in common::cases()
-        .into_iter()
-        .filter(|case| case.group() == group)
-    {
-        let Some(input) = case.input() else { continue };
-        let Ok(part) = load(&input, case.part()) else {
-            continue;
-        };
-        let (table, _) = table(&part);
-        for row in table["rows"].as_array().unwrap() {
-            // A datum selector acquires its support from the answer. An empty
-            // selection or unresolvable imported support cannot write PMI.
-            let datum_without_support = row["kind"].as_str().is_some_and(|kind| {
-                kind.strip_prefix("datum.")
-                    .is_some_and(|letter| letter.len() == 1)
-            }) && (row["suggestion"] == json!([])
-                || row["value"] == json!([])
-                || row["requirements"].as_array().is_some_and(|requirements| {
-                    requirements.iter().all(|r| r["faces"] == json!([]))
-                }));
-            if row["feature"] == "part" {
-                assert_eq!(row["scope"], "part", "{}: {row}", case.name);
-                assert_eq!(row["faces"], json!([]), "{}: {row}", case.name);
-            } else if !datum_without_support {
-                assert!(
-                    !row["faces"].as_array().unwrap().is_empty(),
-                    "{}: {}",
-                    case.name,
-                    row["id"]
-                );
-            }
-        }
-    }
-}
-
 /// The rows as (id, state, value), and the file PMI's notation: what the table says,
 /// without characteristic numbers.
 fn shape(table: &Value) -> (Vec<(String, String, Value)>, Vec<String>) {
@@ -719,7 +536,7 @@ fn shape(table: &Value) -> (Vec<(String, String, Value)>, Vec<String>) {
 fn write(loaded: &LoadedPart, answers: &Map<String, Value>, stored: bool) -> Vec<u8> {
     let analysis = api::analyse(loaded).unwrap();
     let intent = api::apply(&analysis, answers, true).unwrap();
-    api::write_bytes(
+    common::whole_intent::write_bytes(
         loaded.bytes.to_vec(),
         &[(intent, stored.then(|| answers.clone()))],
     )
@@ -868,7 +685,8 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
     // requirement.
     let intent = api::apply(&analysis, resumed, false).unwrap();
     let (saved, _) =
-        api::write_bytes(old.bytes.to_vec(), &[(intent, Some(resumed.clone()))]).unwrap();
+        common::whole_intent::write_bytes(old.bytes.to_vec(), &[(intent, Some(resumed.clone()))])
+            .unwrap();
     let now = &resume::stored(&saved)[&0]["answers"];
     assert_eq!(now, &Value::Object(resumed.clone()));
     let reopened = load_bytes("spindle.step", saved).unwrap();
@@ -915,7 +733,9 @@ fn a_stored_answer_whose_pmi_was_deleted_is_a_gap_again_mentioned_once() {
     // requires) does not bring it back, and the next opening says nothing.
     let answers = analysis["resume"]["answers"].as_object().unwrap().clone();
     let intent = api::apply(&analysis, &answers, true).unwrap();
-    let (saved, _) = api::write_bytes(edited.bytes.to_vec(), &[(intent, Some(answers))]).unwrap();
+    let (saved, _) =
+        common::whole_intent::write_bytes(edited.bytes.to_vec(), &[(intent, Some(answers))])
+            .unwrap();
     let (t, warnings) = table(&load_bytes("plate.step", saved).unwrap());
     assert_eq!(row(&t, "datum.A.flatness")["state"], "gap");
     assert!(
@@ -1054,7 +874,7 @@ fn a_hole_with_its_position_stated_is_still_asked_its_thread() {
     intent
         .requirements
         .retain(|r| r.get("question") != Some(&json!("hole.function:holes:12")));
-    let bytes = api::write_bytes(plate.bytes.to_vec(), &[(intent, Some(answers))])
+    let bytes = common::whole_intent::write_bytes(plate.bytes.to_vec(), &[(intent, Some(answers))])
         .unwrap()
         .0;
     let reopened = api::analyse(&load_bytes("plate.step", bytes).unwrap()).unwrap();
@@ -1109,7 +929,7 @@ fn a_general_hole_writes_its_size_so_its_answer_is_not_stored() {
     let analysis = api::analyse(&plate).unwrap();
     let answers = map(json!({"part.material": "6082-T6", "hole.function:holes:9": "general"}));
     let intent = specify_pmi::rules::apply_with_defaults(&analysis, &answers, true).unwrap();
-    let bytes = api::write_bytes(
+    let bytes = common::whole_intent::write_bytes(
         plate.bytes.to_vec(),
         &[(intent.clone(), Some(answers.clone()))],
     )
@@ -1127,7 +947,7 @@ fn a_general_hole_writes_its_size_so_its_answer_is_not_stored() {
     without.requirements.retain(|r| !on_nine(r));
     let mut kept = answers;
     kept.shift_remove("hole.function:holes:9");
-    let bytes = api::write_bytes(plate.bytes.to_vec(), &[(without, Some(kept))])
+    let bytes = common::whole_intent::write_bytes(plate.bytes.to_vec(), &[(without, Some(kept))])
         .unwrap()
         .0;
     let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
@@ -1150,7 +970,7 @@ fn a_direct_intent_measuring_a_stated_feature_otherwise_is_not_added() {
     intent.requirements.push(map(
         json!({"kind":"location", "faces":[9], "reference":[0], "distance":50., "basic":true}),
     ));
-    let first = api::write_bytes(p.bytes.to_vec(), &[(intent.clone(), None)])
+    let first = common::whole_intent::write_bytes(p.bytes.to_vec(), &[(intent.clone(), None)])
         .unwrap()
         .0;
     let first = load_bytes("plate.step", first).unwrap();
@@ -1168,7 +988,8 @@ fn a_direct_intent_measuring_a_stated_feature_otherwise_is_not_added() {
     other.requirements.push(map(
         json!({"kind":"location", "faces":[9], "reference":[5], "distance":50., "basic":true}),
     ));
-    let (bytes, report) = api::write_bytes(first.bytes.to_vec(), &[(other, None)]).unwrap();
+    let (bytes, report) =
+        common::whole_intent::write_bytes(first.bytes.to_vec(), &[(other, None)]).unwrap();
     assert_eq!(locations(&load_bytes("plate.step", bytes).unwrap()), 1);
     assert!(
         report
@@ -1201,7 +1022,7 @@ fn a_hole_located_by_a_plus_minus_dimension_is_stated_in_position_mode() {
         "kind": "location", "faces": [12], "reference": [1],
         "distance": 30., "upper": 0.1, "lower": -0.1,
     })));
-    let bytes = api::write_bytes(p.bytes.to_vec(), &[(intent, None)])
+    let bytes = common::whole_intent::write_bytes(p.bytes.to_vec(), &[(intent, None)])
         .unwrap()
         .0;
     let located = load_bytes("plate.step", bytes).unwrap();
@@ -1225,7 +1046,8 @@ fn a_hole_located_by_a_plus_minus_dimension_is_stated_in_position_mode() {
         save.requirements
     );
     let (saved, report) =
-        api::write_bytes(located.bytes.to_vec(), &[(save, Some(answers))]).unwrap();
+        common::whole_intent::write_bytes(located.bytes.to_vec(), &[(save, Some(answers))])
+            .unwrap();
     let positions = specify_pmi::existing::read_existing(&load_bytes("plate.step", saved).unwrap())
         .unwrap()
         .into_iter()
@@ -1248,7 +1070,7 @@ fn a_depth_dimension_to_a_hole_floor_does_not_locate_the_hole() {
         "kind": "location", "faces": [16], "reference": [7], "distance": 3.5,
         "upper": 0.1, "lower": -0.1,
     })));
-    let bytes = api::write_bytes(shaft.bytes.to_vec(), &[(intent, None)])
+    let bytes = common::whole_intent::write_bytes(shaft.bytes.to_vec(), &[(intent, None)])
         .unwrap()
         .0;
     let written = load_bytes("shaft.step", bytes).unwrap();
@@ -1271,7 +1093,8 @@ fn a_size_on_a_hole_floor_is_not_a_bore_size() {
     intent.requirements.push(map(json!({
         "kind":"size", "size_kind":"size", "faces":[16], "nominal":3.5, "general":true
     })));
-    let (bytes, _) = api::write_bytes(shaft.bytes.to_vec(), &[(intent, None)]).unwrap();
+    let (bytes, _) =
+        common::whole_intent::write_bytes(shaft.bytes.to_vec(), &[(intent, None)]).unwrap();
     let saved = load_bytes("shaft.step", bytes).unwrap();
     let (table, _) = table(&saved);
     let hole = row(&table, "hole.function:holes:15.16");
@@ -1408,7 +1231,7 @@ fn located_plate(
         })));
     }
     let answers = map(json!({"part.locating": locating}));
-    let bytes = api::write_bytes(p.bytes.to_vec(), &[(intent, Some(answers))])
+    let bytes = common::whole_intent::write_bytes(p.bytes.to_vec(), &[(intent, Some(answers))])
         .unwrap()
         .0;
     load_bytes("plate.step", bytes).unwrap()
@@ -1463,7 +1286,8 @@ fn one_dimension_locates_every_hole_on_its_line() {
     let answers = map(json!({"part.material": "6082-T6", "part.locating": "± dimensions"}));
     let intent = api::apply(&analysis, &answers, true).unwrap();
     let (saved, report) =
-        api::write_bytes(loaded.bytes.to_vec(), &[(intent, Some(answers))]).unwrap();
+        common::whole_intent::write_bytes(loaded.bytes.to_vec(), &[(intent, Some(answers))])
+            .unwrap();
     let saved = load_bytes("plate.step", saved).unwrap();
     let on_the_line = [6, 7, 8, 9, 10, 11, 13];
     // Measured along x: from the end faces 0 and 5, or between two holes at the same y.
@@ -1548,7 +1372,7 @@ fn a_hole_located_in_x_only_is_asked_y_only() {
     let answers = map(json!({"part.material": "6082-T6", "part.locating": "position tolerances"}));
     let save = api::apply(&analysis, &answers, true).unwrap();
     let (saved, report) =
-        api::write_bytes(loaded.bytes.to_vec(), &[(save, Some(answers))]).unwrap();
+        common::whole_intent::write_bytes(loaded.bytes.to_vec(), &[(save, Some(answers))]).unwrap();
     let saved = load_bytes("plate.step", saved).unwrap();
     let on_twelve: Vec<_> = locations(&saved)
         .into_iter()

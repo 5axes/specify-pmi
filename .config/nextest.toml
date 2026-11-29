@@ -1,29 +1,43 @@
 [profile.default]
 retries = 0
 
+# Linux CI (.github/workflows/ci-rust.yml) gives the slowest tests a shard of their own and
+# slices the rest across the other shards. Within each shard, the priorities below start the
+# long tests first so they do not finish last on one core. Durations are from run 46255199112.
+
 [[profile.default.overrides]]
-# The file that dominates several sweeps has its own group. Start it first to
-# leave time for the other groups to finish on the remaining runner cores.
+# The corpus pass's longest files (cgb202 runs on main only: tests/corpus_pass.rs).
 filter = '''
-    test(=accepting_corpus_defaults_leaves_no_open_rows_group_0)
-    | test(=writes_match_the_oracle_group_0)
-    | test(=an_unchanged_round_trip_resumes_every_answer_group_0)
-    | test(=corpus_locations_have_faces_unique_pairs_and_no_closed_plane_chains_group_0)
-    | test(=corpus_feature_rows_that_can_write_pmi_have_faces_group_0)
+    test(=corpus_cadgenbench_inputs_cgb202)
+    | test(=corpus_cadgenbench_inputs_cgb243)
+    | test(=corpus_cadgenbench_inputs_cgb203)
+    | test(=corpus_nist_nist_ctc_02_asme1_rc)
 '''
 priority = 100
 
 [[profile.default.overrides]]
-# Start the remaining measured long tests and split groups ahead of short tests.
+# The remaining tests over 45 seconds.
 filter = '''
     test(=an_assembly_parts_requirements_carry_through_the_in_place_writer)
     | test(=every_none_is_refused_or_reads_again)
-    | test(=gramil_acceptance)
-    | test(=faces_and_features_match_the_oracle)
-    | test(=ctc05_pattern_answers_are_stated_after_reopening)
-    | test(=ctc02_location_approval_is_not_stored_as_no_pmi)
-    | test(=modelled_thread_parts_still_analyse_interview_and_write)
+    | test(=every_captured_part_meshes_to_its_exact_geometry)
     | test(=twenty_named_corpus_parts_preserve_geometric_analysis_write_and_resume)
-    | test(/^(accepting_corpus_defaults_leaves_no_open_rows|writes_match_the_oracle|an_unchanged_round_trip_resumes_every_answer|corpus_locations_have_faces_unique_pairs_and_no_closed_plane_chains|corpus_feature_rows_that_can_write_pmi_have_faces)_group_[1-7]$/)
+    | test(=gramil_acceptance)
+    | test(=corrected_round_inventory_agrees_with_material_side)
+    | test(=corpus_cadgenbench_inputs_cgb241)
+    | test(=modelled_thread_parts_still_analyse_interview_and_write)
+    | test(=ctc02_keeps_one_depth_on_the_counterbore_step_span)
+    | test(=ctc02_location_approval_is_not_stored_as_no_pmi)
+    | test(=corpus_cadgenbench_threaded_connector_109)
+    | test(=alpha7_saved_answers_survive_the_schema6_upgrade)
+    | test(=corpus_cadgenbench_inputs_cgb217)
+    | test(=ctc05_pattern_answers_are_stated_after_reopening)
+    | test(=six_ap203_repairs_refuse_kernel_add_but_specify_uses_replace_without_foreign_pmi)
+    | test(=nist_nist_ctc_02_asme1_ap242)
+    | test(=accepting_any_one_suggestion_changes_that_row_alone)
+    | test(=the_command_line_composes_the_library)
+    | test(=ftc09_foreign_pmi_answers_resume_and_edits_preserve_entity_text)
+    | test(=published_profile_bounds_measure_the_body_in_their_stated_basis)
+    | test(=restating_answers_that_plan_nothing_new_change_nothing)
 '''
 priority = 50

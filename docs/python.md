@@ -26,7 +26,8 @@ report = api.write("plate.step", {
 Ids are the feature table's (`api.analyse(step)["table"]["rows"]`), or a choice with no row
 such as `part.locating` (stored, as it writes no PMI), or an added requirement `extra.<name>`;
 items are characteristic numbers. `clear` takes back a stored decision that leaves no PMI (a decided none, or a choice such as `part.locating`), so the feature-and-kind is a gap, or the choice unanswered, again; it never touches PMI (that is `change` and `items.remove`). A fill of `extra.<name>` with a requirement's spec (`{kind, faces, value, …}`, as an answer gave it) adds that requirement. Anything the list does not name is left as it is, byte for byte. A 0.2 answers map is
-read as a list of fills. A list is all or nothing: if any entry cannot be applied nothing is
+read as a list of fills. A list is all or nothing (except an answer that only waits on another answer, which stays open and is
+reported in the report's `waiting`: [answers.md](answers.md)): if any entry cannot be applied nothing is
 written and `specify_pmi.writer.EditsRefused` (a `ValueError`) is raised, its `failures` naming
 every failing entry and why. The report (`WriteReport`) adds `retired`, the characteristic
 numbers the save retired, and `unchanged`. `api.check_edits(step, edits)` checks a list exactly
@@ -111,7 +112,7 @@ and the STEP files they read and write, so Draftwright Specify can drive either,
 
 `crates/specify-pmi-py` builds the Python package `specify_pmi` on this engine: specify-pmi's
 API (`load`, `parts`, `analyse`, `questions`, `apply`, `preview`, `write` (an edit list),
-`check_edits`, `write_parts`, `mesh`, with its types `Question`, `Intent`, `WriteReport`, `ExistingPmi` and its errors), plus
+`check_edits`, `write_parts` (an edit list per part: `write_parts(step, {part: edits}, output)`), `mesh`, with its types `Question`, `Intent`, `WriteReport`, `ExistingPmi` and its errors), plus
 `problems`, `choices`, `serve.reply` and the `specify-pmi` command line, which runs this
 engine's (`specify_pmi::cli`) in the Python process. It needs no Python dependency (no
 quiddity, build123d or OpenCascade). A `LoadedPart` is a handle on the part held by the engine:
@@ -152,8 +153,8 @@ Its README (`crates/specify-pmi-py/README.md`) is the PyPI page, so it is writte
 Parity was checked once, before the Python repository was archived, by running specify-pmi's
 own test suite at cc341dd (the revision the oracle was captured from) on this package: 169 of
 its 219 test functions apply to it, and of their 238 cases 210 passed, 24 failed by differences
-recorded in the ledger (`tests/fixtures/known_differences/`), 3 by documented decisions with no
-ledger entry (an assembly part written alone, D3; an assembly with PMI from elsewhere written in
+then recorded in a ledger of judged differences (since retired), 3 by documented decisions (an
+assembly part written alone, D3; an assembly with PMI from elsewhere written in
 add mode, Q6; a `'theoretical'` dimensional note per basic dimension where Python shares one),
 and 1 was skipped for a NIST file not at hand. The other 50 test Python's own internals
 (OpenCascade objects, private functions, modules the package does not expose) or a tool of the
@@ -163,19 +164,17 @@ Python repository.
 
 Every module of specify-pmi is ported (part loading, features, existing PMI, the rules,
 mates, meshing, anchors, the writer with resume and assemblies, the API, the command line and
-the JSON-lines service) and checked against outputs captured from the Python implementation.
-Every difference from Python carries a verdict and its evidence, listed in
-[docs/known-differences.md](known-differences.md) (generated from
-`tests/fixtures/known_differences/`; its "Open work" section lists every difference that is a
-known bug or unsettled). What is verified per module, the stand-ins used for what quiddity-rust
+the JSON-lines service). It was checked against outputs captured from the Python implementation
+until 2026-11-29, when that comparison was retired; the functional tests and the corpus rules
+are the specification now. What is verified per module, the stand-ins used for what quiddity-rust
 does not yet provide, and what remains are in [docs/design.md](design.md), "Status"; the
 needs from quiddity-rust are in [docs/upstream-needs.md](upstream-needs.md) and the
 decisions waiting for the maintainer in [docs/questions.md](questions.md).
 
 ## Files written by one, read by the other
 
-OpenCascade (and so specify-pmi's Python) opens every Rust-written file and reads its datums,
-sizes and tolerances, on one face or several (Q16, Q20; `tests/cross_engine.rs`); it reads a fit
+OpenCascade (and so specify-pmi's Python) opened every Rust-written file and read its datums,
+sizes and tolerances, on one face or several, when last checked (Q16, Q20); it reads a fit
 without its limits, no thread and no surface finish, as specify-pmi's reader asks only for its
 own forms of those. Newly saved parts write schema 3 using Quiddity's own versioned fingerprints,
 which older engines skip (while still reading the standard AP242 PMI); see
@@ -185,20 +184,16 @@ next save; files the older Python specify-pmi wrote (schema 1) do not resume in 
 
 ## Where this engine differs
 
-Each of these is recorded with its reason (docs/known-differences.md, docs/questions.md):
+Each of these is recorded with its reason (docs/questions.md, CHANGELOG.md):
 
 - **Assembly analysis includes a sourced `bom` row** for optional editor questions.
-  This Rust-engine extension is also exposed by the current Python package; the archived
-  Python oracle predates it. Exact per-part entries and evidence are in the
-  [analysis ledger](../tests/fixtures/known_differences/analysis.json). BOM writing remains
-  opt-in; see [the BOM contract](bom.md).
+  This Rust-engine extension is also exposed by the current Python package. BOM writing
+  remains opt-in; see [the BOM contract](bom.md).
 - **Datums are proposed as measurement origins in ± mode too** (maintainer decision,
   draftwright-rust #122; rules version 2). The same A/B/C defaults apply, including a turned
   part's axis A and shoulder B. They are written as AP242 datum features without adding
   geometric tolerances in ± mode. Selected datum planes also set the origins of explicit ±
-  hole locations; changing or removing datums changes those origins. Verdict and exact Python
-  before/after evidence: [rules differences](../tests/fixtures/known_differences/rules.json) and
-  `tests/fixtures/rule_defaults_oracle.json.gz`; the captured Python results are retained.
+  hole locations; changing or removing datums changes those origins.
 - **Part notes and surface finish are written in AP242's standard forms**, not Python's text
   route: a finish (the default or on faces) as an ISO 10303-1110 surface texture, the coating,
   heat treatment and edge note as the PMI practice's 'semantic text' (Q3). specify-pmi reads
@@ -232,16 +227,9 @@ Each of these is recorded with its reason (docs/known-differences.md, docs/quest
 
 ## Tests
 
-Tests compare the port with fixtures captured from specify-pmi (`tools/capture.py`, run in
-specify-pmi's environment); tests whose input is a quiddity corpus file skip without the
-corpus. `docs/known-differences.md` is regenerated after an area file changes with
-`UPDATE_KNOWN_DIFFERENCES=1 cargo test --release --test known_differences_doc`.
-
-Optional live Python/OpenCascade tests use only an explicitly configured
-`SPECIFY_TEST_PYTHON=/path/to/specify-pmi/.venv/bin/python`; they never discover a
-checkout on the host. `SPECIFY_TEST_NIST_AP242=/path/to/plain/nist` additionally enables
-live comparisons on the five `nist_ctc_0N_asme1_ap242.stp` inputs. The committed captures
-remain the default regression record; these live checks do not recapture them.
+The functional tests are the specification and the corpus is checked by rules
+(`tests/corpus_pass.rs`); analyses, intents and files captured from specify-pmi 0.2.x remain
+only as frozen inputs. Tests whose input is a quiddity corpus file skip without the corpus.
 
 ## Resuming answers beside foreign PMI
 

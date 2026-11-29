@@ -297,7 +297,26 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     a == b || matches!((text(a), text(b)), (Some(x), Some(y)) if x == y)
 }
 
-fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+/// [`same_value`] as row `id` reads it: a general tolerance by its class, a part setting
+/// given as a list (`part.notes` `["deburr", "break edges"]`) by the text the row states for it
+/// (`"deburr; break edges"`), and a datum's faces as a set.
+pub(crate) fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+    if id.strip_prefix("datum.").is_some_and(|l| !l.contains('.'))
+        && let (Some(x), Some(y)) = (a.as_array(), b.as_array())
+    {
+        let faces = |v: &[Value]| {
+            v.iter()
+                .map(Value::as_u64)
+                .collect::<Option<BTreeSet<u64>>>()
+        };
+        if let (Some(x), Some(y)) = (faces(x), faces(y)) {
+            return x == y;
+        }
+    }
+    if id.starts_with("part.") && (a.is_array() || b.is_array()) {
+        let text = |v: &Value| crate::feature_table::setting_text(v).trim().to_owned();
+        return text(a) == text(b);
+    }
     if id == "part.general_tolerance"
         && let (Some(a), Some(b)) = (a.as_str(), b.as_str())
     {
@@ -549,6 +568,9 @@ pub struct Outcome {
     pub unchanged: Vec<String>,
     /// Every entry that cannot be applied, and why.
     pub failures: Vec<Failure>,
+    /// Entries that only wait on another answer: not written, still open, the rest saves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<crate::writer::Waiting>,
 }
 
 impl Outcome {
@@ -586,7 +608,14 @@ impl Outcome {
             0 => String::new(),
             n => format!(" {n} of them change nothing: the file already says the same."),
         };
-        format!("All {} entries can be applied.{unchanged}", self.entries)
+        let mut out = format!("All {} entries can be applied.{unchanged}", self.entries);
+        for w in &self.waiting {
+            out.push_str(&format!("\n- {}", w.message));
+        }
+        if !self.waiting.is_empty() {
+            out.push_str("\nThese stay open; a later save writes them once that is answered.");
+        }
+        out
     }
 
     /// The outcome as JSON, with its message.
@@ -605,6 +634,7 @@ impl Outcome {
             entries: 0,
             unchanged: Vec::new(),
             failures,
+            waiting: Vec::new(),
         }
     }
 }
@@ -631,6 +661,7 @@ pub fn validate_alone(list: &EditList) -> Outcome {
         entries: list.len(),
         unchanged: Vec::new(),
         failures,
+        waiting: Vec::new(),
     }
 }
 
@@ -777,14 +808,9 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
             Some(KindState::Stated { .. }) => {
                 removed_rows.insert(id.clone());
             }
-            Some(KindState::Gap { .. }) => failures.push(failure(
-                entry,
-                format!("the file states nothing for {id}, so there is nothing to remove"),
-            )),
-            Some(KindState::DecidedNone { .. }) => failures.push(failure(
-                entry,
-                format!("{id} is decided none: the file states nothing for it to remove"),
-            )),
+            // Open already, as the removal would leave it: it changes nothing (a removal the
+            // file shows done, sent again).
+            Some(KindState::Gap { .. } | KindState::DecidedNone { .. }) => unchanged.push(entry),
             Some(KindState::StoredChoice { .. }) => failures.push(failure(
                 entry,
                 format!("{id} is a stored choice; use clear to take it back"),
@@ -825,10 +851,9 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
             Some(KindState::Gap {
                 suggestion: Some(_),
             }) => {}
-            Some(KindState::Gap { suggestion: None }) => failures.push(failure(
-                entry,
-                format!("Specify has no suggestion for {id}; give a value with fill"),
-            )),
+            // Nothing to write yet, not a reason to refuse the list (rule C): the write
+            // reports it under `not_written` and the question stays open.
+            Some(KindState::Gap { suggestion: None }) => {}
             Some(KindState::Stated { value }) => failures.push(failure(
                 entry,
                 format!(
@@ -850,10 +875,8 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
         match state.kind(id) {
             None => failures.push(unknown_id(entry, id)),
             Some(KindState::DecidedNone { .. } | KindState::StoredChoice { .. }) => {}
-            Some(KindState::Gap { .. }) => failures.push(failure(
-                entry,
-                format!("nothing is stored for {id}, so there is nothing to clear"),
-            )),
+            // Nothing stored, as the clear would leave it: it changes nothing.
+            Some(KindState::Gap { .. }) => unchanged.push(entry),
             Some(KindState::Stated { value }) if id.starts_with("bom.") => failures.push(failure(
                 entry,
                 format!(
@@ -881,6 +904,7 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
         entries: list.len(),
         unchanged,
         failures,
+        waiting: Vec::new(),
     }
 }
 

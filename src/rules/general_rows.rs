@@ -20,10 +20,10 @@ fn kind(row: &Dimension) -> &str {
     row.get("kind").and_then(Value::as_str).unwrap_or_default()
 }
 
-pub(super) struct Owners<'a>(Vec<(&'static str, &'a str, BTreeSet<i64>)>);
+pub(crate) struct Owners<'a>(Vec<(&'static str, &'a str, BTreeSet<i64>)>);
 
 impl<'a> Owners<'a> {
-    pub(super) fn new(qs: &'a [Question]) -> Self {
+    pub(crate) fn new(qs: &'a [Question]) -> Self {
         Self(
             qs.iter()
                 .filter_map(|q| {
@@ -40,7 +40,7 @@ impl<'a> Owners<'a> {
         )
     }
 
-    pub(super) fn of(&self, row: &Dimension) -> impl Iterator<Item = &'a str> {
+    pub(crate) fn of(&self, row: &Dimension) -> impl Iterator<Item = &'a str> {
         let kind = kind(row);
         let on: BTreeSet<_> = face_ids(row, "faces")
             .chain(face_ids(row, "reference").filter(|_| kind == "location"))
@@ -329,4 +329,217 @@ pub(super) fn suggestions(ctx: &Ctx<'_>, intent: &Intent, owners: &Owners<'_>) -
             suggestion(&row, &intent.datums)
         })
         .collect()
+}
+
+/// What a general row's id says it measures: from one support to another, and the hole axis
+/// a location between two holes is along.
+struct Measured {
+    hole: bool,
+    from: BTreeSet<i64>,
+    to: BTreeSet<i64>,
+    axis: Option<u64>,
+}
+
+fn measured(id: &str) -> Option<Measured> {
+    let (hole, rest) = match id.strip_prefix("location:holes:") {
+        Some(rest) => (true, rest),
+        None => (false, id.strip_prefix("length:planes:")?),
+    };
+    let mut sides = rest.split('-');
+    let mut faces =
+        || -> Option<BTreeSet<i64>> { sides.next()?.split('.').map(|n| n.parse().ok()).collect() };
+    let (from, to) = (faces()?, faces()?);
+    let axis = sides.next().map(str::parse).transpose().ok()?;
+    Some(Measured {
+        hole,
+        from,
+        to,
+        axis,
+    })
+}
+
+/// The same support: the same faces, or one plane grown or shrunk within its coplanar group.
+fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
+    if a == b {
+        return true;
+    }
+    if !(a.is_subset(b) || b.is_subset(a)) {
+        return false;
+    }
+    let faces: Option<Vec<_>> = a.union(b).map(|&f| ctx.faces.get(f)).collect();
+    let Some(faces) = faces.filter(|f| f.iter().all(|f| f.kind == "plane")) else {
+        return false;
+    };
+    faces
+        .iter()
+        .all(|f| super::datums::coplanar(faces[0], f).unwrap_or(false))
+}
+
+/// Two plane supports square to one line: a measurement from either is along it.
+fn parallel_planes(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
+    let normal = |faces: &BTreeSet<i64>| {
+        let face = ctx.faces.get(*faces.first()?)?;
+        (face.kind == "plane")
+            .then(|| face.direction().ok())
+            .flatten()
+    };
+    normal(a)
+        .zip(normal(b))
+        .is_some_and(|(a, b)| super::datums::parallel(&a, &b))
+}
+
+/// Whether the offered row measures what `old` measured: the same located feature or far
+/// plane, along the same line, whatever it is now measured from.
+fn measures_same(ctx: &Ctx<'_>, old: &Measured, offered: &Suggestion) -> bool {
+    let Some(new) = measured(&offered.question.id) else {
+        return false;
+    };
+    let from: BTreeSet<_> = face_ids(&offered.dimension, "reference").collect();
+    let to: BTreeSet<_> = face_ids(&offered.dimension, "faces").collect();
+    same_measurement(ctx, old, &new, &from, &to)
+}
+
+/// Whether `new`, measured `from` one support `to` another, measures what `old` measured.
+fn same_measurement(
+    ctx: &Ctx<'_>,
+    old: &Measured,
+    new: &Measured,
+    from: &BTreeSet<i64>,
+    to: &BTreeSet<i64>,
+) -> bool {
+    if old.hole != new.hole {
+        return false;
+    }
+    if old.hole {
+        new.axis == old.axis
+            && same_support(ctx, to, &old.to)
+            && (old.axis.is_some() || parallel_planes(ctx, from, &old.from))
+    } else {
+        // A length's id does not say which end was its reference.
+        (same_support(ctx, to, &old.to) && parallel_planes(ctx, from, &old.from))
+            || (same_support(ctx, to, &old.from) && parallel_planes(ctx, from, &old.to))
+    }
+}
+
+/// The row the file states that measures what `old` measured, with what the file states
+/// of it: the saved answer's question is the file's now.
+fn stated_measurement<'c>(ctx: &'c Ctx<'_>, old: &Measured) -> Option<(&'c str, String)> {
+    let rows = ctx.analysis.get("table")?.get("rows")?.as_array()?;
+    rows.iter()
+        .filter(|r| r["state"] == "stated")
+        .find_map(|r| {
+            let id = r["id"].as_str()?;
+            let new = measured(id)?;
+            // A stated length's id does not say which end it is measured from either.
+            let same = same_measurement(ctx, old, &new, &new.from, &new.to)
+                || (!new.hole && same_measurement(ctx, old, &new, &new.to, &new.from));
+            let text = match &r["value"] {
+                Value::String(text) => text.clone(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            same.then_some((id, text))
+        })
+}
+
+/// Saved answers to general rows the plan no longer has, because the reference they were
+/// measured from moved (a datum given to another face, a reference plane grown by a coplanar
+/// face): each follows the one offered row that measures the same thing from the new
+/// reference, which records it in [`Question::follows`]. An answer no row, or more than one,
+/// could take is left (and the rows open); it is returned with why, to be reported.
+pub(super) fn follow(
+    ctx: &Ctx<'_>,
+    planned: &[Dimension],
+    offered: &mut [Suggestion],
+    answers: &Map<String, Value>,
+) -> Vec<(String, String)> {
+    let planned: BTreeSet<String> = planned.iter().filter_map(measurement_id).collect();
+    let stated = ctx.table_stated();
+    let saved: Vec<(&String, Measured)> = answers
+        .keys()
+        .filter(|id| {
+            is_id(id)
+                && !planned.contains(*id)
+                && !stated.contains(id.as_str())
+                && !offered.iter().any(|s| &s.question.id == *id)
+        })
+        .filter_map(|id| Some((id, measured(id)?)))
+        .collect();
+    if saved.is_empty() {
+        return Vec::new();
+    }
+    let candidates: Vec<Vec<usize>> = saved
+        .iter()
+        .map(|(_, old)| {
+            (0..offered.len())
+                .filter(|&i| measures_same(ctx, old, &offered[i]))
+                .collect()
+        })
+        .collect();
+    let mut unfollowed = Vec::new();
+    let mut follows = Vec::new();
+    for ((id, old), found) in saved.iter().zip(&candidates) {
+        let ids = |rows: &[usize]| {
+            rows.iter()
+                .map(|&i| offered[i].question.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let why = match found.as_slice() {
+            [] => match stated_measurement(ctx, old) {
+                Some((row, text)) => {
+                    let value = answers
+                        .get(*id)
+                        .map(|v| crate::choices::short_repr(v, 6))
+                        .unwrap_or_default();
+                    let text = if text.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({text})")
+                    };
+                    format!(
+                        "is not asked: the file now states {row}{text}, so the saved {id} = \
+                         {value} no longer applies"
+                    )
+                }
+                None => {
+                    "is not asked: no general dimension now measures what it measured".to_string()
+                }
+            },
+            &[i] => {
+                let rivals: Vec<&str> = saved
+                    .iter()
+                    .zip(&candidates)
+                    .filter(|((other, _), c)| other != id && c.contains(&i))
+                    .map(|((other, _), _)| other.as_str())
+                    .collect();
+                let row = &offered[i].question.id;
+                if answers.contains_key(row) {
+                    format!(
+                        "is not asked: its reference has moved, and {row} now measures what it \
+                         measured, with its own answer"
+                    )
+                } else if rivals.is_empty() {
+                    follows.push((i, (*id).clone()));
+                    continue;
+                } else {
+                    format!(
+                        "is not asked: its reference has moved, and {row} now measures what it \
+                         and {} measured; answer that row",
+                        rivals.join(", ")
+                    )
+                }
+            }
+            several => format!(
+                "is not asked: its reference has moved, and {} each measure what it measured; \
+                 answer the one meant",
+                ids(several)
+            ),
+        };
+        unfollowed.push(((*id).clone(), why));
+    }
+    for (i, id) in follows {
+        offered[i].question.follows = Some(id);
+    }
+    unfollowed
 }

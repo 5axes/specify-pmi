@@ -220,11 +220,13 @@ fn answers_refused(
         entries.push((edits::key("none", id), id, none_answer(table, id)));
     }
     let choices_asked = choice_questions(table, analysis);
+    let dependent = dependent_questions(list, table, analysis);
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
         if let Some(s) = suggestion {
             entries.push((edits::key("accept_suggestions", id), id, stored(id, &s)));
         }
@@ -250,6 +252,11 @@ fn answers_refused(
             ))
         })
         .collect()
+}
+
+/// The `not_written` line for an accepted question Specify has no suggestion for.
+fn no_suggestion_line(id: &str) -> String {
+    format!("accept_suggestions[\"{id}\"]: Specify has no suggestion for this question; answer it")
 }
 
 /// The choices the part asks that are not requirements and have no feature-table row (how holes
@@ -414,6 +421,7 @@ fn planned_states(
     intent
         .requirements
         .retain(|r| r.get("question").and_then(Json::as_str) == Some(id));
+    let asked = !intent.requirements.is_empty();
     intent
         .datums
         .retain(|d| d.get("existing") == Some(&Json::Bool(true)));
@@ -421,28 +429,47 @@ fn planned_states(
     let Ok((planned, _)) = super::part_pmi(loaded, &intent, before, Mode::Add, &[]) else {
         return Vec::new();
     };
-    crate::characteristics::against(&planned, before, prov, &source.doc)
+    let states = crate::characteristics::against(&planned, before, prov, &source.doc);
+    // The datums kept above are the file's own, so they always read as stated the same. An
+    // answer the rules give requirements, none of which the plan wrote (a fit over a tapped
+    // hole, the file's thread standing in Add mode), is not shown to be the file's own.
+    if asked && states.iter().all(|(what, _)| what.starts_with("datum ")) {
+        return Vec::new();
+    }
+    states
 }
 
-/// A fill on a stated feature-and-kind whose value is written otherwise than the table shows
-/// it (`tapped:M2` for the file's "internal thread"): planned on its own, it changes nothing
-/// when every requirement it plans is one the file states with the same value. Such fills
-/// are taken out of the list and named as unchanged.
+/// A fill or change on a stated feature-and-kind whose value is the file's own, or is written
+/// otherwise than the table shows it (`tapped:M2` for the file's "internal thread"): planned
+/// on its own, it changes nothing when every requirement it plans is one the file states with
+/// the same value. Such entries are taken out of the list and named as unchanged, so a host
+/// that re-applies the answers it stored sends nothing the file does not already say.
 fn same_as_stated(
     loaded: &LoadedPart,
     list: &mut EditList,
     table: &FeatureTable,
     analysis: &Json,
+    fielded: &BTreeSet<String>,
 ) -> Vec<String> {
-    let stated: Vec<(String, Json)> = list
+    let shown_of = |id: &str| match edits::FileState::kind(table, id) {
+        Some(edits::KindState::Stated { value }) => Some(value),
+        _ => None,
+    };
+    let mut stated: Vec<(&'static str, String, Json)> = list
         .fill
         .iter()
-        .filter(|(id, value)| match edits::FileState::kind(table, id) {
-            Some(edits::KindState::Stated { value: shown }) => !edits::same_value(&shown, value),
-            _ => false,
-        })
-        .map(|(id, value)| (id.clone(), value.clone()))
+        .filter(|(id, value)| shown_of(id).is_some_and(|shown| !edits::same_for(id, &shown, value)))
+        .map(|(id, value)| ("fill", id.clone(), value.clone()))
         .collect();
+    // A change to a value (not field by field) on a stated row.
+    stated.extend(
+        list.change
+            .iter()
+            .filter(|(id, change)| {
+                !change.to.is_object() && !fielded.contains(*id) && shown_of(id).is_some()
+            })
+            .map(|(id, change)| ("change", id.clone(), change.to.clone())),
+    );
     if stated.is_empty() {
         return Vec::new();
     }
@@ -459,16 +486,149 @@ fn same_as_stated(
         .map(|(id, v)| (id.clone(), v.clone()))
         .collect();
     let mut out = Vec::new();
-    for (id, value) in stated {
-        let states = planned_states(
-            loaded, analysis, &choices, before, prov, &source, &id, &value,
-        );
-        if !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _)))) {
-            list.fill.remove(&id);
-            out.push(edits::key("fill", &id));
+    for (section, id, value) in stated {
+        let own = section == "change"
+            && shown_of(&id).is_some_and(|shown| edits::same_for(&id, &shown, &value));
+        // A datum is the same only as `own` (its faces): the planner keeps only the file's
+        // datums, so one on another face would plan as the file's. A setting plans nothing
+        // here: a fill of it is the same only as its text, whatever its case ("Steel" for the
+        // file's "steel").
+        let datum = id
+            .strip_prefix("datum.")
+            .is_some_and(|letter| !letter.contains('.'));
+        let setting = id.starts_with("part.");
+        let same_text = || {
+            section == "fill"
+                && shown_of(&id)
+                    .as_ref()
+                    .and_then(Json::as_str)
+                    .zip(value.as_str())
+                    .is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(b.trim()))
+        };
+        let same = own
+            || setting && same_text()
+            || approves_general_dimension(analysis, table, &id, &value)
+            || {
+                // A change to a none is one.
+                let changes =
+                    datum || setting || section == "change" && edits::is_none_answer(&value);
+                let states = if changes {
+                    Vec::new()
+                } else {
+                    planned_states(
+                        loaded, analysis, &choices, before, prov, &source, &id, &value,
+                    )
+                };
+                !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _))))
+            };
+        if same {
+            if section == "fill" {
+                list.fill.remove(&id);
+            } else {
+                list.change.remove(&id);
+            }
+            out.push(edits::key(section, &id));
         }
     }
     out
+}
+
+/// A removal or clear of what the file already lacks: `items.remove` of a row that is open (a
+/// gap, or decided none) or of a number the file's history retired, and `clear` of a row nothing
+/// is stored for. Applied, it leaves the file as it is (removing a row leaves it open), so, as
+/// [`same_as_stated`] does for a fill restating a row, it is taken out of the list and named as
+/// unchanged: a host re-applying a removal it saved sends nothing. An id or number the file never
+/// had, and an entry the list also addresses another way, are left for validation to judge.
+fn already_removed(
+    loaded: &LoadedPart,
+    list: &mut EditList,
+    state: &dyn edits::FileState,
+) -> Vec<String> {
+    use edits::KindState::{DecidedNone, Gap};
+    let mut out = Vec::new();
+    let also = |list: &EditList, id: &str, verbs: &[&str]| {
+        verbs.iter().any(|verb| match *verb {
+            "fill" => list.fill.contains_key(id),
+            "change" => list.change.contains_key(id),
+            "none" => list.none.contains(id),
+            "accept_suggestions" => list.accept_suggestions.contains(id),
+            _ => list.clear.contains(id),
+        })
+    };
+    let open: Vec<String> = list
+        .items
+        .remove_ids
+        .iter()
+        .filter(|id| !id.starts_with(edits::FILE_PMI) && !id.starts_with("bom."))
+        .filter(|id| matches!(state.kind(id), Some(Gap { .. } | DecidedNone { .. })))
+        .filter(|id| !also(list, id, &["fill", "change", "accept_suggestions", "clear"]))
+        .cloned()
+        .collect();
+    for id in open {
+        list.items.remove_ids.remove(&id);
+        out.push(edits::removal_entry(&id));
+    }
+    let unstored: Vec<String> = list
+        .clear
+        .iter()
+        .filter(|id| !id.starts_with("bom."))
+        .filter(|id| matches!(state.kind(id), Some(Gap { .. })))
+        .filter(|id| !also(list, id, &["change", "none", "accept_suggestions"]))
+        .cloned()
+        .collect();
+    for id in unstored {
+        list.clear.remove(&id);
+        out.push(edits::key("clear", &id));
+    }
+    let missing: Vec<edits::Number> = list
+        .items
+        .remove
+        .iter()
+        .copied()
+        .filter(|n| state.requirement(n.0).is_none() && !list.items.change.contains_key(n))
+        .collect();
+    if !missing.is_empty()
+        && let Ok(source) = Source::of(&loaded.bytes)
+    {
+        let retired =
+            crate::characteristics::retired_numbers(&source.read.parts[loaded.binding.part]);
+        for n in missing.into_iter().filter(|n| retired.contains(&n.0)) {
+            list.items.remove.remove(&n);
+            out.push(edits::key("items.remove", &n.to_string()));
+        }
+    }
+    out
+}
+
+/// Whether `value` is the approval of a general dimension (`length:planes:…`, `location:holes:…`)
+/// the file states: the default the rules suggest for it as a measurement the file did not state
+/// (its nominal with the general tolerance), where the file states that nominal. Approving it
+/// writes nothing the file does not say; another tolerance is a change.
+fn approves_general_dimension(
+    analysis: &Json,
+    table: &FeatureTable,
+    id: &str,
+    value: &Json,
+) -> bool {
+    if !crate::rules::general_rows::is_id(id) {
+        return false;
+    }
+    let Some(stated) = table
+        .row(id)
+        .filter(|r| r.state == State::Stated)
+        .and_then(|r| r.value.as_ref())
+    else {
+        return false;
+    };
+    // As if the file stated no dimension (its general tolerance and datums kept).
+    let mut open = bare(analysis);
+    open["part"] = analysis["part"].clone();
+    let Ok(defaults) = crate::rules::with_all_defaults(&open, &Map::new()) else {
+        return false;
+    };
+    defaults.get(id) == Some(value)
+        && crate::rules::general_rows::measure_text(value)
+            .is_some_and(|nominal| nominal.split_whitespace().next() == stated.as_str())
 }
 
 /// The questions the part asks given the list's answers (and the file's stored choices) that
@@ -483,6 +643,15 @@ fn dependent_questions(
     answers.extend(list.change.iter().map(|(id, c)| (id.clone(), c.to.clone())));
     for id in &list.none {
         answers.insert(id.clone(), none_answer(table, id));
+    }
+    // A choice accepted at its suggestion (how holes are located) is answered too.
+    for (id, default) in choice_questions(table, analysis) {
+        if list.accept_suggestions.contains(&id)
+            && !answers.contains_key(&id)
+            && let Some(default) = default
+        {
+            answers.insert(id, default);
+        }
     }
     let mut dependent = BTreeMap::new();
     for question in crate::rules::questions(&bare(analysis), &answers).unwrap_or_default() {
@@ -499,9 +668,11 @@ fn validated(
     list: &EditList,
     table: &FeatureTable,
     analysis: &Json,
+    // The rows changed field by field: their `to` is already the answer that restates them.
+    fielded: &BTreeSet<String>,
 ) -> (EditList, Outcome) {
     let mut list = edits::normalise(list, table);
-    let same = same_as_stated(loaded, &mut list, table, analysis);
+    let same = same_as_stated(loaded, &mut list, table, analysis, fielded);
     let state = WithChoices {
         table,
         dependent: dependent_questions(&list, table, analysis),
@@ -511,9 +682,11 @@ fn validated(
             .cloned()
             .unwrap_or_default(),
     };
+    let done = already_removed(loaded, &mut list, &state);
     let mut outcome = edits::validate(&list, &state);
-    outcome.entries += same.len();
+    outcome.entries += same.len() + done.len();
     outcome.unchanged.extend(same);
+    outcome.unchanged.extend(done);
     // A 0.2 answers file carries its face evidence: one saved on another revision of the part
     // is refused, as 0.2's write refused it ("stale answers").
     if let Some(answers) = &list.answers_file
@@ -559,16 +732,19 @@ pub fn check(loaded: &LoadedPart, text: &str) -> Outcome {
         Err(why) => return Outcome::malformed(whole(why)),
     };
     let (pmi_list, bom, _) = bom_edits(&list, &analysis, &table);
-    let mut outcome = validated(loaded, &pmi_list, &table, &analysis).1;
+    let mut outcome = validated(loaded, &pmi_list, &table, &analysis, &BTreeSet::new()).1;
     outcome.failures.extend(bom.failures);
     outcome.unchanged.extend(bom.unchanged);
     outcome.entries = list.len();
     outcome.applicable = outcome.failures.is_empty();
-    if outcome.failures.is_empty()
-        && let Err(failures) = apply(loaded, &list)
-    {
-        outcome.failures = failures;
-        outcome.applicable = false;
+    if outcome.failures.is_empty() {
+        match apply(loaded, &list) {
+            Ok(applied) => outcome.waiting = applied.report.waiting,
+            Err(failures) => {
+                outcome.failures = failures;
+                outcome.applicable = false;
+            }
+        }
     }
     outcome
 }
@@ -600,6 +776,54 @@ pub fn apply_to(
     super::put(output, applied.bytes.clone()).map_err(|e| whole(e.to_string()))?;
     applied.report.output = output.to_path_buf();
     Ok(applied)
+}
+
+/// An edit list per part of the file `file`, applied in order of part index, each to the file
+/// the earlier parts left, and the result written to `output` once. All or nothing: any entry
+/// that cannot be applied (named with its part) writes nothing. Returns each part's result.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn apply_parts_to(
+    file: &part::File,
+    lists: &std::collections::BTreeMap<usize, EditList>,
+    output: &std::path::Path,
+) -> Result<Vec<(usize, Applied)>, Vec<Failure>> {
+    if lists.is_empty() {
+        return Err(whole("no part lists to apply"));
+    }
+    let mut bytes = std::sync::Arc::clone(file.bytes());
+    let mut current = None;
+    let (mut done, mut failures) = (Vec::new(), Vec::new());
+    for (&k, list) in lists {
+        let file = current.as_ref().unwrap_or(file);
+        let result = file
+            .load(Some(k))
+            .map_err(|e| whole(e.to_string()))
+            .and_then(|loaded| apply(&loaded, list));
+        match result {
+            Ok(applied) => {
+                if !applied.unchanged {
+                    bytes = std::sync::Arc::new(applied.bytes.clone());
+                    current = Some(
+                        part::File::of_shared(file.path(), std::sync::Arc::clone(&bytes))
+                            .map_err(|e| whole(e.to_string()))?,
+                    );
+                }
+                done.push((k, applied));
+            }
+            Err(refused) => failures.extend(refused.into_iter().map(|mut f| {
+                f.entry = format!("part {k}: {}", f.entry);
+                f
+            })),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures);
+    }
+    super::put(output, bytes.to_vec()).map_err(|e| whole(e.to_string()))?;
+    for (_, applied) in &mut done {
+        applied.report.output = output.to_path_buf();
+    }
+    Ok(done)
 }
 
 impl Applied {
@@ -806,7 +1030,8 @@ fn shared_by_other_feature(
 }
 
 /// An answer that records "none" for `id`: its suggestion when that is a "none", an empty list
-/// for a datum, else `"none"`.
+/// for a datum or the part's notes (a list: no notes), else `"none"`. So a `"none"` given for
+/// `part.notes` (the shape a host may have kept for "None needed") is stored as `[]`.
 fn none_answer(table: &FeatureTable, id: &str) -> Json {
     let row = table.row(id);
     if let Some(s) = row
@@ -816,7 +1041,7 @@ fn none_answer(table: &FeatureTable, id: &str) -> Json {
     {
         return s;
     }
-    if id.strip_prefix("datum.").is_some_and(|l| !l.contains('.')) {
+    if id == "part.notes" || id.strip_prefix("datum.").is_some_and(|l| !l.contains('.')) {
         Json::Array(Vec::new())
     } else {
         Json::from("none")
@@ -1099,10 +1324,20 @@ pub(crate) fn planned_intent(
         }
     }
     let mut intent = crate::rules::preview(&analysis_clean, &answers).map_err(|e| e.to_string())?;
+    let questions = crate::rules::questions(&analysis_clean, &answers).unwrap_or_default();
+    // A general row re-planned from a datum moved in the same list takes the approval given
+    // to it as the table offered it (`location:holes:1-9` once B moves to face 3).
+    let follows: BTreeMap<&str, &String> = questions
+        .iter()
+        .filter_map(|q| {
+            let (old, _) = given.get_key_value(q.follows.as_deref()?)?;
+            Some((q.id.as_str(), old))
+        })
+        .collect();
     let addressed = |item: &Map<String, Json>| {
         item.get("question")
             .and_then(Json::as_str)
-            .is_some_and(|q| given.contains_key(q))
+            .is_some_and(|q| given.contains_key(q) || follows.contains_key(q))
     };
     intent.requirements.retain(addressed);
     intent
@@ -1112,7 +1347,7 @@ pub(crate) fn planned_intent(
         .part
         .retain(|key, _| given.contains_key(&format!("part.{key}")));
     // A general tolerance note does not approve dimensions. A hole-function answer
-    // approves the bore's depth and, if left to the general tolerance, its size.
+    // approves the bore's depth and the other general sizes on its faces.
     let functions: Vec<_> = given
         .iter()
         .filter(|(id, _)| id.starts_with("hole.function:") || id.starts_with("diameter.fit:"))
@@ -1125,7 +1360,19 @@ pub(crate) fn planned_intent(
             ))
         })
         .collect();
+    // A hole's location left "general" is that location's answer: it approves the location
+    // dimensions the hole owns, written under the general tolerance, and writes no ± of its own.
+    let location_owners = crate::rules::general_rows::Owners::new(&questions);
     let dimension_owners = |r: &Map<String, Json>| -> Option<Vec<&String>> {
+        if r.get("kind").and_then(Json::as_str) == Some("location") {
+            return Some(
+                location_owners
+                    .of(r)
+                    .filter_map(|id| choices.get_key_value(id).map(|(id, _)| id))
+                    .filter(|id| crate::feature_table::is_general_location(id, &choices[*id]))
+                    .collect(),
+            );
+        }
         let plan: Option<crate::dimensioning::Planned> = r
             .get("planner")
             .and_then(|p| serde_json::from_value(p.clone()).ok());
@@ -1155,13 +1402,11 @@ pub(crate) fn planned_intent(
         Some(
             functions
                 .iter()
-                .filter(|(id, value, on)| {
-                    !faces.is_disjoint(on)
-                        && if depth.is_some() {
-                            id.starts_with("hole.function:")
-                        } else {
-                            *value == "general"
-                        }
+                .filter(|(id, _, on)| {
+                    // A planned depth belongs to the hole function row alone. Any answered
+                    // function or fit owns the other general sizes on its faces (a
+                    // counterbore's diameter beside a bore that takes H11).
+                    !faces.is_disjoint(on) && (depth.is_none() || id.starts_with("hole.function:"))
                 })
                 .map(|(id, _, _)| *id)
                 .collect(),
@@ -1169,6 +1414,13 @@ pub(crate) fn planned_intent(
     };
     let mut general_approvals = BTreeSet::new();
     intent.general.retain_mut(|r| {
+        if let Some(&old) = r
+            .get("question")
+            .and_then(Json::as_str)
+            .and_then(|q| follows.get(q))
+        {
+            general_approvals.insert(old.clone());
+        }
         let owners = dimension_owners(r).unwrap_or_default();
         if !addressed(r) {
             let Some(id) = owners.first() else {
@@ -1412,6 +1664,53 @@ fn applied_with(
 
 /// Explain which prerequisites can be filled alongside an edit that wrote no requirement.
 #[cold]
+/// What an unwritten answer waits for, when that is another answer the file lacks: the general
+/// tolerance (a hole left to it), or the datums a hole's position or frame would cite. The
+/// ids to fill, and the same in words.
+fn waits_for(
+    table: &FeatureTable,
+    given: &BTreeMap<String, Json>,
+    id: &str,
+) -> Option<(Vec<String>, String)> {
+    if given[id] == "general"
+        && let Some(row) = table.row("part.general_tolerance")
+        && row.state != State::Stated
+        // A declined general tolerance will not appear by waiting: refuse, saying how to
+        // replace the decision.
+        && row.state != State::DecidedNone
+        && !given.contains_key(&row.id)
+    {
+        return Some((vec![row.id.clone()], "the general tolerance".into()));
+    }
+    if !(id.starts_with("hole.position:") || id.starts_with("hole.frame:")) {
+        return None;
+    }
+    let datums: Vec<&str> = table
+        .rows
+        .iter()
+        .filter(|row| {
+            row.state != State::Stated
+                && !given.contains_key(&row.id)
+                && row
+                    .kind
+                    .strip_prefix("datum.")
+                    .is_some_and(|letter| !letter.contains('.'))
+        })
+        .map(|row| row.id.as_str())
+        .collect();
+    if datums.is_empty() {
+        return None;
+    }
+    let letters: Vec<&str> = datums
+        .iter()
+        .filter_map(|d| d.strip_prefix("datum."))
+        .collect();
+    Some((
+        datums.iter().map(|d| d.to_string()).collect(),
+        format!("the datums it cites ({})", letters.join(", ")),
+    ))
+}
+
 fn prerequisite_guidance(table: &FeatureTable, given: &BTreeMap<String, Json>, id: &str) -> String {
     let general = table.row("part.general_tolerance").filter(|row| {
         given[id] == "general" && row.state != State::Stated && !given.contains_key(&row.id)
@@ -1466,7 +1765,13 @@ fn applied_pmi(
     table: FeatureTable,
 ) -> Result<Applied, Vec<Failure>> {
     let (list, nominals) = field_changes(list, &table, &analysis)?;
-    let (list, outcome) = validated(loaded, &list, &table, &analysis);
+    let (list, outcome) = validated(
+        loaded,
+        &list,
+        &table,
+        &analysis,
+        &nominals.keys().cloned().collect(),
+    );
     if !outcome.failures.is_empty() {
         return Err(outcome.failures);
     }
@@ -1486,13 +1791,19 @@ fn applied_pmi(
         given.insert(id.clone(), change.to.clone());
     }
     let choices_asked = choice_questions(&table, &analysis);
+    let dependent = dependent_questions(&list, &table, &analysis);
+    let mut no_suggestion: Vec<String> = Vec::new();
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
-        if let Some(s) = suggestion {
-            given.insert(id.clone(), s);
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
+        match suggestion {
+            Some(s) => {
+                given.insert(id.clone(), s);
+            }
+            None => no_suggestion.push(no_suggestion_line(id)),
         }
     }
     // A choice with no table row (how holes are located) writes nothing of its own: it is
@@ -1517,7 +1828,9 @@ fn applied_pmi(
     // A value that writes nothing ("none"; "general", a hole left to the general tolerance)
     // is a decision, stored as given.
     given.retain(|id, value| {
-        let nothing = crate::feature_table::leaves_nothing(value);
+        // A hole's location left to the general tolerance writes no ± of its own: decided.
+        let nothing = crate::feature_table::leaves_nothing(value)
+            || crate::feature_table::is_general_location(id, value);
         if nothing {
             let stored = if crate::feature_table::is_none_value(value) {
                 none_answer(&table, id)
@@ -1543,6 +1856,7 @@ fn applied_pmi(
         && list.items.remove_ids.is_empty()
     {
         let mut lines = super::Lines::default();
+        lines.not_written.extend(no_suggestion);
         if let Some(note) = analysis["resume_warning"].as_str() {
             lines.warnings.push(note.to_string());
         }
@@ -1965,11 +2279,22 @@ fn applied_pmi(
                 planned.remove(id);
             }
         }
+        // The locations this list leaves general approve their dimensions, though they are
+        // decided rather than given.
+        let mut approving = choices.clone();
+        approving.extend(
+            stored
+                .iter()
+                .filter(|(id, _)| !list.clear.contains(*id))
+                .chain(none.iter())
+                .filter(|(id, value)| crate::feature_table::is_general_location(id, value))
+                .map(|(id, v)| (id.clone(), v.clone())),
+        );
         let (mut intent, general_approvals) = planned_intent(
             &analysis_clean,
             &table,
             &planned,
-            &choices,
+            &approving,
             !list.change.is_empty(),
         )
         .map_err(whole)?;
@@ -1999,7 +2324,7 @@ fn applied_pmi(
                 }
             }
         }
-        let failing: Vec<Failure> = given
+        let unwritten_ids: Vec<&String> = given
             .keys()
             .filter(|id| {
                 let written = general_approvals.contains(*id) || intent
@@ -2031,24 +2356,36 @@ fn applied_pmi(
                     && given[*id] == "general";
                 !(written || deferred_diameter || lines.datum_sizes.contains(*id))
             })
-            .map(|id| {
-                let section = if list.change.contains_key(id) {
-                    "change"
-                } else if list.fill.contains_key(id) {
-                    "fill"
-                } else {
-                    "accept_suggestions"
-                };
-                let why = prerequisite_guidance(&table, &given, id);
-                entry_failure(
-                    edits::key(section, id),
-                    format!(
-                        "{id} with {} writes no requirement on this part as it is{why}",
-                        given[id]
-                    ),
-                )
-            })
             .collect();
+        let mut failing: Vec<Failure> = Vec::new();
+        for id in unwritten_ids {
+            let section = if list.change.contains_key(id) {
+                "change"
+            } else if list.fill.contains_key(id) {
+                "fill"
+            } else {
+                "accept_suggestions"
+            };
+            // An answer that only waits on another answer is not an error: the rest saves,
+            // this one stays open and is reported.
+            if let Some((waits_for, what)) = waits_for(&table, &given, id) {
+                lines.waiting.push(super::Waiting {
+                    entry: edits::key(section, id),
+                    id: id.clone(),
+                    message: format!("{id}: waits for {what}"),
+                    waits_for,
+                });
+                continue;
+            }
+            let why = prerequisite_guidance(&table, &given, id);
+            failing.push(entry_failure(
+                edits::key(section, id),
+                format!(
+                    "{id} with {} writes no requirement on this part as it is{why}",
+                    given[id]
+                ),
+            ));
+        }
         if !failing.is_empty() {
             return Err(failing);
         }
@@ -2108,8 +2445,10 @@ fn applied_pmi(
         )
         .map_err(|e| whole(e.to_string()))?;
         let datum_sizes = std::mem::take(&mut lines.datum_sizes);
+        let waiting = std::mem::take(&mut lines.waiting);
         lines = planned;
         lines.datum_sizes.extend(datum_sizes);
+        lines.waiting = waiting;
         keep_untouched(&mut pmi, before, &changed_items, &nominals)
             .map_err(|e| whole(e.to_string()))?;
         // A change replaces its row's own items: it never adds a location dimension beside
@@ -2158,8 +2497,10 @@ fn applied_pmi(
             }
         }
         lines.not_written.extend(held);
+        lines.not_written.extend(no_suggestion);
         let approved: Map<_, _> = given
             .iter()
+            .filter(|(id, _)| !lines.waiting.iter().any(|w| &w.id == *id))
             .map(|(id, value)| (id.clone(), value.clone()))
             .collect();
         for id in super::unwritten_approvals(
@@ -2369,6 +2710,7 @@ fn report(
         output: loaded.path.clone(),
         written: lines.written,
         not_written: lines.not_written,
+        waiting: lines.waiting,
         warnings: lines.warnings,
         geometry_carrier_exemptions: kernel.geometry_carrier_exemptions,
         presentation_warnings: kernel.presentation_warnings,
