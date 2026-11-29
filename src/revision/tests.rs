@@ -273,112 +273,71 @@ fn patterns_fold_only_as_quiddity_replaces_them() {
 
 #[test]
 fn chamfer_continuation_requires_carried_faces_matching_sizes_and_tangent_fillet_connections() {
-    let bevel = |id: &str, face, leg| {
+    // Which chamfers continue round new fillets (carried faces, the same sizes, smooth edges
+    // to the fillets) is quiddity's (`continuations`); the report says each continued chamfer
+    // once, its continuing chamfers absorbed.
+    let bevel = |id: &str, face| {
         feature(
             "chamfers",
             id,
-            json!({"leg1":leg,"leg2":leg,"angle":45.}),
+            json!({"leg1":1.,"leg2":1.,"angle":45.}),
             vec![face],
         )
     };
-    let old = bevel("chamfers:1", 1, 1.);
-    let anchor = bevel("chamfers:10", 10, 1.);
-    let corner1 = bevel("chamfers:11", 11, 1.);
-    let bridge = bevel("chamfers:12", 12, 1.);
-    let corner2 = bevel("chamfers:13", 13, 1.);
-    let separate = bevel("chamfers:30", 30, 1.);
-    let resized = bevel("chamfers:31", 31, 2.);
-    let sharp_join = bevel("chamfers:32", 32, 1.);
-    let fillet = feature("fillets", "fillets:20", json!({"radius":5.}), vec![20]);
-    let new = vec![
-        anchor, corner1, bridge, corner2, separate, resized, sharp_join, fillet,
+    let old = bevel("chamfers:1", 1);
+    let new = [
+        bevel("chamfers:11", 11),
+        bevel("chamfers:12", 12),
+        bevel("chamfers:30", 30),
     ];
     let mut corr = report().correspondence.unwrap();
-    // quiddity's correspondence records are non-exhaustive: build them as stored.
-    corr.faces.push(
-        serde_json::from_value(json!({"old": 1, "class": Class::Carried, "new": 10})).unwrap(),
-    );
-    let face = |index, ns: &[(usize, &str)]| -> qc::FaceFingerprint {
+    corr.continuations = vec![
         serde_json::from_value(json!({
-            "index": index,
-            "surface": "plane",
-            "parameters": {},
-            "axis": null,
-            "support": null,
-            "area": null,
-            "centroid": [0., 0., 0.],
-            "normal": null,
-            "adjacency": [],
-            "neighbours": ns,
+            "old": "chamfers/0",
+            "anchor": "chamfers/1",
+            "extensions": ["chamfers/2", "chamfers/3"],
         }))
-        .unwrap()
-    };
-    let mut prints = {
-        let mut prints = qc::Fingerprints::new(1000.);
-        prints.fingerprint_version = String::new();
-        prints.features = vec![];
-        prints.faces = vec![
-            face(10, &[(11, "smooth"), (31, "smooth"), (32, "convex")]),
-            face(11, &[(10, "smooth"), (12, "smooth"), (20, "convex")]),
-            face(12, &[(11, "smooth"), (13, "smooth")]),
-            face(13, &[(12, "smooth"), (20, "convex")]),
-            face(30, &[(20, "convex")]),
-            face(31, &[(10, "smooth"), (20, "convex")]),
-            face(32, &[(10, "convex"), (20, "convex")]),
-        ];
-        prints
-    };
-    let original: Vec<_> = new.iter().skip(1).map(|f| change(f, "new")).collect();
+        .unwrap(),
+    ];
+    let old_records = BTreeMap::from([("chamfers/0".to_string(), "chamfers:1".to_string())]);
+    let new_records: BTreeMap<_, _> = [
+        ("chamfers/1", "chamfers:10"),
+        ("chamfers/2", "chamfers:11"),
+        ("chamfers/3", "chamfers:12"),
+        ("chamfers/4", "chamfers:30"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    let original: Vec<_> = new.iter().map(|f| change(f, "new")).collect();
     let mut changes = original.clone();
-    continue_chamfers(
-        &mut changes,
-        std::slice::from_ref(&old),
-        &new,
-        &corr,
-        &prints,
-    );
+    continue_chamfers(&mut changes, &corr, [&old_records, &new_records]);
     let carried: Vec<_> = changes.iter().filter(|c| c.class == "continued").collect();
     assert_eq!(carried.len(), 1);
     assert_eq!(carried[0].old.as_deref(), Some("chamfers:1"));
     assert_eq!(
         carried[0].candidates,
-        ["chamfers:10", "chamfers:11", "chamfers:12", "chamfers:13"]
-    );
-    for id in ["chamfers:30", "chamfers:31", "chamfers:32"] {
-        assert!(
-            changes
-                .iter()
-                .any(|c| c.class == "new" && c.new.as_deref() == Some(id)),
-            "{id}"
-        );
-    }
-    // Mere proximity to old chamfers, without fillet borders, is not continuation.
-    let with_fillet_borders = prints.clone();
-    for f in &mut prints.faces {
-        f.neighbours.retain(|(i, _)| *i != 20);
-    }
-    let mut changes = original.clone();
-    continue_chamfers(
-        &mut changes,
-        std::slice::from_ref(&old),
-        &new,
-        &corr,
-        &prints,
+        ["chamfers:10", "chamfers:11", "chamfers:12"]
     );
     assert_eq!(
         changes
             .iter()
-            .filter(|c| c.class == "new" && c.family == "chamfers")
-            .count(),
-        6
+            .filter(|c| c.class == "new")
+            .map(|c| c.new.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["chamfers:30"]
     );
+    // A bevel the report already has as changed is never turned into a continuation.
+    let mut changes = original.clone();
+    changes.push(change(&old, "orphaned"));
+    continue_chamfers(&mut changes, &corr, [&old_records, &new_records]);
     assert!(changes.iter().all(|c| c.class != "continued"));
-    // No definite old-to-new face correspondence means no claim about continuation.
-    prints = with_fillet_borders;
-    corr.faces[0].class = Class::Ambiguous;
-    let mut changes = original;
-    continue_chamfers(&mut changes, &[old], &new, &corr, &prints);
-    assert!(changes.iter().all(|c| c.class != "continued"));
+    // Nothing continues without quiddity's continuation.
+    corr.continuations.clear();
+    let mut changes = original.clone();
+    continue_chamfers(&mut changes, &corr, [&old_records, &new_records]);
+    assert_eq!(changes.len(), original.len());
+    assert!(changes.iter().all(|c| c.class == "new"));
 }
 
 #[test]

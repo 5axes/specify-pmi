@@ -938,129 +938,48 @@ fn fold(
     });
 }
 
-/// A tangent chain of unchanged bevels can grow round new fillets. Count its old
-/// chamfers, not the extra faces. Require a carried face as the anchor, equal bevel
-/// sizes, and each extra face to touch a new fillet or bridge two such faces.
+/// A chamfer that now runs round new fillets is one change, its old chamfer continued, not its
+/// extra faces as new chamfers. Which old chamfers carry on, and which new chamfers continue
+/// them, is quiddity's (`Correspondence::continuations`), by specify-pmi's IDs here (*records*:
+/// old and new, record ID to feature ID).
 fn continue_chamfers(
     changes: &mut Vec<FeatureChange>,
-    old: &[Feature],
-    new: &[Feature],
     corr: &Correspondence,
-    prints: &qc::Fingerprints,
+    records: [&BTreeMap<String, String>; 2],
 ) {
-    let added = |f: &Feature| {
-        changes
-            .iter()
-            .any(|c| c.class == "new" && c.new.as_ref() == Some(&f.id))
-    };
-    let fillets: BTreeSet<usize> = new
-        .iter()
-        .filter(|f| f.family == "fillets" && added(f))
-        .flat_map(|f| f.faces.iter().copied())
-        .collect();
-    if fillets.is_empty() {
-        return;
-    }
-    let neighbours: BTreeMap<_, _> = prints
-        .faces
-        .iter()
-        .map(|f| (f.index, &f.neighbours))
-        .collect();
-    let touches_fillet = |i: &usize| {
-        neighbours
-            .get(i)
-            .is_some_and(|ns| ns.iter().any(|(j, _)| fillets.contains(j)))
-    };
     let mut continued = Vec::new();
     let mut absorbed = BTreeSet::new();
-    for was in old.iter().filter(|f| f.family == "chamfers") {
+    for c in &corr.continuations {
+        let (Some(was), Some(anchor)) = (records[0].get(&c.old), records[1].get(&c.anchor)) else {
+            continue;
+        };
         // Never turn a resized, removed or ambiguously matched bevel into a continuation.
-        if changes.iter().any(|c| c.old.as_ref() == Some(&was.id)) {
+        if changes.iter().any(|x| x.old.as_ref() == Some(was)) {
             continue;
         }
-        let mapped: Option<Vec<usize>> = was
-            .faces
+        let extensions: Vec<String> = c
+            .extensions
             .iter()
-            .map(|i| {
-                corr.faces
+            .filter_map(|id| records[1].get(id))
+            .filter(|id| {
+                changes
                     .iter()
-                    .find(|e| e.old == *i && matches!(e.class, Class::Carried | Class::Adapted))
-                    .and_then(|e| e.new)
+                    .any(|x| x.class == "new" && x.new.as_ref() == Some(*id))
             })
-            .collect();
-        let Some(mapped) = mapped.filter(|fs| !fs.is_empty()) else {
-            continue;
-        };
-        let same_sizes = |f: &&Feature| {
-            ["leg1", "leg2", "angle"].iter().all(|key| {
-                match (
-                    was.record.get(*key).and_then(Value::as_f64),
-                    f.record.get(*key).and_then(Value::as_f64),
-                ) {
-                    (Some(a), Some(b)) => (a - b).abs() <= 0.01,
-                    _ => false,
-                }
-            })
-        };
-        let bevels: Vec<_> = new
-            .iter()
-            .filter(|f| f.family == "chamfers")
-            .filter(same_sizes)
-            .collect();
-        let Some(anchor) = bevels
-            .iter()
-            .find(|f| mapped.iter().all(|i| f.faces.contains(i)))
-        else {
-            continue;
-        };
-        let allowed: BTreeSet<_> = bevels
-            .iter()
-            .flat_map(|f| f.faces.iter().copied())
-            .collect();
-        let mut reached: BTreeSet<_> = mapped.into_iter().collect();
-        let mut pending: Vec<_> = reached.iter().copied().collect();
-        while let Some(i) = pending.pop() {
-            if let Some(ns) = neighbours.get(&i) {
-                for (j, arc) in *ns {
-                    if arc == "smooth" && allowed.contains(j) && reached.insert(*j) {
-                        pending.push(*j);
-                    }
-                }
-            }
-        }
-        let extensions: Vec<_> = bevels
-            .iter()
-            .filter(|f| {
-                added(f)
-                    && !f.faces.is_empty()
-                    && f.faces.iter().all(|i| {
-                        reached.contains(i)
-                            && (touches_fillet(i)
-                                || neighbours.get(i).is_some_and(|ns| {
-                                    ns.iter()
-                                        .filter(|(j, arc)| {
-                                            arc == "smooth"
-                                                && reached.contains(j)
-                                                && touches_fillet(j)
-                                        })
-                                        .count()
-                                        >= 2
-                                }))
-                    })
-            })
+            .cloned()
             .collect();
         if extensions.is_empty() {
             continue;
         }
-        let candidates: Vec<_> = std::iter::once(anchor.id.clone())
-            .chain(extensions.iter().map(|f| f.id.clone()))
+        let candidates: Vec<_> = std::iter::once(anchor.clone())
+            .chain(extensions.iter().cloned())
             .collect();
-        absorbed.extend(extensions.iter().map(|f| f.id.clone()));
+        absorbed.extend(extensions);
         continued.push(FeatureChange {
             class: "continued".into(),
             family: "chamfers".into(),
-            old: Some(was.id.clone()),
-            new: Some(anchor.id.clone()),
+            old: Some(was.clone()),
+            new: Some(anchor.clone()),
             candidates,
             changes: BTreeMap::new(),
             what: "chamfer".into(),
@@ -1510,18 +1429,13 @@ pub fn diff_with_options(
         &mut feature_changes,
         &old_features,
         &new_features,
-        &old.part,
+        &qc::end_chamfer_trims(&old.part, &new.part, &new_q.fingerprints, &corr),
+        &new_records,
         &new.part,
         &corr,
     );
 
-    continue_chamfers(
-        &mut feature_changes,
-        &old_features,
-        &new_features,
-        &corr,
-        &new_q.fingerprints,
-    );
+    continue_chamfers(&mut feature_changes, &corr, [&old_records, &new_records]);
 
     // An ambiguous feature's candidates in its own place on the new part.
     for f in feature_changes
