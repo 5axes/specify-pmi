@@ -428,7 +428,13 @@ fn planned_states(
     let Ok((planned, _)) = super::part_pmi(loaded, &intent, before, Mode::Add, &[]) else {
         return Vec::new();
     };
+    // The datums kept above are the file's own, so always stated the same: only what the
+    // answer plans is judged (a datum moved to another face, or a hole function that plans
+    // nothing here, is not the file's own for them).
     crate::characteristics::against(&planned, before, prov, &source.doc)
+        .into_iter()
+        .filter(|(what, _)| !what.starts_with("datum "))
+        .collect()
 }
 
 /// A fill or change on a stated feature-and-kind whose value is the file's own, or is written

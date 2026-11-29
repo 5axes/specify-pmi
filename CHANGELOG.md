@@ -6,6 +6,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A datum moved to another face, or a hole function changed to another kind, is written**: on a file Specify wrote, a
+  `change` of `datum.A` (or B, C) to another face, or of a tapped hole's `hole.function` to a fit, was taken out of the
+  edit list as unchanged, so Save wrote nothing and said nothing. The check that a change restates the row judged the
+  file's own datums, which the planner keeps and which always match, so an answer that planned nothing else read as the
+  file's own. Only what the answer plans is now judged; a datum is the same only when its faces are the file's (as a
+  set). A fill of another face over a stated datum is no longer taken as unchanged either.
+
 - **`useSpecifyHost({ scene: true })` builds the 3D view's `drawn`**: the hook returns `drawn` and `sceneSemantic` (also in
   `reviewProps`), the PMI the local app draws: the engine's exact scene of the host's answers and the part's held edits,
   Specify's un-asked defaults as "Suggested by Specify", laid out on the annotation planes, rebuilt when the answers or held
