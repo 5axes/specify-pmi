@@ -1137,13 +1137,17 @@ pub(crate) fn allocate(
     entries
         .retain(|e| !carried_numbers.contains(&e.number) || allocations.contains(&Some(e.number)));
     for (item, number) in new.iter().zip(allocations) {
-        if let Some(number) = number
-            && !entries.iter().any(|e| e.number == number)
-        {
-            entries.push(Entry {
+        let Some(number) = number else {
+            continue;
+        };
+        // A number matched by support (an old General row now a planner row, its role
+        // gaining `|planner:`) records the key it is written under now.
+        match entries.iter_mut().find(|e| e.number == number) {
+            Some(entry) => entry.key = item.key.clone(),
+            None => entries.push(Entry {
                 key: item.key.clone(),
                 number,
-            });
+            }),
         }
     }
     if old.high_water > 0 {
