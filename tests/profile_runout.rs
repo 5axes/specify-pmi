@@ -7,7 +7,9 @@ mod common;
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
-use specify_pmi::rules::{Error, Faces, Question, apply_with_defaults, default_datums, questions};
+use specify_pmi::rules::{
+    DatumCandidates, Error, Faces, Question, apply_with_defaults, default_datums, questions,
+};
 
 fn analysis(case: &str) -> Value {
     common::case(case)
@@ -39,7 +41,8 @@ fn turned_diameters_offer_runout_about_the_part_axis_but_not_the_axis_itself() {
         .unwrap()
         .iter()
         .any(|f| f["family"] == "turned_steps");
-    let (a, _, _) = default_datums(&faces, turned).unwrap();
+    let candidates = DatumCandidates::from_analysis(&pin).unwrap();
+    let (a, _, _) = default_datums(&candidates, &faces, turned).unwrap();
     let axis: HashSet<i64> = a.into_iter().collect();
     let asked = runouts(&pin, &Map::new());
     assert!(!asked.is_empty());

@@ -95,36 +95,18 @@ fn real_turned_analyses_choose_an_axis_and_perpendicular_face() {
     check(&captured("gramel/GRM-05_depth_lock_bolt"), &[0], &[2], None);
 }
 
+// Whether a part is turned (one principal axis, dominating the lateral planes) is quiddity's
+// (`datums::candidates`, `turned`); without it the datums are planes.
 #[test]
 fn turned_detection_rejects_different_principal_axes_and_prismatic_bodies() {
-    let a = captured("gramel/string_post");
-    for alteration in ["offset", "direction", "block", "no_steps"] {
-        let mut a = a.clone();
-        if alteration == "no_steps" {
-            a["features"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|f| f["family"] != "turned_steps");
-        } else {
-            for f in a["faces"].as_array_mut().unwrap() {
-                if f["id"] == 9 && alteration == "offset" {
-                    f["origin"] = json!([1, 0, 0]);
-                }
-                if f["id"] == 9 && alteration == "direction" {
-                    f["direction"] = json!([1, 0, 0]);
-                }
-                if f["id"] == 11 && alteration == "block" {
-                    f["area"] = json!(10000);
-                }
-            }
-        }
-        let ctx = Ctx::new(&a).unwrap();
-        assert_eq!(
-            datum_kind(&ctx.default_datums().unwrap().0, &ctx.faces).unwrap(),
-            DatumKind::Plane,
-            "{alteration}"
-        );
-    }
+    let mut a = captured("gramel/string_post");
+    assert!(!a["datum_candidates"]["turned"].is_null());
+    a["datum_candidates"]["turned"] = Value::Null;
+    let ctx = Ctx::new(&a).unwrap();
+    assert_eq!(
+        datum_kind(&ctx.default_datums().unwrap().0, &ctx.faces).unwrap(),
+        DatumKind::Plane
+    );
 }
 
 #[test]
@@ -275,16 +257,23 @@ fn an_axial_hole_needs_no_shoulder_but_removing_a_still_leaves_holes_unlocated()
     }
 }
 
+// Which split faces make one seat and the seats' total-area order are quiddity's
+// (`datums::candidates`); Specify takes the first seat whole, and A needs no plane.
 #[test]
 fn cylinder_ties_use_total_seat_area_and_a_needs_no_plane() {
-    use specify_pmi::rules::{Faces, default_datums};
+    use specify_pmi::rules::{DatumCandidates, Faces, default_datums};
     let faces = Faces::from_values(&[
         json!({"id": 0, "kind": "cylinder", "direction": [0,0,1], "origin": [0,0,0], "radius": 5, "area": 10}),
         json!({"id": 1, "kind": "cylinder", "direction": [0,0,-1], "origin": [0,0,5], "radius": 5, "area": 10}),
         json!({"id": 2, "kind": "cylinder", "direction": [0,0,1], "origin": [20,0,0], "radius": 5, "area": 15}),
     ]).unwrap();
+    let candidates: DatumCandidates = serde_json::from_value(json!({"axes": [
+        {"faces": [0, 1], "direction": [0, 0, 1]},
+        {"faces": [2], "direction": [0, 0, 1]}
+    ]}))
+    .unwrap();
     assert_eq!(
-        default_datums(&faces, true).unwrap(),
+        default_datums(&candidates, &faces, true).unwrap(),
         (vec![0, 1], vec![], vec![])
     );
 }
@@ -509,16 +498,27 @@ fn interrupted_shaft_uses_main_axis_and_end_seat_instead_of_window_walls() {
         }
     }
     assert_eq!(Ctx::new(&a).unwrap().default_datums().unwrap().1, [7, 11]);
-    // If the only perpendicular face is a window end it can be used as a fallback.
-    // Retain lateral faces and all feature references, changing unused axial planes to
-    // unresolved surfaces to exercise the rule independently of recognition changes.
-    for f in a["faces"].as_array_mut().unwrap() {
-        if [3, 7, 9, 11, 13, 16].iter().any(|id| f["id"] == *id) {
-            f["kind"] = json!("other");
-        }
-    }
+    // If the only perpendicular face is a window end it can be used as a fallback. Leave
+    // quiddity's candidates without the other axial planes, to exercise the rule
+    // independently of recognition changes.
+    let planes = a["datum_candidates"]["planes"].as_array().unwrap().clone();
+    let without = |kept: &[i64]| -> Value {
+        Value::Array(
+            planes
+                .iter()
+                .filter(|g| {
+                    g["faces"].as_array().unwrap().iter().all(|f| {
+                        let f = f.as_i64().unwrap();
+                        kept.contains(&f) || ![3, 7, 9, 11, 13, 16].contains(&f)
+                    })
+                })
+                .cloned()
+                .collect(),
+        )
+    };
+    a["datum_candidates"]["planes"] = without(&[]);
     assert_eq!(Ctx::new(&a).unwrap().default_datums().unwrap().1, [5]);
     // Two recess walls alone do not identify a unique locating seat.
-    a["faces"][3]["kind"] = json!("plane");
+    a["datum_candidates"]["planes"] = without(&[3]);
     assert!(Ctx::new(&a).unwrap().default_datums().unwrap().1.is_empty());
 }

@@ -31,7 +31,7 @@ pub mod records;
 mod turned;
 
 pub use datums::{Control, datum_control, datum_kind, default_datums};
-pub use records::{Datum, DatumKind, Datums, Face, Faces};
+pub use records::{Datum, DatumCandidates, DatumKind, Datums, Face, Faces};
 pub use turned::RUNOUTS;
 
 pub(crate) use holes::bores_of;
@@ -834,7 +834,7 @@ fn every_question(
         // median line in a cylindrical zone coaxial with A. The shoulder does not
         // constrain that zone; keep B for axial dimensions and other features.
         if datums::datum_of(&bores, &datums).is_none()
-            && datums::turned_axis(ctx, answers)?.is_some()
+            && datums::turned_seat(ctx, answers)?.is_some()
             && datums::axis_locates(&bores, &datums, &ctx.faces)?
         {
             return Ok(vec!["A".to_string()]);
@@ -1017,7 +1017,7 @@ fn every_question(
         out.push(q);
     }
     // Add fillet rows here when quiddity #341 supplies radius groups.
-    out.into_iter().map(|q| reviewed(q, &ctx.faces)).collect()
+    out.into_iter().map(|q| reviewed(q, ctx)).collect()
 }
 
 /// The material, general tolerance and notes questions of a machined part.
@@ -1179,7 +1179,8 @@ fn same<'i, T, K: PartialEq>(items: &'i [T], keys: &[K]) -> Vec<Vec<&'i T>> {
 }
 
 /// `_reviewed`: the question with its attention level; the policy for all questions is here.
-fn reviewed(mut q: Question, faces: &Faces) -> Result<Question> {
+fn reviewed(mut q: Question, ctx: &Ctx<'_>) -> Result<Question> {
+    let faces = &ctx.faces;
     // The BOM's questions are optional and have no default by design (their proposals are
     // suggestions), so their own attention stands (`bom::questions`).
     if q.id.starts_with("bom.") {
@@ -1224,7 +1225,7 @@ fn reviewed(mut q: Question, faces: &Faces) -> Result<Question> {
             .iter()
             .any(|&i| faces.get(i).is_some_and(|f| f.is_cylinder()))
     {
-        let doubt = datums::datum_a_doubt(faces)?;
+        let doubt = datums::datum_a_doubt(&ctx.candidates);
         if !doubt.is_empty() {
             q.attention = "check";
             q.reason = doubt;

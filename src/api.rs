@@ -293,6 +293,17 @@ pub(crate) fn analyse_recognised(
     analyse_with(loaded, None, None, Some(recognition)).map(|(analysis, _)| analysis)
 }
 
+/// quiddity's datum candidates of `loaded` (`quiddity::datums::candidates`), as the analysis
+/// carries them (`datum_candidates`): the facts the rules choose default datums from. With
+/// `recognition`, from that recognition of the part; else from the part's own.
+pub fn datum_candidates(
+    loaded: &LoadedPart,
+    recognition: Option<&quiddity::correspondence::Recognition>,
+) -> serde_json::Result<Value> {
+    let recognition = recognition.unwrap_or_else(|| loaded.recognition());
+    serde_json::to_value(quiddity::datums::candidates(&loaded.part, recognition))
+}
+
 /// The analysis of `loaded`, with every part of its file (`assembly`) for a part of an
 /// assembly and its file's part definitions (`definitions`) when they are already read. The
 /// file is parsed as Part 21 once, for its stored answers and its PMI.
@@ -335,6 +346,10 @@ fn analyse_with(
         warnings = refusals;
     }
     analysis.insert("faces".into(), faces);
+    analysis.insert(
+        "datum_candidates".into(),
+        datum_candidates(loaded, recognition).map_err(|e| refused(&e))?,
+    );
     let mut described = serde_json::to_value(&features).map_err(|e| refused(&e))?;
     for (value, feature) in described
         .as_array_mut()

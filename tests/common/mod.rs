@@ -262,7 +262,36 @@ impl Case {
     /// has it. A recorded failure is an artifact too (`is_error`).
     pub fn artifact(&self, name: &str) -> Option<Value> {
         let path = self.dir.join(format!("{name}.json.gz"));
-        path.is_file().then(|| read_json_gz(&path))
+        let mut value = path.is_file().then(|| read_json_gz(&path))?;
+        if name == "analysis"
+            && value.get("faces").is_some()
+            && value.get("datum_candidates").is_none()
+            && let Some(candidates) = self.datum_candidates()
+        {
+            value["datum_candidates"] = candidates;
+        }
+        Some(value)
+    }
+
+    /// quiddity's datum candidates of the case's input, live: the captured 0.2.x analyses
+    /// predate them, and the rules choose default datums from them. None when the input is a
+    /// corpus file this run does not have. Made once per case and process.
+    fn datum_candidates(&self) -> Option<Value> {
+        static MADE: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
+        let made = MADE.get_or_init(Default::default);
+        if let Some(found) = made.lock().unwrap().get(&self.name) {
+            return found.clone();
+        }
+        let found = self.input().map(|input| {
+            let loaded = specify_pmi::part::load(&input, self.part())
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            specify_pmi::api::datum_candidates(&loaded, None)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name))
+        });
+        made.lock()
+            .unwrap()
+            .insert(self.name.clone(), found.clone());
+        found
     }
 
     /// The STEP specify-core 0.2.x wrote (`written.step.gz`, synthetic and NIST cases),

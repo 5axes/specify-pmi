@@ -164,6 +164,7 @@ fn a_part_is_analysed_as_before_from_one_read() {
     // #216 adds the pin hole's floor: holes:3.5 owns [3,5]; raw planner evidence also grows; written carriers stay bore-only.
     // quiddity 0.7.0 adds the planner input's curved `ends`, each depth's `start` faces and the
     // pin's step-level shoulder (plane 2).
+    // Row 2.5 adds quiddity's datum candidates (`datum_candidates`) to both.
     let base: Value = serde_json::from_str(
         &std::fs::read_to_string(
             common::fixtures()

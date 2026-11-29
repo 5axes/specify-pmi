@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 use crate::choices::{GENERAL, code};
 use crate::extras;
 use crate::pyfmt::{g, signed_g};
-use crate::rules::datums::{axis_locates, chosen_datums, classify, coaxial, parallel, turned_axis};
+use crate::rules::datums::{axis_locates, chosen_datums, classify, coaxial, parallel, turned_seat};
 use crate::rules::{self, Ctx, DatumKind, Error, LOCATING, Result, object, str_of, truthy};
 
 /// The problems with `answers` (defaults standing in for the rest) on `analysis`, each
@@ -124,7 +124,7 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
         datum_faces.extend(face_ids(d.get("faces")));
     }
     let datums = chosen_datums(&ctx, &merged, &qs)?;
-    let turned = turned_axis(&ctx, &merged)?.is_some();
+    let turned = turned_seat(&ctx, &merged)?.is_some();
     for q in &qs {
         if !q.id.starts_with("hole.function:") || !by_position {
             continue;

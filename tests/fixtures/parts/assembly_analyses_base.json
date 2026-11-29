@@ -250,6 +250,240 @@
     "radius": 3.3
    }
   ],
+  "datum_candidates": {
+   "turned": null,
+   "axes": [
+    {
+     "faces": [
+      6
+     ],
+     "diameter": 6.6,
+     "area": 207.34511513692635,
+     "origin": [
+      -30.0,
+      -15.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      7
+     ],
+     "diameter": 6.6,
+     "area": 207.34511513692635,
+     "origin": [
+      0.0,
+      -15.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      8
+     ],
+     "diameter": 6.6,
+     "area": 207.34511513692635,
+     "origin": [
+      30.0,
+      -15.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      9
+     ],
+     "diameter": 6.6,
+     "area": 207.34511513692635,
+     "origin": [
+      -30.0,
+      15.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      10
+     ],
+     "diameter": 6.6,
+     "area": 207.34511513692635,
+     "origin": [
+      0.0,
+      15.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      12
+     ],
+     "diameter": 6.6,
+     "area": 207.34511513692635,
+     "origin": [
+      30.0,
+      15.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      11
+     ],
+     "diameter": 4.2,
+     "area": 131.94689145077135,
+     "origin": [
+      45.0,
+      0.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    }
+   ],
+   "planes": [
+    {
+     "faces": [
+      2
+     ],
+     "normal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "offset": 5.0,
+     "area": 5780.87391241211,
+     "face_areas": [
+      5780.87391241211
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      4
+     ],
+     "normal": [
+      -0.0,
+      -0.0,
+      -1.0
+     ],
+     "offset": 5.0,
+     "area": 5780.87391241211,
+     "face_areas": [
+      5780.87391241211
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      1
+     ],
+     "normal": [
+      -0.0,
+      -1.0,
+      -0.0
+     ],
+     "offset": 30.0,
+     "area": 999.9999999999999,
+     "face_areas": [
+      999.9999999999999
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      3
+     ],
+     "normal": [
+      0.0,
+      1.0,
+      0.0
+     ],
+     "offset": 30.0,
+     "area": 999.9999999999999,
+     "face_areas": [
+      999.9999999999999
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      0
+     ],
+     "normal": [
+      -1.0,
+      -0.0,
+      0.0
+     ],
+     "offset": 50.0,
+     "area": 600.0,
+     "face_areas": [
+      600.0
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      5
+     ],
+     "normal": [
+      1.0,
+      0.0,
+      -0.0
+     ],
+     "offset": 50.0,
+     "area": 600.0,
+     "face_areas": [
+      600.0
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    }
+   ]
+  },
   "features": [
    {
     "id": "holes:6",
@@ -1062,6 +1296,153 @@
     }
    }
   ],
+  "datum_candidates": {
+   "turned": {
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "direction": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "seats": [
+     0,
+     1
+    ]
+   },
+   "axes": [
+    {
+     "faces": [
+      0
+     ],
+     "diameter": 10.0,
+     "area": 628.3185307179587,
+     "origin": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      4
+     ],
+     "diameter": 6.0,
+     "area": 226.1946710584651,
+     "origin": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    },
+    {
+     "faces": [
+      3
+     ],
+     "diameter": 4.2,
+     "area": 105.55751316061708,
+     "origin": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "direction": [
+      0.0,
+      0.0,
+      1.0
+     ]
+    }
+   ],
+   "planes": [
+    {
+     "faces": [
+      1
+     ],
+     "normal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "offset": 32.0,
+     "area": 64.68539273741384,
+     "face_areas": [
+      64.68539273741384
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      2
+     ],
+     "normal": [
+      -0.0,
+      -0.0,
+      -1.0
+     ],
+     "offset": -12.0,
+     "area": 50.2654824574367,
+     "face_areas": [
+      50.2654824574367
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      6
+     ],
+     "normal": [
+      -0.0,
+      -0.0,
+      -1.0
+     ],
+     "offset": -0.0,
+     "area": 28.274333882308138,
+     "face_areas": [
+      28.274333882308138
+     ],
+     "recess": false,
+     "recess_faces": [],
+     "at_open_end": []
+    },
+    {
+     "faces": [
+      5
+     ],
+     "normal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "offset": 24.0,
+     "area": 13.854423602330991,
+     "face_areas": [
+      13.854423602330991
+     ],
+     "recess": true,
+     "recess_faces": [
+      5
+     ],
+     "at_open_end": []
+    }
+   ]
+  },
   "features": [
    {
     "id": "holes:3.5",

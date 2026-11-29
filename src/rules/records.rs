@@ -374,11 +374,78 @@ pub struct Ctx<'a> {
     pub stated: Option<&'a Map<String, Value>>,
     /// Suggested answers from the assembly (`analysis["mates"]`).
     pub mates: Option<&'a Map<String, Value>>,
+    /// quiddity's datum candidates (`analysis["datum_candidates"]`).
+    pub candidates: DatumCandidates,
     default_datums: OnceCell<Result<DefaultDatums>>,
 }
 
 /// The default datum faces: A, B and C (`_default_datums`).
 pub type DefaultDatums = (Vec<i64>, Vec<i64>, Vec<i64>);
+
+/// quiddity's datum candidates (`quiddity::datums::candidates`, the analysis's
+/// `datum_candidates`): the facts the default datums are chosen from. An analysis without them
+/// (from before they were reported) has none, and so proposes no default datums.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct DatumCandidates {
+    /// Present when quiddity finds the part turned.
+    #[serde(default)]
+    pub turned: Option<TurnedCandidate>,
+    /// Every coaxial group of one diameter, largest total area first.
+    #[serde(default)]
+    pub axes: Vec<AxisCandidate>,
+    /// Every coplanar group, largest total area first.
+    #[serde(default)]
+    pub planes: Vec<PlaneCandidate>,
+}
+
+/// A turned part's principal axis: its seats, indexes into [`DatumCandidates::axes`].
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct TurnedCandidate {
+    #[serde(default)]
+    pub seats: Vec<usize>,
+}
+
+/// One hole, boss or turned seat: its coaxial faces of one diameter.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct AxisCandidate {
+    pub faces: Vec<i64>,
+    pub direction: [f64; 3],
+}
+
+/// Coplanar flat faces facing one way at one level, with their recess facts.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct PlaneCandidate {
+    pub faces: Vec<i64>,
+    /// Each face's area, in the order of `faces`.
+    pub face_areas: Vec<f64>,
+    pub normal: [f64; 3],
+    pub area: f64,
+    /// Floors, walls, closed end walls and flat hole bottoms.
+    #[serde(default)]
+    pub recess_faces: Vec<i64>,
+    /// Faces a slot or channel opens through, on its end plane.
+    #[serde(default)]
+    pub at_open_end: Vec<i64>,
+}
+
+impl DatumCandidates {
+    /// `analysis["datum_candidates"]`; none when the analysis has none.
+    pub fn from_analysis(analysis: &Value) -> Result<DatumCandidates> {
+        match analysis.get("datum_candidates") {
+            None | Some(Value::Null) => Ok(DatumCandidates::default()),
+            Some(value) => serde_json::from_value(value.clone()).map_err(|e| {
+                Error::Invalid(format!(
+                    "the analysis's 'datum_candidates' are unreadable: {e}"
+                ))
+            }),
+        }
+    }
+
+    /// The plane group holding `face`, if any.
+    pub fn plane_of(&self, face: i64) -> Option<&PlaneCandidate> {
+        self.planes.iter().find(|g| g.faces.contains(&face))
+    }
+}
 
 /// One entry of the file's PMI (`existing`), as far as the rules read it.
 struct Existing<'a> {
@@ -464,6 +531,7 @@ impl<'a> Ctx<'a> {
             in_file,
             stated,
             mates,
+            candidates: DatumCandidates::from_analysis(analysis)?,
             default_datums: OnceCell::new(),
         })
     }

@@ -162,7 +162,7 @@ specify-core's keys, key order and omission rules (`serde_json` with `preserve_o
 except where a hash is taken (resume fingerprint, `pyjson.rs`).
 
 - `Binding { source_sha256, face_count, loader_version: 2, part }`.
-- Analysis (`schema` 1): `{schema, binding, faces: [Face], features: [Feature], dimensioning, mates?,
+- Analysis (`schema` 1): `{schema, binding, faces: [Face], datum_candidates, features: [Feature], dimensioning, mates?,
   existing: [ExistingPmi], part: {material?, general_tolerance?, surface_finish?, coating?,
   heat_treatment?, edges?}, unmeasured_faces?: [{face, reason, detail}], resume?: {answers, dropped_answers?, unresolved?}, table: {rows, file_pmi, decided_none}}` (ExistingPmi adds `text`, `text_only?` and planner-named fields: answers.md, "What the file states, read back whole"). `Face { id, kind: plane|cylinder|cone|torus|
   other, area, centroid, direction?, origin?, radius?, contact? }`. `Feature { id, family, record
@@ -373,10 +373,12 @@ Axis/coordinate consumer audit (native and `crates/specify-pmi-wasm/src`):
   normals/origins. This avoids both legacy position snapping and sampled prismatic-section
   direction error. Unclaimed or ambiguous ends retain the published-record fallback;
   no plane is borrowed from another feature.
-- `rules::datums::recess_planes` uses those published end planes, including when reading
-  older analysis JSON without derived fields. Blind-hole floors use file `axis`, `location`
-  and scalar `depth`. Both letter and vector axes are accepted. End-plane comparisons allow
-  half the published 0.01-mm step plus the geometry floor (0.005001 mm).
+- Default datums choose from quiddity's datum candidates (`quiddity::datums::candidates`,
+  the analysis's `datum_candidates`): its axis and coplanar groups, the turned seats, and the
+  recess facts (`recess_faces`, `at_open_end`). Specify keeps the choice: A by the largest
+  single face or the resting face, B and C the largest square faces, a turned part's seat
+  that is not threaded or knurled, recess faces and slot end planes excluded as axial stops,
+  and the "nearly as large" doubt. An analysis without `datum_candidates` proposes none.
 - `features::hole_sets`, `rules::holes::hole_key`, `rules::records::Feature::vector`,
   `rules::holes` and `locations` accept letters and vectors for hole `axis`. Hole `location`
   is a file point; grouping and questions read scalar sizes/depths unchanged.
