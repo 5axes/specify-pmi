@@ -754,6 +754,19 @@ pub(super) fn applied_pmi(
         // A basic location the file states already, as part of a larger group (one
         // dimension to a pattern and this hole), is not stated again for one of its holes.
         let mut held = Vec::new();
+        // The position itself then names no datums to locate from: its location contract keeps
+        // only pitches (`crate::dimensioning`).
+        for r in &mut intent.requirements {
+            if r.get("kind").and_then(Json::as_str) == Some("position")
+                && r.get("question").and_then(Json::as_str).is_some_and(|id| {
+                    changed_items
+                        .get(id)
+                        .is_some_and(|items| items.iter().any(|(kind, _)| kind == "tolerances"))
+                })
+            {
+                r.insert("locations_stated".into(), Json::Bool(true));
+            }
+        }
         intent.requirements.retain(|r| {
             // A position-frame change leaves the file's locating dimensions alone.
             let implicit_position_basic = r.get("kind").and_then(Json::as_str) == Some("location")

@@ -106,6 +106,12 @@ pub(super) fn contracts(input: &Input, intent: &Intent) -> Vec<Answered> {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
+        // A position whose file already states its locations (a frame change in place)
+        // locates from no datums.
+        if r.get("locations_stated") == Some(&json!(true)) {
+            datums.entry(question).or_default();
+            continue;
+        }
         let mut reference = ids(r, "reference");
         reference.sort_unstable();
         let entry = datums.entry(question).or_default();
