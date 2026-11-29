@@ -926,46 +926,32 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
         });
     }
     let part = Part::new(faces, edges, vec![Solid::new((0..rings.len()).collect())]);
-    let mut input = crate::dimensioning::input(&part).unwrap();
+    let input = crate::dimensioning::input(&part).unwrap();
     let h = input
         .holes
-        .iter_mut()
+        .iter()
         .find(|h| (h.diameter - 10.).abs() < 1e-8)
         .unwrap();
-    // #169's published contract has equal diameter/depth quantities at both
-    // mouths. Preserve the actual geometry and exercise those two distinct roles.
-    use quiddity::dimensioning::{Kind, Required, Size, SizeKind, Tolerance};
-    h.details = vec![
-        Size::new("counterbore.diameter".into(), 26., SizeKind::Diameter),
-        Size::new("counterbore.depth".into(), 7., SizeKind::Length),
-        Size::new("outer_steps.0.diameter".into(), 26., SizeKind::Diameter),
-        Size::new("outer_steps.0.depth".into(), 7., SizeKind::Length),
-    ];
-    let h = h.clone();
-    let origin = input.frame.to_world(h.support.at);
-    let direction = haecceity::geom::sub(
-        input
-            .frame
-            .to_world(std::array::from_fn(|k| h.support.at[k] + h.direction[k])),
-        origin,
-    );
-    let expected = if direction[2] < 0. {
-        [[40., 33.], [0., 7.]]
-    } else {
-        [[0., 7.], [40., 33.]]
-    };
+    // #169: equal diameter/depth steps at both mouths. quiddity publishes each step's depth
+    // with its own stage and ends; each must stay on its own mouth's planes.
+    use quiddity::dimensioning::{Kind, Required, SizeKind, Tolerance};
+    let roles: Vec<_> = h
+        .details
+        .iter()
+        .filter(|s| s.role.ends_with(".depth") && (s.nominal - 7.).abs() < 1e-8)
+        .map(|s| s.role.clone())
+        .collect();
+    assert_eq!(roles.len(), 2, "{:?}", h.details);
     let mut all_faces = Vec::new();
-    for (i, role) in ["counterbore.depth", "outer_steps.0.depth"]
-        .into_iter()
-        .enumerate()
-    {
+    let mut spans = Vec::new();
+    for role in roles {
         let plan = crate::dimensioning::Planned {
             required: {
                 let mut required = Required::new(
                     format!("test:{role}"),
                     Kind::Size {
                         feature: h.support.feature.clone(),
-                        role: role.into(),
+                        role: role.clone(),
                         kind: SizeKind::Length,
                     },
                     7.,
@@ -973,17 +959,6 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
                     Tolerance::General,
                 );
                 required.covers = vec![h.support.feature.clone()];
-                // These hand-made sizes carry no start: each depth opens on its end face.
-                required.start = part
-                    .faces
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| {
-                        matches!(&f.surface, Surface::Plane { frame }
-                        if (frame.origin[2] - expected[i][0]).abs() < 1e-8)
-                    })
-                    .map(|(k, _)| k)
-                    .collect();
                 required
             },
             supports: vec![h.support.clone()],
@@ -1011,7 +986,8 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
             panic!("linear depth")
         };
         let mut supports = Vec::new();
-        for (end, z) in [from, to].into_iter().zip(expected[i]) {
+        let mut span = Vec::new();
+        for end in [from, to] {
             let Feature::Items(items) = &features[end.0] else {
                 panic!("physical endpoint")
             };
@@ -1022,16 +998,14 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
             let Surface::Plane { frame } = &part.faces[f.0].surface else {
                 panic!("plane")
             };
-            assert!(
-                (frame.origin[2] - z).abs() < 1e-8,
-                "{role}: {} != {z}",
-                frame.origin[2]
-            );
+            span.push(frame.origin[2]);
             supports.push(f.0);
         }
-        assert_eq!(plan.required.nominal, 7.);
+        spans.push(span);
         all_faces.push(supports);
     }
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(spans, [[0., 7.], [40., 33.]]);
     assert!(all_faces[0].iter().all(|f| !all_faces[1].contains(f)));
 }
 

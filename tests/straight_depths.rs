@@ -360,7 +360,8 @@ fn an_unresolved_depth_is_reported_without_losing_other_pmi_or_a_legacy_span() {
             "depth hole missing hole is absent"
         } else {
             required["nominal"] = json!(8.2);
-            "no endpoint station"
+            // quiddity publishes the ends; a plan disagreeing with their span is refused.
+            "differs from the axis/entry depth"
         };
         if with_legacy {
             broken.general.push(
