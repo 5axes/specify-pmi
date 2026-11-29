@@ -10,15 +10,35 @@ use quiddity::dimensioning::{Kind, Required, Support};
 use serde_json::{Value, json};
 use specify_pmi::{api, part, rules, writer};
 
-fn save(loaded: &part::LoadedPart) -> part::LoadedPart {
+/// Analyse with defaults and save. Some general-row defaults refuse themselves on this base
+/// ("choose X or none", another lane's); they are answered none: they are not curved-end rows.
+fn save(loaded: &part::LoadedPart) -> (part::LoadedPart, Vec<String>) {
     let analysis = api::analyse(loaded).unwrap();
-    let given = json!({"part.material":"steel"});
-    let intent = rules::apply_with_defaults(&analysis, given.as_object().unwrap(), true).unwrap();
-    let (bytes, _) = writer::write_bytes(loaded, &intent, None).unwrap();
-    part::load_bytes("back.step", bytes).unwrap()
+    let mut answers = json!({"part.material":"steel"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let intent = loop {
+        match rules::apply_with_defaults(&analysis, &answers, true) {
+            Ok(intent) => break intent,
+            Err(e) => {
+                let msg = e.to_string();
+                let (id, _) = msg.split_once(": choose ").expect(&msg);
+                assert!(!answers.contains_key(id), "{msg}");
+                answers.insert(id.to_owned(), json!("none"));
+            }
+        }
+    };
+    let (bytes, report) = writer::write_bytes(loaded, &intent, None).unwrap();
+    (
+        part::load_bytes("back.step", bytes).unwrap(),
+        report.not_written,
+    )
 }
 
-fn check_saved(back: &part::LoadedPart) -> usize {
+/// Every written curved-end location: its nominal, after checking its value, its tangent face and
+/// its measured length.
+fn check_saved(back: &part::LoadedPart) -> Vec<f64> {
     let read = pmi::read(
         &Document::parse(back.bytes.to_vec()).unwrap(),
         std::slice::from_ref(&back.definition),
@@ -26,7 +46,7 @@ fn check_saved(back: &part::LoadedPart) -> usize {
     .unwrap();
     let p = &read.parts[0];
     let measured = haecceity::presentation::linear::measurements_for_part(&back.part, p);
-    let mut ends = 0;
+    let mut ends = Vec::new();
     for a in p
         .attributes
         .iter()
@@ -43,7 +63,7 @@ fn check_saved(back: &part::LoadedPart) -> usize {
         if !from.feature.starts_with("end:") && !to.feature.starts_with("end:") {
             continue;
         }
-        ends += 1;
+        ends.push(r.nominal);
         let Some(pmi::NoteOwner::Dimension(id)) = a.on else {
             panic!("dimension owner");
         };
@@ -87,61 +107,47 @@ fn check_saved(back: &part::LoadedPart) -> usize {
 #[test]
 fn a_location_to_a_curved_end_reads_back_at_the_tangent_point() {
     let loaded = part::load(&common::fixtures().join("parts/GRM-02_shaft.step"), None).unwrap();
-    let back = save(&loaded);
+    let (back, _) = save(&loaded);
     let ends = check_saved(&back);
-    assert!(ends > 0, "GRM-02 must exercise a curved end");
+    assert!(!ends.is_empty(), "GRM-02 must exercise a curved end");
     // Saved again, the file's own curved-end locations are neither lost nor repeated.
-    assert_eq!(check_saved(&save(&back)), ends);
+    assert_eq!(check_saved(&save(&back).0), ends);
 }
 
-/// NIST CTC-02's curved ends are drafted cylinders (axis ~3° off), for which quiddity f7e7570a
-/// gives no tangent: their locations (#314's 680, 375, 185, 230) are reported not written, never
-/// written to the axis nor dropped silently. FLIPS when quiddity rc.4 gives drafted cylinders a
-/// tangent: then these rows must be written and read back as GRM-02's are.
-#[test]
-fn ctc02_curved_ends_without_a_tangent_are_reported_not_written() {
+fn corpus_ends(path: &str) -> Vec<f64> {
     let Some(corpus) = common::corpus_dir() else {
+        return vec![];
+    };
+    let loaded = part::load(&corpus.join(path), None).unwrap();
+    let (back, not_written) = save(&loaded);
+    assert!(
+        !not_written.iter().any(|n| n.contains("curved end")),
+        "{path}: {not_written:?}"
+    );
+    check_saved(&back)
+}
+
+/// NIST CTC-02's x ends are drafted cylinders (axis ~3° off); quiddity's tangent is the face's
+/// extreme point along the axis. Every location the plan measures from them (the 680 overall
+/// length and the 75 from plane 146 on stage23 dd92ebcd; #314 also named rc.3's 375/185/230,
+/// which this plan does not measure from a curved end) writes and reads back at it.
+#[test]
+fn ctc02_drafted_curved_ends_read_back_at_the_tangent_point() {
+    let ends = corpus_ends("nist/nist_ctc_02_asme1_rc.stp");
+    if common::corpus_dir().is_none() {
         return;
-    };
-    let loaded = part::load(&corpus.join("nist/nist_ctc_02_asme1_rc.stp"), None).unwrap();
-    let analysis = api::analyse(&loaded).unwrap();
-    let mut answers = json!({"part.material":"steel"})
-        .as_object()
-        .unwrap()
-        .clone();
-    // On this base some general-row defaults refuse themselves ("choose X or none", another
-    // lane's); answer those none: they are not curved-end rows.
-    let intent = loop {
-        match rules::apply_with_defaults(&analysis, &answers, true) {
-            Ok(intent) => break intent,
-            Err(e) => {
-                let msg = e.to_string();
-                let (id, _) = msg.split_once(": choose ").expect(&msg);
-                assert!(!answers.contains_key(id), "{msg}");
-                answers.insert(id.to_owned(), json!("none"));
-            }
-        }
-    };
-    let ends: BTreeSet<String> = intent
-        .requirements
-        .iter()
-        .chain(&intent.general)
-        .filter_map(|r| {
-            let id = r.get("planner")?["required"]["id"].as_str()?;
-            id.contains("end:").then(|| id.to_owned())
-        })
-        .collect();
-    assert!(!ends.is_empty(), "CTC-02 plans curved-end locations");
-    let (_, report) = writer::write_bytes(&loaded, &intent, None).unwrap();
-    for id in &ends {
+    }
+    for value in [680., 75.] {
         assert!(
-            report
-                .not_written
-                .iter()
-                .any(|n| n.contains(id.as_str())
-                    && n.contains("curved end with no cylinder tangent")),
-            "{id}: {:?}",
-            report.not_written
+            ends.iter().any(|n| (n - value).abs() < 1e-6),
+            "{value} not among {ends:?}"
         );
     }
+}
+
+/// NIST CTC-03's curved ends, one a 45° cylinder whose tangent point is a face corner.
+#[test]
+fn ctc03_curved_ends_read_back_at_the_tangent_point() {
+    let ends = corpus_ends("nist/nist_ctc_03_asme1_rc.stp");
+    assert!(common::corpus_dir().is_none() || !ends.is_empty());
 }

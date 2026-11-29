@@ -2699,18 +2699,6 @@ fn resolve_depth_kind(
                     )];
                     let mut geometry = pmi::Geometry::new(item);
                     geometry.length_unit = Some(unit.clone());
-                    // Depths from one axis point (two far steps from one sloping far face)
-                    // share its derived aspect: haecceity writes equal points as one item,
-                    // which one usage identifies (UR1).
-                    let deriving_faces: Vec<_> = deriving.iter().copied().map(FaceIndex).collect();
-                    if let Some(shared) = features.0.iter().position(|f| {
-                        matches!(f, Feature::Derived { geometry: Some(dg), .. }
-                            if pmi.derived_geometry.get(dg.0).is_some_and(|d| matches!(
-                                d.supplemental.as_slice(), [g] if pmi.geometry[g.0] == geometry)))
-                    }) {
-                        ends[end].push(FeatureId(shared));
-                        continue;
-                    }
                     let base = features.intern(Feature::Items(
                         deriving
                             .iter()
@@ -2733,7 +2721,8 @@ fn resolve_depth_kind(
                         ],
                         pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
                     );
-                    deriving_axis.deriving_faces = deriving_faces;
+                    deriving_axis.deriving_faces =
+                        deriving.iter().copied().map(FaceIndex).collect();
                     deriving_axis.radius = deriving
                         .iter()
                         .all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
@@ -3279,9 +3268,11 @@ fn part_pmi_observed(
         .filter_map(|p| p.get("supports").and_then(Json::as_array))
         .flatten()
         .any(|s| {
-            s.get("faces")
-                .and_then(Json::as_array)
-                .is_some_and(Vec::is_empty)
+            // A faceless support, or a curved end's tangent point (#314), is a written point.
+            s.get("tangent").is_some_and(|t| !t.is_null())
+                || s.get("faces")
+                    .and_then(Json::as_array)
+                    .is_some_and(Vec::is_empty)
         });
     let has_depths = intent
         .requirements
