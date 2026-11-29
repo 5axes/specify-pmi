@@ -291,7 +291,6 @@ pub(crate) fn apply(
         .map(str::to_owned);
     input.policy.general_tolerance = general.is_some();
     input.specified.clear();
-    contracts::recover_faceless(&input, intent);
     let mut authorities = BTreeMap::new();
 
     // The hole grammar alone: the group a stated size answers (its planner identity and

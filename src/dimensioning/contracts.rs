@@ -10,49 +10,6 @@ use crate::rules::Intent;
 
 use super::{contract, ids, location_contract, overlaps, support};
 
-/// A rounded legacy radius comparison in the rules may leave an answered bore faceless: give it
-/// its hole's faces back by stable recognition identity, so the answer is not lost. Goes with
-/// quiddity's exact bore faces (`HoleRecord::bore_faces`, joint list 1.10).
-pub(super) fn recover_faceless(input: &Input, intent: &mut Intent) {
-    for row in &mut intent.requirements {
-        if !ids(row, "faces").is_empty() {
-            continue;
-        }
-        let Some(feature) = row.get("feature").and_then(Value::as_str) else {
-            continue;
-        };
-        let recovered = input
-            .holes
-            .iter()
-            .find(|h| h.support.feature.replacen("hole:", "holes:", 1) == feature)
-            .map(|h| h.support.faces.clone())
-            .or_else(|| {
-                if !feature.starts_with("hole_patterns.") {
-                    return None;
-                }
-                let named: BTreeSet<usize> = feature
-                    .rsplit(':')
-                    .next()?
-                    .split('.')
-                    .map(str::parse)
-                    .collect::<Result<_, _>>()
-                    .ok()?;
-                input.patterns.iter().find_map(|p| {
-                    let faces: BTreeSet<_> = input
-                        .holes
-                        .iter()
-                        .filter(|h| p.members.contains(&h.support.feature))
-                        .flat_map(|h| h.support.faces.iter().copied())
-                        .collect();
-                    (faces == named && !faces.is_empty()).then(|| faces.into_iter().collect())
-                })
-            });
-        if let Some(faces) = recovered {
-            row.insert("faces".into(), json!(faces));
-        }
-    }
-}
-
 /// An answered hole location: a `hole.location` row (a contract, or an old snapshot's
 /// per-member row) or a `hole.position` row's Basic locations.
 pub(super) fn answered_location(r: &Map<String, Value>) -> bool {
