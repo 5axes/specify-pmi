@@ -6,6 +6,15 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A held change of what the file states is drawn as the change, unsaved**: given an answer to a stated row other than
+  the file's value (the file's hole position ⌀0.2 changed to ⌀0.17), the engine's scene (`pmiScene` with a state, and so
+  the app's and `useSpecifyHost`'s `drawn`) draws the new requirement as Save writes it, applying the change in memory as
+  Save does: planned (status `gap`), with the number Save keeps for it, in the unsaved colour with the colour key; the
+  file's item it replaces is not drawn, and what the change keeps (a frame's basic dimensions) stays stated. A change
+  Save would refuse draws the file's. It drew the file's ⌀0.2, and the app and host left the stated row's held change
+  out of the scene's answers. Covers a tolerance's magnitude, a fit or thread (`hole.function`), a change to none, and
+  any other stated row Save can change. After Save the scene is as before: the file's ⌀0.17, stated.
+
 - **`useSpecifyHost({ scene: true })` builds the 3D view's `drawn`**: the hook returns `drawn` and `sceneSemantic` (also in
   `reviewProps`), the PMI the local app draws: the engine's exact scene of the host's answers and the part's held edits,
   Specify's un-asked defaults as "Suggested by Specify", laid out on the annotation planes, rebuilt when the answers or held

@@ -1665,3 +1665,146 @@ fn schema_two_before_floor_ownership_keeps_editor_ids_and_no_false_removal() {
     assert_eq!(editor_ids(&scenes.old), ids);
     assert_eq!(editor_ids(&scenes.new), ids);
 }
+
+/// A plate Specify wrote with `fill`: its scene cache, and the analysis of it.
+fn written_plate(fill: Value) -> (part::LoadedPart, Value, Scene) {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/plate.step"),
+    )
+    .unwrap();
+    let list = json!({"fill": fill}).to_string();
+    let saved = writer::apply::apply_bytes("plate.step", bytes, None, &list)
+        .unwrap()
+        .bytes;
+    let loaded = part::File::of_bytes(Path::new("stated.step"), saved)
+        .unwrap()
+        .load(None)
+        .unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let scene = Scene::new(&loaded).unwrap();
+    (loaded, analysis, scene)
+}
+
+/// Each `collection` row of `scene` whose question is `question`: its id, status, number and value.
+fn rows_of(scene: &Value, collection: &str, question: &str) -> Vec<(String, Value, Value, Value)> {
+    scene["pmi"]["pmi"][collection]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let meta = &scene["specify"][id];
+            (meta["question"] == question).then(|| {
+                (
+                    id.to_string(),
+                    meta["status"].clone(),
+                    meta["number"].clone(),
+                    row["value"].clone(),
+                )
+            })
+        })
+        .collect()
+}
+
+// Paul, 2026-11-29: a held change of what the file states is drawn as its new value, unsaved
+// (planned, `gap`), not the file's; what it replaces is not drawn, and what it keeps stays stated.
+#[test]
+fn a_change_of_a_stated_row_draws_its_new_value_unsaved_and_not_the_files() {
+    let position = "hole.position:holes:12";
+    let (loaded, analysis, scene) = written_plate(json!({
+        "datum.A": [2], "datum.B": [1], "datum.C": [0],
+        "hole.function:holes:12": "tapped:M5", position: "0.2",
+    }));
+    let draw = |answers: Value| {
+        let answers = answers.as_object().unwrap().clone();
+        let drawn = scene
+            .scene(&loaded, Some(&analysis), Some(&answers))
+            .unwrap();
+        validate(&drawn);
+        drawn
+    };
+    let magnitude = |value: &Value| value["magnitude"]["quantity"]["length"]["value"].clone();
+    // Saved: the file's ⌀0.2, stated, as before.
+    let file = draw(json!({}));
+    let stated = rows_of(&file, "tolerances", position);
+    assert_eq!(stated.len(), 1);
+    assert_eq!(stated[0].1, "stated");
+    assert_eq!(magnitude(&stated[0].3), "0.2");
+    // Changed to ⌀0.17: that one position, planned, with the number Save keeps for it.
+    let changed = draw(json!({ position: "0.17" }));
+    let tolerances = rows_of(&changed, "tolerances", position);
+    assert_eq!(tolerances.len(), 1, "{tolerances:?}");
+    assert_eq!(magnitude(&tolerances[0].3), "0.17");
+    assert_eq!(tolerances[0].1, "gap");
+    assert_eq!(
+        tolerances[0].2, stated[0].2,
+        "a change of limits keeps its number"
+    );
+    assert!(
+        changed["presentation"]["items"][&tolerances[0].0]
+            .as_array()
+            .is_some_and(|g| !g.is_empty()),
+        "the new value is drawn"
+    );
+    // Its basic dimensions stand: stated, as the file has them.
+    let basic = rows_of(&changed, "dimensions", position);
+    assert_eq!(basic.len(), 2);
+    assert!(basic.iter().all(|row| row.1 == "stated"));
+    assert_eq!(basic, rows_of(&file, "dimensions", position));
+    // The rest of the file is as it was.
+    assert_eq!(
+        rows_of(&changed, "threads", "hole.function:holes:12"),
+        rows_of(&file, "threads", "hole.function:holes:12")
+    );
+    // After Save it is the file's ⌀0.17, stated.
+    let saved = writer::apply::apply(
+        &loaded,
+        &specify_pmi::edits::read(
+            &json!({"change": {position: {"to": "0.17", "expect": "0.2"}}}).to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let reopened = pmi_scene::pmi_scene(&saved.bytes, None).unwrap();
+    let after = rows_of(&reopened, "tolerances", position);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].1, "stated");
+    assert_eq!(after[0].0, tolerances[0].0);
+    assert_eq!(magnitude(&after[0].3), "0.17");
+    // Changed to none: the position goes with its basic dimensions, as Save takes them out.
+    let none = draw(json!({ position: "none" }));
+    assert!(rows_of(&none, "tolerances", position).is_empty());
+    assert!(rows_of(&none, "dimensions", position).is_empty());
+    // The file's own value is no change.
+    assert_eq!(draw(json!({ position: "0.2" }))["specify"], file["specify"]);
+}
+
+#[test]
+fn a_change_of_a_stated_fit_draws_the_new_fit_unsaved() {
+    let function = "hole.function:holes:9";
+    let (loaded, analysis, scene) = written_plate(json!({
+        "datum.A": [2], "datum.B": [1], "datum.C": [0], function: "fit:H7",
+    }));
+    let answers = json!({ function: "fit:H8" }).as_object().unwrap().clone();
+    let changed = scene
+        .scene(&loaded, Some(&analysis), Some(&answers))
+        .unwrap();
+    validate(&changed);
+    let fits: Vec<_> = changed["specify"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter(|m| m["question"] == function)
+        .collect();
+    assert_eq!(fits.len(), 1, "{fits:?}");
+    assert_eq!(fits[0]["notation"], "⌀8 H8");
+    assert_eq!(fits[0]["status"], "gap");
+    assert!(
+        !changed["specify"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|m| m["notation"] == "⌀8 H7"),
+        "the file's H7 is not drawn beside it"
+    );
+}

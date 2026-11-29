@@ -597,6 +597,9 @@ control frames and reserves label ink during saved-view packing.
 Feature-on scene and written STEP presentation output therefore changes. Datum-feature
 graphics also appear under their datum ids.
 These fields survive a live review that adds PMI beside a file's existing callouts.
+An answer to a row the file states that is not the file's value is drawn as Save writes the
+change (applied in memory): its new requirement has status `gap` (unsaved) and the number
+Save keeps for it, and the file's item it replaces is not drawn.
 Pattern sizes, locations and tolerances include `6×` in the name and first cell;
 datum labels carry only their letter. `presentation.unlinked` retains graphics with no semantic
 item. Render text as DOM text. Face anchors are `{face: meshIndex}`, including named STEP
