@@ -516,3 +516,69 @@ test('a removal or clear the file already shows done is dropped from the list Sa
   assert.equal(unchanged.applicable, true, unchanged.message);
   assert.ok(unchanged.unchanged.includes('clear["part.coating"]'), JSON.stringify(unchanged.unchanged));
 });
+
+// The 3D view's PMI the hook builds (`scene`): the code the local app draws it with (host/scene.ts), on the engine's exact scene.
+test('the drawn scene: an answer shows its value, an unanswered default is drawn as suggested, a held change marks the file\'s callout', async () => {
+  const fill = { 'datum.A': [2], 'datum.B': [1], 'datum.C': [0], 'hole.function:holes:12': 'tapped:M5', 'hole.position:holes:12': '0.1' };
+  const saved = await client.edit(file('plate.step', plate), { edits: { fill } });
+  const f = file('stated.step', saved.bytes);
+  const grid = 'hole.position:hole_patterns.grid:6.7.8.10.11.13';
+  const gridFit = 'hole.function:hole_patterns.grid:6.7.8.10.11.13';
+  const drawnOf = async (answers, held) => {
+    const host = await hostOn(f, { answers });
+    const read = host.currentRead();
+    const review = await host.review(read, read.stated);
+    if (held) host.answered(0, held[0], held[1], { read, review });
+    const { drawn, semantic } = await host.drawnScene(read, review);
+    assert.ok(drawn && semantic.size > 0, 'the scene is read and laid out');
+    assert.equal(drawn.draftingNormalized, true, 'laid out on the annotation planes, as the app lays it out');
+    const items = (q) => Object.entries(drawn.links).filter(([, l]) => l.question === q)
+      .map(([item, l]) => ({ number: l.number, status: l.status, text: (drawn.presentation.items[item] ?? []).flatMap((g) => g.text).join(' ') }));
+    return { host, read, review, items, state: host.sceneState(read, review) };
+  };
+  const plain = await drawnOf({});
+  // Unanswered: Specify's default is drawn, as a suggestion Save does not write (no number).
+  assert.ok(plain.state.suggested.includes(grid) && plain.state.suggested.includes(gridFit));
+  assert.ok(plain.items(grid).some((i) => /⌀0\.6/.test(i.text)), 'the suggested position is drawn');
+  assert.ok(plain.items(grid).every((i) => i.number === undefined), 'a suggestion has no number');
+  // Answered: the answer's value, numbered as Save writes it; the other default stays suggested.
+  const answered = await drawnOf({ [grid]: '0.3' });
+  assert.ok(answered.items(grid).some((i) => /⌀0\.3/.test(i.text) && typeof i.number === 'number'), 'the answer is drawn and numbered');
+  assert.ok(!answered.items(grid).some((i) => /⌀0\.6/.test(i.text)));
+  assert.equal(answered.state.suggested.includes(grid), false);
+  assert.ok(answered.state.suggested.includes(gridFit) && answered.items(gridFit).length > 0, 'the unanswered fit is still suggested');
+  // A held change to a stated row: the file's callout is drawn from the file (the engine draws what the file states), linked to its
+  // row, which the review marks unsaved; the change's value is the bar's.
+  const changed = await drawnOf({}, ['hole.position:holes:12', '0.2']);
+  assert.equal(changed.host.pendingEdits().get('hole.position:holes:12')?.kind, 'change');
+  assert.ok(changed.items('hole.position:holes:12').some((i) => /⌀0\.1/.test(i.text) && i.status === 'stated'));
+  // The hook returns no drawn view without `scene`; with it, the props carry the slot until the scene is built (after render).
+  let seen;
+  const Probe = ({ scene }) => { seen = useSpecifyHost({ client, file: f, read: plain.read, answers: {}, scene }); return null; };
+  renderToString(createElement(Probe, { scene: false }));
+  assert.equal(seen.drawn, null);
+  assert.equal('drawn' in seen.reviewProps, false, 'without scene the host draws its own');
+  renderToString(createElement(Probe, { scene: true }));
+  assert.equal(seen.drawn, null, 'built after render, once the review is made');
+  assert.equal(seen.reviewProps.drawn, null);
+  assert.ok(seen.reviewProps.sceneSemantic instanceof Map);
+});
+
+// A "None needed" kept as 'none' for the part's notes (the old answer shape) is no notes: over a file stating notes, the change
+// the host composes takes them away (written as decided none); over a file whose notes are decided none, it is no edit.
+test('part.notes \'none\' composes to no notes: a change over stated notes, nothing over none', async () => {
+  const stated = await client.edit(file('plate.step', plate), { edits: { fill: { 'part.notes': ['deburr', 'break edges'] } } });
+  const host = await hostOn(file('notes.step', stated.bytes), { answers: { 'part.notes': 'none' } });
+  const list = await host.compose();
+  assert.deepEqual(list.change?.['part.notes']?.to, []);
+  const saved = await host.save();
+  assert.equal(saved.written, true, saved.message);
+  assert.equal(rowsOf(new Uint8Array(saved.bytes))['part.notes'].state, 'decided_none');
+  const again = await hostOn(file('none.step', saved.bytes), { answers: { 'part.notes': 'none' } });
+  assert.deepEqual(await again.compose(), {});
+  const bare = await hostOn(file('plate.step', plate), { answers: { 'part.notes': 'none' } });
+  assert.deepEqual((await bare.compose()).none, ['part.notes']);
+  // The review takes it too (the engine's answers take the notes as a list).
+  const read = bare.currentRead();
+  assert.ok(await bare.review(read, read.stated), bare.getSnapshot().error ?? '');
+});

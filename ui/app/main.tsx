@@ -29,47 +29,16 @@ import { PendingEdits, rejectedNoneByPart } from '../src/specify/edits/pending';
 import { EditBar } from './EditBar';
 import { asEngineTakes, forEngine, forScreens, isDimensionQuestion, type StatedRows } from '../src/specify/edits/adapter';
 import { readAnalysis, type HostRead } from '../src/specify/host/compose';
-import { findStatedOrigin, normalizeDraftingPmi } from '../src/specify/drafting-layout';
-import { readSceneSemanticLabels, reviewDrawnFromScene, type OneViewPending, type OneViewRow, type SceneSemanticLabel } from '../src/specify/one-view';
+import { drawnScene, NO_SEMANTIC, sceneStateFor } from '../src/specify/host/scene';
+import { findStatedOrigin } from '../src/specify/drafting-layout';
+import type { OneViewPending, OneViewRow, SceneSemanticLabel } from '../src/specify/one-view';
 import type { FeatureTable, PanelModel } from '../src/specify/edits/table';
 
 declare const __APP_VERSION__: string;
 const DOCS = 'https://github.com/pzfreo/specify-pmi#readme';
 const ISSUES = 'https://github.com/pzfreo/specify-pmi/issues';
-const EMPTY_SEMANTIC: ReadonlyMap<string, SceneSemanticLabel> = new Map();
+const EMPTY_SEMANTIC = NO_SEMANTIC;
 
-/** Builds the exact scene review state passed to `engine.pmiScene`, keeping un-asked general
- * length/location defaults out of stacking so before-Save and after-Save layouts match. The
- * defaults shown are suggestions Save does not write (`suggested`): the engine numbers none of
- * them, so every number shown is the one Save writes. */
-function sceneStateFor(
-  answers: PmiAnswers,
-  questions: readonly PmiQuestion[],
-  statedIds: ReadonlySet<string>,
-  readOnly: boolean,
-  pending?: PendingEdits,
-): { answers: PmiAnswers; auto: string[]; suggested: string[] } {
-  if (readOnly) return { answers, auto: [], suggested: [] };
-  const given: Record<string, unknown> = { ...answers };
-  if (pending) {
-    for (const edit of pending.values()) {
-      if (statedIds.has(edit.id)) continue;
-      if (edit.kind === 'fill') given[edit.id] = edit.value;
-      else if (edit.kind === 'none') given[edit.id] = 'none';
-      else if (edit.kind === 'clear') delete given[edit.id];
-    }
-  }
-  const sceneAnswers: Record<string, unknown> = { ...given };
-  const auto: string[] = [];
-  for (const q of questions) {
-    if (isDimensionQuestion(q.id) || statedIds.has(q.id) || q.id in given) continue;
-    if (q.default === null || q.default === undefined || q.default === '') continue;
-    if (Array.isArray(q.default) && q.default.length === 0) continue;
-    sceneAnswers[q.id] = q.default;
-    auto.push(q.id);
-  }
-  return { answers: sceneAnswers, auto, suggested: auto };
-}
 /** A part of the file, as the engine's `parts` lists them; the session keeps answers by its index.
  * ``written``: the file stores Specify's answers for it. */
 interface PartRow { part: number; name: string; instances: number; written: boolean }
@@ -119,7 +88,7 @@ async function openPart(worker: WorkerClient, answersSession: AnswersSession, na
   const snapshot = await worker.request<{ analysis: PmiLabSession['analysis']; mesh: PmiLabSession['mesh']; provenance?: PmiLabSession['provenance'] }>('open', file);
   const analysis = snapshot.analysis as PmiAnalysis;
   // The file's table, named as Specify asks it of the bare part, with the stated rows the review shows (host/compose.ts, shared with the package's hook).
-  const host = await readAnalysis(worker, file, analysis);
+  const host = await readAnalysis(worker, file, analysis, snapshot.mesh);
   const { bare, table, stated, model } = host;
   // The session's answers with the page's unsaved changes to this part (kept while another part was shown).
   const answers = answersSession.shown(at.part);
@@ -175,10 +144,7 @@ async function openPart(worker: WorkerClient, answersSession: AnswersSession, na
   };
   const state = sceneStateFor(answers, fileReview.questions, stated.ids, readOnly);
   const sceneKey = JSON.stringify(state);
-  const raw = await worker.request('scene', { ...file, state, exact: true }).catch(() => null);
-  const read = raw ? reviewDrawnFromScene(raw, analysis) : null;
-  const semantic = raw ? readSceneSemanticLabels(raw) : EMPTY_SEMANTIC;
-  const drawn = read?.ok ? normalizeDraftingPmi(read.value, raw, analysis, snapshot.mesh, semantic) : null;
+  const { drawn, semantic } = await drawnScene(worker, file, state, analysis, snapshot.mesh).catch(() => ({ drawn: null, semantic: EMPTY_SEMANTIC }));
   return {
     ...at, generation, session, review: fileReview, engine, drawn, semantic, sceneKey, bytes, store, shown,
     saver: editsSaver(store, answersSession, () => shown.answers), external: { answers, review }, reviewOf, model,
@@ -793,11 +759,8 @@ function App() {
     const file = fileOf(opened.session.filename, opened.bytes, opened.part, opened.several, opened.generation);
     const analysis = opened.session.analysis as PmiAnalysis;
     const sid = opened.session.sessionId;
-    void worker.current.request('scene', { ...file, state, exact: true }).then((raw) => {
+    void drawnScene(worker.current, file, state, analysis, opened.session.mesh).then(({ drawn, semantic }) => {
       if (token !== sceneReq.current) return;
-      const read = reviewDrawnFromScene(raw, analysis);
-      const semantic = readSceneSemanticLabels(raw);
-      const drawn = read.ok ? normalizeDraftingPmi(read.value, raw, analysis, opened.session.mesh, semantic) : null;
       setLiveScene({ sessionId: sid, key, drawn, semantic });
     }, () => {});
   }, [editing, opened, partPending, opened?.external.answers, liveScene?.sessionId, liveScene?.key]);

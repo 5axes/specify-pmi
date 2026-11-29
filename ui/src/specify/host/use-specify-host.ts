@@ -5,6 +5,9 @@ import type { EditOutcome } from '../../engine/save.ts';
 import type { PendingEdits } from '../edits/pending.ts';
 import type { EditList, SaveEdits } from '../edits/types.ts';
 import type { HostRead } from './compose.ts';
+import type { DrawnPmi } from '../drawn.ts';
+import type { SceneSemanticLabel } from '../one-view.ts';
+import { NO_SEMANTIC, type DrawnScene } from './scene.ts';
 import { SpecifyHost, type HeldEdits, type ReviewPropsFromHost, type SavedElsewhere, type SpecifyHostOptions, type SpecifyHostState } from './specify-host.ts';
 
 export interface UseSpecifyHost {
@@ -22,6 +25,14 @@ export interface UseSpecifyHost {
   externalReview: IntentReview | null;
   /** The table is read and the review made: ``reviewProps``, ``externalAnswers`` and ``externalReview`` are all set. */
   ready: boolean;
+  /** With ``scene``: the 3D view's PMI, as the local app draws it (SpecifyReview's ``drawn``, also in ``reviewProps``): the engine's
+   * exact scene of the host's answers and the part's held edits, Specify's defaults for the questions left open drawn as
+   * "Suggested by Specify", and what the file states drawn from the file (a held change to it is marked unsaved by the review).
+   * Rebuilt when the answers or the held edits change; the last one stays while the next is built. null until the review is
+   * made, and without ``scene``. */
+  drawn: DrawnPmi | null;
+  /** With ``scene``: the scene's semantic labels (SpecifyReview's ``sceneSemantic``, also in ``reviewProps``). */
+  sceneSemantic: ReadonlyMap<string, SceneSemanticLabel>;
   /** Composes answers, removals and call-outs into one edit list, sends it, and reads the saved file again. null: nothing to save. */
   save(): Promise<EditOutcome | SavedElsewhere | null>;
   saving: boolean;
@@ -59,11 +70,18 @@ export function useSpecifyHost(options: SpecifyHostOptions): UseSpecifyHost {
   const { file } = options;
   useEffect(() => { void host.setFile(file); }, [host, file.bytes, file.name, file.sourceId, file.part]);
   const state = useSyncExternalStore(host.subscribe, host.getSnapshot, host.getSnapshot);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const reviewProps = useMemo(() => host.reviewProps(), [host, state, options.file, options.read, options.drafts, options.answers, options.drawn]);
-  const pending = host.allPending();
   const read = host.currentRead();
   const [reviewed, setReviewed] = useState<{ read: HostRead; review: IntentReview } | null>(null);
+  const [scene, setScene] = useState<(DrawnScene & { read: HostRead }) | null>(null);
+  const drawnHere = options.scene && scene?.read === read ? scene : null;
+  // The call-outs' numbers are the drawn scene's: the hook's own, unless the host gives one.
+  if (options.scene && options.drawn === undefined) host.options = { ...options, drawn: drawnHere?.drawn ?? null };
+  const built = useMemo(() => host.reviewProps(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [host, state, options.file, options.read, options.drafts, options.answers, options.drawn, drawnHere]);
+  const reviewProps = useMemo(() => built && options.scene ? { ...built, drawn: drawnHere?.drawn ?? null, sceneSemantic: drawnHere?.semantic ?? NO_SEMANTIC } : built,
+    [built, options.scene, drawnHere]);
+  const pending = host.allPending();
   const generalDimensions = Boolean(options.generalDimensions);
   const stated = useMemo(() => !read ? null : generalDimensions ? statedRows(read.table, read.bare, read.analysis, { generalDimensions }) : read.stated, [read, generalDimensions]);
   const answersKey = JSON.stringify(options.answers);
@@ -77,11 +95,24 @@ export function useSpecifyHost(options: SpecifyHostOptions): UseSpecifyHost {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const externalAnswers = useMemo(() => stated ? { ...stated.values, ...options.answers } : null, [stated, answersKey]);
   const externalReview = read && reviewed?.read === read ? reviewed.review : null;
+  // The 3D view's scene, rebuilt when its state (the answers, the held edits, the review's open questions) changes.
+  const partPending = host.pendingEdits();
+  const sceneKey = useMemo(() => options.scene && read && externalReview ? JSON.stringify(host.sceneState(read, externalReview)) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [options.scene, read, externalReview, answersKey, partPending]);
+  useEffect(() => {
+    if (!sceneKey || !read || !externalReview || !options.client) return;
+    let current = true;
+    void host.drawnScene(read, externalReview).then((built) => { if (current) setScene({ read, ...built }); }, () => {});
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneKey, options.client]);
   return {
     stated, externalAnswers, externalReview, ready: externalAnswers !== null && externalReview !== null,
+    drawn: drawnHere?.drawn ?? null, sceneSemantic: drawnHere?.semantic ?? NO_SEMANTIC,
     reviewProps, saving: state.saving, lastReport: state.lastReport, refused: state.refused, loading: state.loading, error: state.error,
     save: () => host.save(), refresh: () => host.refresh(), compose: () => host.compose(), composeAll: () => host.composeAll(),
-    pending, partPending: host.pendingEdits(), setPending: (next) => host.setPending(next),
+    pending, partPending, setPending: (next) => host.setPending(next),
     answered: (...args) => host.answered(...args), heldEdits: () => host.heldEdits(), discard: () => host.discard(),
   };
 }

@@ -6,12 +6,14 @@
 import type { WorkerClient } from '../../engine/rpc.ts';
 import { waitingOf, type WaitingAnswer } from './waiting.ts';
 import type { Edited, EditOutcome, EditRefused, EngineFile, WriteReport } from '../../engine/save.ts';
-import type { IntentReview, PmiAnswers, PmiQuestion } from '../../types/pmi.ts';
+import type { IntentReview, PmiAnswers, PmiMesh, PmiQuestion } from '../../types/pmi.ts';
 import type { DrawnPmi } from '../drawn.ts';
+import type { SceneSemanticLabel } from '../one-view.ts';
 import { asEngineTakes, forEngine, forScreens, valueText, removeEdit, type StatedRows } from '../edits/adapter.ts';
 import { PendingEdits, withDrafts, withoutSent, editList, type Pending } from '../edits/pending.ts';
 import type { AnswerDraft, EditList, PartEdits, SaveEdits } from '../edits/types.ts';
 import { buildAnswerEdit, composeEditList, editingProps, oneViewOf, readHost, rowName, type EditingProps, type HostRead } from './compose.ts';
+import { drawnScene, sceneStateFor, type DrawnScene, type SceneState } from './scene.ts';
 
 /** What a transport of the host's own (`saveVia`) reports of an edit applied elsewhere: the file as saved, when the host reopened it. */
 export interface SavedElsewhere {
@@ -79,8 +81,11 @@ export interface SpecifyHostOptions {
   onHeldChange?: (kind: 'answer' | 'edit' | 'discard', part: number, held: HeldEdits) => void;
   /** The edit was applied: the outcome, and the file as saved (the host stores its bytes). The hook has already re-read it. */
   onSaved?: (outcome: Edited | SavedElsewhere, saved: EngineFile) => void;
-  /** The scene as drawn, for the number shown on each call-out. */
+  /** The scene as drawn, for the number shown on each call-out (with ``scene``, the hook's own unless given here). */
   drawn?: DrawnPmi | null;
+  /** The hook builds the 3D view's PMI (its ``drawn`` and ``sceneSemantic``, also in ``reviewProps``) as the local app does
+   * (``SpecifyHost.drawnScene``), rebuilt when the answers or the held edits change. */
+  scene?: boolean;
 }
 
 export interface SpecifyHostState {
@@ -100,6 +105,9 @@ export type ReviewPropsFromHost = EditingProps & {
   lengthUnit: 'in' | 'mm';
   /** The last save's waiting entries for the part shown (SpecifyReview's ``waiting``). */
   waiting: WaitingAnswer[];
+  /** With the hook's ``scene``: the 3D view's PMI and its semantic labels (SpecifyReview's ``drawn`` and ``sceneSemantic``). */
+  drawn?: DrawnPmi | null;
+  sceneSemantic?: ReadonlyMap<string, SceneSemanticLabel>;
 };
 
 const partOf = (file: EngineFile) => file.part ?? 0;
@@ -251,6 +259,23 @@ export class SpecifyHost {
       if (token === this.reviews) { this.reviewFailed = true; this.set({ error: error instanceof Error ? error.message : String(error) }); }
       return null;
     }
+  }
+
+  /** The review state the 3D view is drawn for (`pmiScene`, exact): the host's answers as the engine takes them, the part shown's held
+   * edits (drafts included) over them, and Specify's defaults for the questions in ``review`` left unanswered, shown as suggestions Save
+   * does not write. What the file states is drawn from the file. */
+  sceneState(read: HostRead, review: { questions: readonly PmiQuestion[] }): SceneState {
+    return sceneStateFor(forEngine(asEngineTakes(this.options.answers), read.stated), review.questions, read.stated.ids, false, this.pendingEdits());
+  }
+
+  /** The 3D view's PMI for ``read``'s file under ``sceneState`` (SpecifyReview's ``drawn`` and ``sceneSemantic``), read and laid out as
+   * the local app draws it (``scene.ts``). ``review``: the engine's review as the screens show it (the hook's ``externalReview``).
+   * Rejects when the engine refuses the state. */
+  async drawnScene(read: HostRead, review: { questions: readonly PmiQuestion[] }): Promise<DrawnScene> {
+    const client = this.options.client ?? noEngine();
+    const state = this.sceneState(read, review);
+    const mesh = read.mesh ?? (await client.request<{ mesh: PmiMesh }>('open', read.file)).mesh;
+    return drawnScene(client, read.file, state, read.analysis, mesh);
   }
 
   /** Every part's held edits with the agent's drafts under them (a draft is never held: the person's edit on its row replaces it). */

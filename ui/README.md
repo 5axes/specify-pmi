@@ -265,6 +265,15 @@ the general dimensions: `statedRows(table, bare, analysis, { generalDimensions: 
 `forScreens(review, stated, { generalDimensions: true })` include their rows and questions, and
 `forEngine(answers, stated, { keep: ids })` keeps the listed ids that it would strip as stated rows.
 
+With `scene: true` the hook also builds the 3D view's PMI, as the local app does (`host/scene.ts`, one copy:
+`sceneStateFor` → the engine's exact `pmiScene` → `reviewDrawnFromScene` → `normalizeDraftingPmi`): it returns `drawn`
+and `sceneSemantic` (SpecifyReview's props of those names, also in `reviewProps`), rebuilt when the answers or the held
+edits change (the last one stays while the next is built; `null` until the review is made). The scene shows the host's
+answers and held edits, Specify's defaults for the questions left open as "Suggested by Specify" (numbered by nothing:
+every number drawn is one Save writes), and what the file states as the file draws it; a held change to a stated row is
+drawn from the file and marked unsaved by the review, its new value shown in the bar. Without `scene` the host passes its
+own `drawn`. A host that is not React calls `SpecifyHost.drawnScene(read, review)` (and `sceneState(read, review)`).
+
 Options: `saveVia(edits, file)` sends the edits (a list, or a list per part when `several`) through the host's own
 transport (an HTTP session) instead of the worker, and may return `{ written: true, file, read, review }` for the part
 it reopened (and its write `report`, whose `waiting` entries stay held); `payload` is stored beside `project`; `bom: false` writes `bom.*` answers even when the file's table has no
