@@ -211,7 +211,7 @@ export function createCadView(
   // its rows get no height and none is drawn: say so, rather than leave an empty tree to be debugged.
   const treeBox = container.querySelector('.tcv_cad_tree');
   if (treeBox && getComputedStyle(treeBox).display !== 'flex') {
-    console.error("createCadView: three-cad-viewer's stylesheet is not loaded, so its tree draws no rows. Import 'three-cad-viewer/css' (or '@draftwright/specify-ui/style.css') in the host.");
+    console.error("createCadView: three-cad-viewer's stylesheet is not loaded, so its tree draws no rows. Import three-cad-viewer's stylesheet (its \"/css\" export) or '@draftwright/specify-ui/style.css' in the host.");
   }
   // Lit softly enough that a face's colour still reads.
   const options = { target: box.getCenter(new THREE.Vector3()).toArray(), up: 'Z' as const, control };
