@@ -767,7 +767,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "spade",
  "specify-pmi",
  "step-io",
 ]

@@ -16,8 +16,8 @@
 //! Coordinates are the part's own, the frame the analysis describes; for a part stored inside
 //! an assembly that is not necessarily where a CAD viewer places it.
 //!
-//! What differs from Python: the triangles come from the local stand-in for OpenCascade's
-//! `BRepMesh` ([`crate::triangulate`], upstream need U4), so they are not Python's triangles
+//! What differs from Python: the triangles come from haecceity's mesher (`Part::mesh`, in place
+//! of OpenCascade's `BRepMesh`), so they are not Python's triangles
 //! (the format promises faces, not a particular triangulation). The box is the exact geometry's
 //! (haecceity's `Part::bounds`), where OpenCascade's `BRepBndLib` box may be loose. Meshing
 //! reads the part and changes nothing, so it is independent of what ran before (Python meshes a
@@ -30,7 +30,6 @@ use serde_json::{Value, json};
 
 use crate::part::LoadedPart;
 use crate::pyfmt::round_half_even;
-use crate::triangulate::{self, FaceMesh};
 
 /// A wire format readers check for: its name stays as first published.
 pub const MESH_FORMAT: &str = "pmi-assist-mesh";
@@ -57,21 +56,85 @@ pub fn deflection(loaded: &LoadedPart) -> f64 {
     diagonal(loaded) * DEFLECTION
 }
 
+/// One face's triangles, wound outward (haecceity's `FaceMesh` without its edge labels, as a
+/// plain value a test can build).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceMesh {
+    /// Vertices on the exact surface.
+    pub points: Vec<V3>,
+    /// Each vertex's surface parameters (a vertex the face meets twice, on a seam or a cut,
+    /// carries one side's).
+    pub uv: Vec<(f64, f64)>,
+    /// Vertex indices, counter-clockwise seen from outside the solid.
+    pub triangles: Vec<[usize; 3]>,
+    /// Whether refinement met the deflections everywhere.
+    pub converged: bool,
+    /// Triangles left out because they faced against the surface, and their total area.
+    pub folded_dropped: (usize, f64),
+}
+
+impl FaceMesh {
+    /// The triangle's area in space.
+    pub fn triangle_area(&self, t: usize) -> f64 {
+        // Triangles index into points by construction (haecceity's mesher, or a test's mesh).
+        let [a, b, c] = self.triangles[t].map(|i| self.points[i]);
+        0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)))
+    }
+
+    /// The total area of the triangles.
+    pub fn area(&self) -> f64 {
+        (0..self.triangles.len())
+            .map(|t| self.triangle_area(t))
+            .sum()
+    }
+}
+
+impl From<haecceity::mesh::FaceMesh> for FaceMesh {
+    fn from(k: haecceity::mesh::FaceMesh) -> Self {
+        FaceMesh {
+            points: k.points,
+            uv: k.uv,
+            triangles: k.triangles,
+            converged: k.converged,
+            folded_dropped: k.folded_dropped,
+        }
+    }
+}
+
+/// Whether face `face`'s surface did not resolve (also for a part a caller rebuilt,
+/// `LoadedPart::rebuilt`, whose `Part` no longer lists it).
+fn unresolved(loaded: &LoadedPart, face: usize) -> bool {
+    loaded.unresolved_faces.contains(&face) || loaded.part.unresolved_faces().contains(&face)
+}
+
 /// Face `face` triangulated to the mesh's deflections, or why it cannot be. A face whose
 /// surface haecceity could not resolve is refused here, also for a part a caller rebuilt
 /// (`LoadedPart::rebuilt`, whose `Part` no longer lists it).
 pub fn face_mesh(loaded: &LoadedPart, face: usize, deflection: f64) -> Result<FaceMesh, String> {
-    if loaded.unresolved_faces.contains(&face) || loaded.part.unresolved_faces().contains(&face) {
+    if unresolved(loaded, face) {
         return Err("its surface did not resolve".into());
     }
-    triangulate::triangulate(&loaded.part, face, deflection, ANGULAR_DEFLECTION)
+    loaded
+        .part
+        .triangulate(face, deflection, ANGULAR_DEFLECTION)
+        .map(FaceMesh::from)
+        .map_err(|why| why.to_string())
 }
 
 /// The part as JSON-safe triangles, face-ranged by specify-pmi face index: the
 /// `pmi-assist-mesh` version 2 format.
+/// Faces are meshed together (haecceity's `Part::mesh`), so neighbours share their edges' points.
 pub fn mesh(loaded: &LoadedPart) -> Value {
-    mesh_with(loaded, |face, deflection| {
-        face_mesh(loaded, face, deflection)
+    let all = loaded.part.mesh(deflection(loaded), ANGULAR_DEFLECTION);
+    mesh_with(loaded, |face, _| {
+        if unresolved(loaded, face) {
+            return Err("its surface did not resolve".into());
+        }
+        match all.get(face) {
+            Some(Ok(m)) => Ok(m.clone().into()),
+            Some(Err(why)) => Err(why.to_string()),
+            None => Err(format!("no face {face} in the part")),
+        }
     })
 }
 
@@ -88,33 +151,15 @@ pub fn mesh_with_max_deviation(
     for face in 0..loaded.binding.face_count {
         let verified = (|| {
             let check = FaceCheck::new(loaded, face, diagonal)?;
-            let local = refine_measured(initial, max_deviation_mm, check.margin(), |target| {
-                let mesh = triangulate::triangulate_for_deviation(
-                    &loaded.part,
-                    face,
-                    target,
-                    ANGULAR_DEFLECTION,
-                )?;
-                let measured = check.measure(&mesh, None)?;
+            refine_measured(initial, max_deviation_mm, check.margin(), |target| {
+                let k = loaded
+                    .part
+                    .triangulate_for_deviation(face, target, ANGULAR_DEFLECTION)
+                    .map_err(|e| e.to_string())?;
+                let labels = k.boundary.clone();
+                let mesh = FaceMesh::from(k);
+                let measured = check.measure(&mesh, Some(&labels))?;
                 Ok((mesh, measured))
-            });
-            local.or_else(|local_reason| {
-                refine_measured(initial, max_deviation_mm, check.margin(), |target| {
-                    let k = loaded
-                        .part
-                        .triangulate(face, target, ANGULAR_DEFLECTION)
-                        .map_err(|e| e.to_string())?;
-                    let mesh = FaceMesh {
-                        points: k.points,
-                        uv: k.uv,
-                        triangles: k.triangles,
-                        converged: k.converged,
-                        folded_dropped: k.folded_dropped,
-                    };
-                    let measured = check.measure(&mesh, Some(&k.boundary))?;
-                    Ok((mesh, measured))
-                })
-                .map_err(|why| format!("{local_reason}; exact-edge kernel fallback: {why}"))
             })
         })()
         .map_err(|why| refusal(loaded, face, why))?;
@@ -287,7 +332,9 @@ impl<'a> FaceCheck<'a> {
             area,
             curves,
             tolerance: 1e-7 * diagonal + 1e-8,
-            periods: triangulate::mesh_periods(&part.faces[face].surface),
+            periods: part
+                .face_periods(face)
+                .map_or([None, None], |(u, v)| [u, v]),
         })
     }
     fn margin(&self) -> f64 {
@@ -717,13 +764,9 @@ pub fn edges(loaded: &LoadedPart, deflection: f64) -> Vec<Vec<f64>> {
         if edge.samples.len() < 2 || length <= 1e-9 * deflection {
             continue;
         }
-        let kept = triangulate::thin(&edge.samples, &[], None, deflection, None);
-        out.push(
-            kept.into_iter()
-                // thin() returns indices from 0..edge.samples.len().
-                .flat_map(|k| point(edge.samples[k]))
-                .collect(),
-        );
+        let mut kept = Vec::new();
+        haecceity::cloud::thin_chordal(&edge.samples, deflection, &mut kept);
+        out.push(kept.into_iter().flat_map(point).collect());
     }
     out
 }
@@ -968,9 +1011,12 @@ mod tolerance_tests {
     #[test]
     fn coverage_rejects_a_surface_correct_half_sphere() {
         let loaded = sphere();
-        let mut mesh =
-            triangulate::triangulate_for_deviation(&loaded.part, 0, 0.1, ANGULAR_DEFLECTION)
-                .unwrap();
+        let mut mesh = FaceMesh::from(
+            loaded
+                .part
+                .triangulate_for_deviation(0, 0.1, ANGULAR_DEFLECTION)
+                .unwrap(),
+        );
         mesh.triangles.truncate(mesh.triangles.len() / 2);
         let measured = FaceCheck::new(&loaded, 0, diagonal(&loaded))
             .unwrap()

@@ -49,7 +49,6 @@ pub mod sightlines;
 pub mod standards;
 pub mod tolerance_block;
 pub mod tolerancing;
-pub mod triangulate;
 pub mod writer;
 
 pub mod bom;
