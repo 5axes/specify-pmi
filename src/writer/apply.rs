@@ -499,6 +499,73 @@ fn same_as_stated(
     out
 }
 
+/// A removal or clear of what the file already lacks: `items.remove` of a row that is open (a
+/// gap, or decided none) or of a number the file's history retired, and `clear` of a row nothing
+/// is stored for. Applied, it leaves the file as it is (removing a row leaves it open), so, as
+/// [`same_as_stated`] does for a fill restating a row, it is taken out of the list and named as
+/// unchanged: a host re-applying a removal it saved sends nothing. An id or number the file never
+/// had, and an entry the list also addresses another way, are left for validation to judge.
+fn already_removed(
+    loaded: &LoadedPart,
+    list: &mut EditList,
+    state: &dyn edits::FileState,
+) -> Vec<String> {
+    use edits::KindState::{DecidedNone, Gap};
+    let mut out = Vec::new();
+    let also = |list: &EditList, id: &str, verbs: &[&str]| {
+        verbs.iter().any(|verb| match *verb {
+            "fill" => list.fill.contains_key(id),
+            "change" => list.change.contains_key(id),
+            "none" => list.none.contains(id),
+            "accept_suggestions" => list.accept_suggestions.contains(id),
+            _ => list.clear.contains(id),
+        })
+    };
+    let open: Vec<String> = list
+        .items
+        .remove_ids
+        .iter()
+        .filter(|id| !id.starts_with(edits::FILE_PMI) && !id.starts_with("bom."))
+        .filter(|id| matches!(state.kind(id), Some(Gap { .. } | DecidedNone { .. })))
+        .filter(|id| !also(list, id, &["fill", "change", "accept_suggestions", "clear"]))
+        .cloned()
+        .collect();
+    for id in open {
+        list.items.remove_ids.remove(&id);
+        out.push(edits::removal_entry(&id));
+    }
+    let unstored: Vec<String> = list
+        .clear
+        .iter()
+        .filter(|id| !id.starts_with("bom."))
+        .filter(|id| matches!(state.kind(id), Some(Gap { .. })))
+        .filter(|id| !also(list, id, &["change", "none", "accept_suggestions"]))
+        .cloned()
+        .collect();
+    for id in unstored {
+        list.clear.remove(&id);
+        out.push(edits::key("clear", &id));
+    }
+    let missing: Vec<edits::Number> = list
+        .items
+        .remove
+        .iter()
+        .copied()
+        .filter(|n| state.requirement(n.0).is_none() && !list.items.change.contains_key(n))
+        .collect();
+    if !missing.is_empty()
+        && let Ok(source) = Source::of(&loaded.bytes)
+    {
+        let retired =
+            crate::characteristics::retired_numbers(&source.read.parts[loaded.binding.part]);
+        for n in missing.into_iter().filter(|n| retired.contains(&n.0)) {
+            list.items.remove.remove(&n);
+            out.push(edits::key("items.remove", &n.to_string()));
+        }
+    }
+    out
+}
+
 /// Whether `value` is the approval of a general dimension (`length:planes:…`, `location:holes:…`)
 /// the file states: the default the rules suggest for it as a measurement the file did not state
 /// (its nominal with the general tolerance), where the file states that nominal. Approving it
@@ -572,9 +639,11 @@ fn validated(
             .cloned()
             .unwrap_or_default(),
     };
+    let done = already_removed(loaded, &mut list, &state);
     let mut outcome = edits::validate(&list, &state);
-    outcome.entries += same.len();
+    outcome.entries += same.len() + done.len();
     outcome.unchanged.extend(same);
+    outcome.unchanged.extend(done);
     // A 0.2 answers file carries its face evidence: one saved on another revision of the part
     // is refused, as 0.2's write refused it ("stale answers").
     if let Some(answers) = &list.answers_file

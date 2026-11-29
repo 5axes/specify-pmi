@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { IntentReview, PmiAnswers } from '../../types/pmi.ts';
-import { asEngineTakes, forEngine, forScreens, statedRows, type StatedRows } from '../edits/adapter.ts';
+import { statedRows, type StatedRows } from '../edits/adapter.ts';
 import type { EditOutcome } from '../../engine/save.ts';
 import type { PendingEdits } from '../edits/pending.ts';
 import type { EditList, SaveEdits } from '../edits/types.ts';
@@ -15,8 +15,10 @@ export interface UseSpecifyHost {
   /** ``SpecifyReview``'s ``externalAnswers``: the file's stated values with the host's answers over them (as the local app
    * shows them), null until the file's feature table has been read. */
   externalAnswers: PmiAnswers | null;
-  /** The engine's review of the file under those answers, as the screens show it (``SpecifyReview``'s ``externalReview``):
-   * null until the table has been read and the review made, and again while another file is read. */
+  /** The engine's whole review of the file under those answers (``SpecifyHost.review``: questions and open as the screens
+   * show them, the intent with its general dimensions, numbers and anchors, problems), to pass straight to
+   * ``SpecifyReview``'s ``externalReview``: null until the table has been read and the review made, and again while
+   * another file is read. With ``acceptDefaults`` it is the review of what Save writes (Specify's defaults accepted). */
   externalReview: IntentReview | null;
   /** The table is read and the review made: ``reviewProps``, ``externalAnswers`` and ``externalReview`` are all set. */
   ready: boolean;
@@ -28,6 +30,7 @@ export interface UseSpecifyHost {
   /** The last save's refusal, naming each entry. */
   refused: SpecifyHostState['refused'];
   loading: boolean;
+  /** The engine's message when reading the table or making the review was refused (``ready`` stays false). */
   error: string | null;
   /** Reads the file's table again. */
   refresh(): Promise<void>;
@@ -67,11 +70,10 @@ export function useSpecifyHost(options: SpecifyHostOptions): UseSpecifyHost {
   useEffect(() => {
     if (!read || !options.client) return;
     let current = true;
-    void options.client.request<IntentReview>('review-analysis-given', { analysis: read.analysis, answers: forEngine(asEngineTakes(options.answers), stated!) })
-      .then((review) => { if (current) setReviewed({ read, review: forScreens(review, stated!, { generalDimensions }) }); }, () => {});
+    void host.review(read, stated!).then((review) => { if (current && review) setReviewed({ read, review }); });
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read, stated, options.client, answersKey]);
+  }, [read, stated, options.client, options.acceptDefaults, answersKey]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const externalAnswers = useMemo(() => stated ? { ...stated.values, ...options.answers } : null, [stated, answersKey]);
   const externalReview = read && reviewed?.read === read ? reviewed.review : null;

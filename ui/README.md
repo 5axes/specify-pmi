@@ -252,9 +252,14 @@ every held edit.
 
 The hook also returns `stated` (the file's `StatedRows`, to call `forEngine(answers, stated, { keep })`), `externalAnswers` and
 `externalReview` (SpecifyReview's props of those names: the file's stated values with the host's answers over them, as the local
-app shows them, and the engine's review of the file under the answers as the screens show it; the option `generalDimensions: true`
-includes the general dimensions' rows and questions in all three), all `null` until the file's feature table is
-read (and the review made), and `ready: boolean`, true when they and `reviewProps` are all set. `reviewProps.waiting`
+app shows them, and the engine's whole review of the file under the answers, to pass straight to `externalReview`; the option
+`generalDimensions: true` includes the general dimensions' rows and questions in all three), all `null` until the file's
+feature table is read (and the review made), and `ready: boolean`, true when they and `reviewProps` are all set. The review
+(`SpecifyHost.review(read, stated)`) is the engine's, nothing stripped or recomputed: its questions and `open` as the
+screens show them, its `intent` (the general dimensions in `intent.general`, characteristic numbers, anchors) and
+`problems`; with `acceptDefaults` it is the review of what Save writes (Specify's defaults accepted and marked as
+defaults), otherwise of the answers alone. If the engine refuses the table read or the review, `error` is its message
+(and `ready` stays false), so a host that waits on `ready || error` shows it. `reviewProps.waiting`
 is the last save's answers that wait on another answer (SpecifyReview's `waiting`); they stay held after the save. For
 the general dimensions: `statedRows(table, bare, analysis, { generalDimensions: true })` and
 `forScreens(review, stated, { generalDimensions: true })` include their rows and questions, and
@@ -264,7 +269,9 @@ Options: `saveVia(edits, file)` sends the edits (a list, or a list per part when
 transport (an HTTP session) instead of the worker, and may return `{ written: true, file, read, review }` for the part
 it reopened (and its write `report`, whose `waiting` entries stay held); `payload` is stored beside `project`; `bom: false` writes `bom.*` answers even when the file's table has no
 `bom.*` rows (otherwise they are left out). `save()` resolves to the outcome (`Edited`, `EditRefused`), or `null` when
-there is nothing to write.
+there is nothing to write. Save and `compose()` send only what changes the file: an entry the engine's check reports
+unchanged is dropped, whether an answer the file already states or a removal (or `clear`) of what it already lacks, so
+held edits re-applied to the file they were saved into send nothing.
 
 Styling: import `@draftwright/specify-ui/review.css` (the review alone; `style.css` adds the diff components). A review
 pane (`.pmi-lab-pane`) fills its nearest positioned container, so give the host element `position: relative` and a

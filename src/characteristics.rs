@@ -1392,6 +1392,22 @@ pub(crate) fn carry_revision(
     Ok(())
 }
 
+/// The numbers `p`'s history retired: those it records, or, for a history written before they
+/// were recorded, every number to its high-water mark that no entry holds (see [`History`]).
+/// None for a part without a (readable) history.
+pub(crate) fn retired_numbers(p: &PartPmi) -> BTreeSet<u64> {
+    let Ok(Some(h)) = history(p) else {
+        return BTreeSet::new();
+    };
+    match h.retired {
+        Some(retired) => retired.into_iter().collect(),
+        None => {
+            let held: BTreeSet<u64> = h.entries.iter().map(|e| e.number).collect();
+            (1..=h.high_water).filter(|n| !held.contains(n)).collect()
+        }
+    }
+}
+
 /// Only numbers actually carried by former characteristic roots count as retired; gaps below
 /// the high-water mark may instead be reserved foreign feature identifiers.
 pub(crate) fn retired(

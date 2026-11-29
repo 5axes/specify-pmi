@@ -789,14 +789,9 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
             Some(KindState::Stated { .. }) => {
                 removed_rows.insert(id.clone());
             }
-            Some(KindState::Gap { .. }) => failures.push(failure(
-                entry,
-                format!("the file states nothing for {id}, so there is nothing to remove"),
-            )),
-            Some(KindState::DecidedNone { .. }) => failures.push(failure(
-                entry,
-                format!("{id} is decided none: the file states nothing for it to remove"),
-            )),
+            // Open already, as the removal would leave it: it changes nothing (a removal the
+            // file shows done, sent again).
+            Some(KindState::Gap { .. } | KindState::DecidedNone { .. }) => unchanged.push(entry),
             Some(KindState::StoredChoice { .. }) => failures.push(failure(
                 entry,
                 format!("{id} is a stored choice; use clear to take it back"),
@@ -862,10 +857,8 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
         match state.kind(id) {
             None => failures.push(unknown_id(entry, id)),
             Some(KindState::DecidedNone { .. } | KindState::StoredChoice { .. }) => {}
-            Some(KindState::Gap { .. }) => failures.push(failure(
-                entry,
-                format!("nothing is stored for {id}, so there is nothing to clear"),
-            )),
+            // Nothing stored, as the clear would leave it: it changes nothing.
+            Some(KindState::Gap { .. }) => unchanged.push(entry),
             Some(KindState::Stated { value }) if id.starts_with("bom.") => failures.push(failure(
                 entry,
                 format!(
