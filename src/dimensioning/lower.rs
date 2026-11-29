@@ -89,6 +89,24 @@ pub(super) fn supports_and_groups(
     (supports, groups)
 }
 
+/// A location measured from a plane that holds a datum's faces (quiddity's support is the
+/// coplanar group, e.g. mfcad 10092's faces 5 and 17 with datum B on 17) is measured from
+/// the datum: its reference is the datum's own faces, as a drawing names it ("from B").
+fn datum_reference(input: &Input, from: &Support) -> Vec<usize> {
+    if from.plane
+        && let Some(datum) = input.datums.iter().find(|d| {
+            !d.faces.is_empty()
+                && d.faces.len() < from.faces.len()
+                && d.faces.iter().all(|f| from.faces.contains(f))
+        })
+    {
+        let mut faces = datum.faces.clone();
+        faces.sort_unstable();
+        return faces;
+    }
+    from.faces.clone()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower(
     required: Vec<Required>,
@@ -101,7 +119,11 @@ pub(super) fn lower(
     supports: &[Support],
     unresolved: &mut Vec<Map<String, Value>>,
 ) -> Result<(), String> {
-    for required in required {
+    for mut required in required {
+        // The datum's own faces carry a location from its plane (written and asked as "from B").
+        if let Kind::Location { from, .. } = &mut required.kind {
+            from.faces = datum_reference(input, from);
+        }
         if general.is_none() && !authorities.contains_key(&required.id) {
             continue;
         }
