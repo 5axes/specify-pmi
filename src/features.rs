@@ -12,9 +12,8 @@
 //!   hole now claims its proved planar floor as well as drill-point tips, while other defining/constituent ids can still differ between
 //!   the engines. The families are quiddity-rust's: Python's cross-family reconciliation
 //!   (`step_levels`) is not there; quiddity #123 now suppresses full-length OD bosses on turned bodies.
-//! - A pattern's member holes are found among the hole records by equality, the first not yet
-//!   taken (as quiddity-rust's own `fingerprint::derived_faces`), because `HolePattern` holds
-//!   copies of its members, not their indices (U2).
+//! - A pattern's member holes are the records quiddity names in its published `members`
+//!   (`holes/<k>`); `HolePattern` itself holds copies of its members, not their indices.
 //! - Recognition refuses a part a caller rebuilt (`rebuilt`) with unresolved faces or edges
 //!   ([`LoadedPart::degraded`]): its `Part` has lost haecceity's record of what did not
 //!   resolve, so its solids would be taken as valid.
@@ -410,24 +409,18 @@ pub(crate) fn recognise_with_accounting(
             .get(family)
             .and_then(Value::as_array)
             .ok_or_else(|| records(family, "not a list of records".into()))?;
-        let pool = families
-            .get(base)
-            .and_then(Value::as_array)
-            .ok_or_else(|| records(base, "not a list of records".into()))?;
         let pool_ids = ids
             .iter()
             .find(|(b, _)| *b == base)
             .map(|(_, v)| v.as_slice())
             .unwrap_or_default();
-        let mut taken = vec![false; pool.len()];
         for (n, record) in list.iter().enumerate() {
             let mut record = object(family, record)?;
             let id = format!("{family}/{n}");
-            let record_type = published
+            let entry = published
                 .get(id.as_str())
-                .ok_or_else(|| records(family, format!("no published type for {id}")))?
-                .record_type
-                .as_str();
+                .ok_or_else(|| records(family, format!("no published type for {id}")))?;
+            let record_type = entry.record_type.as_str();
             let kind = HOLE_PATTERN_KINDS
                 .iter()
                 .find(|(variant, _)| *variant == record_type)
@@ -441,21 +434,22 @@ pub(crate) fn recognise_with_accounting(
             let mut members = Vec::new();
             let mut notes = Vec::new();
             let mut member_dropped = false;
-            let listed = record.get(field).and_then(Value::as_array);
-            for (i, member) in listed.into_iter().flatten().enumerate() {
-                // The first record of the base family equal to the member, not yet taken
-                // (quiddity-rust's `fingerprint::derived_faces`).
-                // taken is allocated with pool.len(); k ranges over that same length.
-                let found = (0..pool.len()).find(|&k| !taken[k] && pool[k] == *member);
-                member_dropped |= found.is_some_and(|k| dropped.contains(&(base, k)));
-                match found.and_then(|k| {
-                    // k was found in 0..pool.len(); taken has the same length.
-                    taken[k] = true;
-                    pool_ids.get(k).cloned().flatten()
-                }) {
+            // quiddity names each member's own record (`Record.members`, `holes/<k>`).
+            for (i, member) in entry.members.iter().enumerate() {
+                let k = member
+                    .strip_prefix(base)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .and_then(|k| k.parse::<usize>().ok())
+                    .ok_or_else(|| records(family, format!("{id}: member {member} is not a {base} record")))?;
+                member_dropped |= dropped.contains(&(base, k));
+                match pool_ids.get(k).cloned().flatten() {
                     Some(id) => members.push(id),
                     None => notes.push(format!("member {i} has no faces in this part")),
                 }
+            }
+            let listed = record.get(field).and_then(Value::as_array).map_or(0, Vec::len);
+            for i in entry.members.len()..listed {
+                notes.push(format!("member {i} has no faces in this part"));
             }
             if member_dropped {
                 continue;
