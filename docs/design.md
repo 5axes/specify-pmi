@@ -165,7 +165,8 @@ except where a hash is taken (resume fingerprint, `pyjson.rs`).
 - Analysis (`schema` 1): `{schema, binding, faces: [Face], datum_candidates, features: [Feature], dimensioning, mates?,
   existing: [ExistingPmi], part: {material?, general_tolerance?, surface_finish?, coating?,
   heat_treatment?, edges?}, unmeasured_faces?: [{face, reason, detail}], resume?: {answers, dropped_answers?, unresolved?}, table: {rows, file_pmi, decided_none}}` (ExistingPmi adds `text`, `text_only?` and planner-named fields: answers.md, "What the file states, read back whole"). `Face { id, kind: plane|cylinder|cone|torus|
-  other, area, centroid, direction?, origin?, radius?, contact? }`. `Feature { id, family, record
+  other, area, centroid, direction?, origin?, radius?, plane?, axis?, contact? }` (`plane`, `axis`:
+  haecceity's exact `measure::plane`/`measure::axis`, read by a called-out distance). `Feature { id, family, record
   (JSON object), faces, members?, notes?, description? }`. Analysis snapshots add plain
   `description` text for turned bodies, face grooves, cylindrical profiles and concave
   fillets. `unmeasured_faces` is present only when a face with resolved geometry has no

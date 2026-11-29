@@ -30,6 +30,24 @@ pub struct Face {
     pub radius: Option<f64>,
     /// In an assembly, the other part this face rests on (`mates.contacts`).
     pub contact: Option<Value>,
+    /// A flat face's exact plane, as haecceity measures it (absent in an older analysis).
+    pub plane: Option<haecceity::measure::Plane>,
+    /// A cylindrical face's exact axis and radius (absent in an older analysis).
+    pub axis: Option<haecceity::measure::Axis>,
+}
+
+/// A face's exact `plane` or `axis` record, when it has one.
+fn exact<T: serde::de::DeserializeOwned>(
+    record: &Map<String, Value>,
+    key: &str,
+    id: i64,
+) -> Result<Option<T>> {
+    match record.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|e| Error::Invalid(format!("face {id}: '{key}' is unreadable: {e}"))),
+    }
 }
 
 impl Face {
@@ -82,6 +100,8 @@ impl Face {
             origin: vector("origin")?,
             radius: number("radius")?,
             contact: record.get("contact").filter(|c| !c.is_null()).cloned(),
+            plane: exact(record, "plane", id)?,
+            axis: exact(record, "axis", id)?,
         })
     }
 

@@ -266,17 +266,32 @@ impl Case {
         if name == "analysis"
             && value.get("faces").is_some()
             && value.get("datum_candidates").is_none()
-            && let Some(candidates) = self.datum_candidates()
+            && let Some(live) = self.live_facts()
         {
-            value["datum_candidates"] = candidates;
+            value["datum_candidates"] = live["datum_candidates"].clone();
+            // Each face's exact plane or axis, by id.
+            for face in value["faces"].as_array_mut().unwrap() {
+                let Some(id) = face["id"].as_u64() else {
+                    continue;
+                };
+                let Some(exact) = live["faces"].get(id as usize) else {
+                    continue;
+                };
+                for key in ["plane", "axis"] {
+                    if let Some(v) = exact.get(key) {
+                        face[key] = v.clone();
+                    }
+                }
+            }
         }
         Some(value)
     }
 
-    /// quiddity's datum candidates of the case's input, live: the captured 0.2.x analyses
-    /// predate them, and the rules choose default datums from them. None when the input is a
-    /// corpus file this run does not have. Made once per case and process.
-    fn datum_candidates(&self) -> Option<Value> {
+    /// The facts of the case's input that the captured 0.2.x analyses predate and the rules
+    /// read, made live: quiddity's datum candidates (`datum_candidates`) and each face's exact
+    /// plane or axis (`faces`, by index). None when the input is a corpus file this run does
+    /// not have. Made once per case and process.
+    fn live_facts(&self) -> Option<Value> {
         static MADE: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
         let made = MADE.get_or_init(Default::default);
         if let Some(found) = made.lock().unwrap().get(&self.name) {
@@ -285,8 +300,11 @@ impl Case {
         let found = self.input().map(|input| {
             let loaded = specify_pmi::part::load(&input, self.part())
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
-            specify_pmi::api::datum_candidates(&loaded, None)
-                .unwrap_or_else(|e| panic!("{}: {e}", self.name))
+            let candidates = specify_pmi::api::datum_candidates(&loaded, None)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            let faces = specify_pmi::features::describe_faces(&loaded)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            serde_json::json!({"datum_candidates": candidates, "faces": faces})
         });
         made.lock()
             .unwrap()

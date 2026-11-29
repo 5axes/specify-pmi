@@ -9,6 +9,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 - **Equal holes are asked about as one set whatever their length**, as the drawing's callout groups
   them: hole sets are quiddity's (`hole_sets`), so equal through holes of different lengths are
   one question (cgb207's six ⌀10 holes; one more set of two on cgb217 and cgb243).
+- **The analysis carries quiddity's datum facts and each face's exact geometry.** `datum_candidates`
+  (axis groups, coplanar groups with face areas and recess facts, a turned part's seats) is what the
+  default datums are now chosen from, and the picker's coplanar pick selects its groups; each face
+  gains `plane` or `axis` (haecceity's exact plane, or axis and radius), from which a called-out
+  distance is measured. Additive (analysis schema 1); an analysis without them proposes no default
+  datums and measures no called-out distance.
 - **A depth starts on the face quiddity names.** The writer anchors a planned depth's start on the
   plan's `start` faces (the surface the hole opens on, with its coplanar faces): on those faces when
   square to the axis, else at the axis point where the axis meets them. A depth that would start on a

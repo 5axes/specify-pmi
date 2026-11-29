@@ -73,6 +73,13 @@ pub struct Face {
     /// A cylinder's radius, a torus's minor radius; none for a cone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
+    /// A flat face's exact plane (`haecceity::measure::plane`): what a picked distance is
+    /// measured from and to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<haecceity::measure::Plane>,
+    /// A cylindrical face's exact axis and radius (`haecceity::measure::axis`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<haecceity::measure::Axis>,
 }
 
 /// A recognised feature (Python's `Feature`). Serialises as `Feature.to_dict`: `members` and
@@ -260,6 +267,8 @@ pub fn describe_faces(loaded: &LoadedPart) -> Result<Vec<Face>, FeatureError> {
                 direction: None,
                 origin: None,
                 radius: None,
+                plane: haecceity::measure::plane(part, index),
+                axis: haecceity::measure::axis(part, index),
             };
             if unresolved.contains(&index) {
                 return Ok(out);
