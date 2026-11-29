@@ -254,6 +254,11 @@ fn answers_refused(
         .collect()
 }
 
+/// The `not_written` line for an accepted question Specify has no suggestion for.
+fn no_suggestion_line(id: &str) -> String {
+    format!("accept_suggestions[\"{id}\"]: Specify has no suggestion for this question; answer it")
+}
+
 /// The choices the part asks that are not requirements and have no feature-table row (how holes
 /// are located, `part.locating`): an edit list may fill one (validated against its options) or
 /// decide it none where none is an option; it is stored beside the PMI, as it leaves none. By
@@ -1559,14 +1564,18 @@ fn applied_pmi(
     }
     let choices_asked = choice_questions(&table, &analysis);
     let dependent = dependent_questions(&list, &table, &analysis);
+    let mut no_suggestion: Vec<String> = Vec::new();
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
             .or_else(|| choices_asked.get(id).cloned().flatten())
             .or_else(|| dependent.get(id).cloned().flatten());
-        if let Some(s) = suggestion {
-            given.insert(id.clone(), s);
+        match suggestion {
+            Some(s) => {
+                given.insert(id.clone(), s);
+            }
+            None => no_suggestion.push(no_suggestion_line(id)),
         }
     }
     // A choice with no table row (how holes are located) writes nothing of its own: it is
@@ -1619,6 +1628,7 @@ fn applied_pmi(
         && list.items.remove_ids.is_empty()
     {
         let mut lines = super::Lines::default();
+        lines.not_written.extend(no_suggestion);
         if let Some(note) = analysis["resume_warning"].as_str() {
             lines.warnings.push(note.to_string());
         }
@@ -2259,6 +2269,7 @@ fn applied_pmi(
             }
         }
         lines.not_written.extend(held);
+        lines.not_written.extend(no_suggestion);
         let approved: Map<_, _> = given
             .iter()
             .filter(|(id, _)| !lines.waiting.iter().any(|w| &w.id == *id))

@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Accepting a question Specify has no suggestion for no longer refuses the edit list.** Such an
+  `accept_suggestions` entry (a part's material, say) was refused, blocking the rest of the save. It now
+  writes nothing, the question stays open, and the write report lists it under `not_written`. An unknown
+  id is still refused.
 - **A hole's function answer approves the other general sizes on its faces.** A counterbore's diameter
   beside a bore that takes H11 was written only when the function was left "general"; any answered
   `hole.function` (or fit) now approves it under the general tolerance, as accepting the whole intent did.

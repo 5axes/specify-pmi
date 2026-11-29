@@ -379,3 +379,25 @@ fn one_list_locates_holes_and_accepts_what_that_asks() {
     assert!(has(32.0), "the counterbore diameter");
     assert!(has(96.0) && has(60.0), "the rectangle's pitches");
 }
+
+#[test]
+fn accepting_a_question_with_no_suggestion_writes_the_rest_and_says_so() {
+    // The plate has no suggestion for its material. Accepting it writes nothing of its own and
+    // does not refuse the list: the fill beside it is saved, the question stays open, and the
+    // write and the check both name it under `not_written`. An unknown id is still refused.
+    let first = plate();
+    let line = r#"accept_suggestions["part.material"]: Specify has no suggestion for this question; answer it"#;
+    let text = r#"{"fill": {"part.general_tolerance": "ISO 2768-m"}, "accept_suggestions": ["part.material"]}"#;
+    let saved = run(&first, text).unwrap();
+    assert_eq!(saved.report.not_written, [line]);
+    let after = load_bytes("a.step", saved.bytes).unwrap();
+    assert_eq!(state(&after, "part.general_tolerance").0, "stated");
+    assert_eq!(state(&after, "part.material"), (json!("gap"), true));
+    let checked = specify_pmi::writer::apply::check(&first, text);
+    assert!(
+        checked.applicable && checked.failures.is_empty(),
+        "{checked:?}"
+    );
+    let unknown = run(&first, r#"{"accept_suggestions": ["part.nonsense"]}"#);
+    assert!(unknown.is_err());
+}
