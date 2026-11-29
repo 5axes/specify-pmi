@@ -5,11 +5,11 @@ variant 1) of five Combined Test Cases and one Fully-toleranced Test Case from t
 [NIST MBE PMI Validation and Conformance Testing Project](https://www.nist.gov/el/systems-integration-division-73400/mbe-pmi-validation-and-conformance-testing-project).
 They are works of the U.S. federal government and are not subject to copyright in the United
 States (public domain). They are kept here gzipped (`gzip -n -9`), otherwise unmodified, so the
-oracle and the tests need no network fetch.
+tests need no network fetch.
 
-Neither engine reads gzip: the oracle capture tool (`tools/capture.py`) and the Rust harness
-(`tests/common`, `Case::input`) decompress each file to a temporary `.stp` first, and the
-analysis binding's `source_sha256` is that of the decompressed bytes below.
+The test harness (`tests/common`, `Case::input`) decompresses each file to a temporary `.stp`
+first (as specify-core 0.2.x, which did not read gzip, was given them), and the analysis
+binding's `source_sha256` is that of the decompressed bytes below.
 
 | File | Copied from | Bytes | sha256 of the uncompressed file |
 |---|---|---|---|
@@ -30,7 +30,7 @@ finding output, rather than inventing a valid support for the lost datum.
 
 These exact AP203 source repairs now refuse a direct **kernel Add**. Each input
 has no foreign PMI, so Specify selects Replace before writing and still succeeds;
-there is no fallback after refusal and no Specify oracle expectation to change.
+there is no fallback after refusal.
 `tests/add_mode_upgrades.rs` checks both paths, exact ids, and the material readback.
 
 | Corpus file under `nist/` | Required repair / original ids |

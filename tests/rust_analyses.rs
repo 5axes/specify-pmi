@@ -230,18 +230,15 @@ fn general_dimensions_run_over_the_plates_plane_levels() {
     }
 }
 
-/// Both modelled-thread corpus inputs retain recognition and complete the writer path.
-/// Exact tap-drill defaults also ask for full-thread depth on ambiguous small bores.
+/// Both modelled-thread corpus inputs retain recognition, and their interview and intent.
+/// Exact tap-drill defaults also ask for full-thread depth on ambiguous small bores. Writing
+/// and resuming them is the corpus pass's (`tests/corpus_pass.rs`).
 #[test]
 fn modelled_thread_parts_still_analyse_interview_and_write() {
     let Some(corpus) = common::corpus_dir() else {
         eprintln!("skipped: no corpus (set QUIDDITY_CORPUS or SPECIFY_CORPUS)");
         return;
     };
-    let dir = std::env::temp_dir()
-        .join("specify-pmi-modelled-threads")
-        .join(std::process::id().to_string());
-    std::fs::create_dir_all(&dir).unwrap();
     // #75 replaces cgb243's member offsets with shared pattern origins/pitches
     // and Basic bolt circles, and consolidates General rows. Recognition
     // remains unchanged. Exact tap defaults add three depth questions,
@@ -249,17 +246,7 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
     // Exact unsupported proposals stay visible. Each ordinary question count includes
     // part.process (docs/process.md). The additional measurements are counted separately
     // because general dimensions are rows (Paul, 2026-11-21).
-    for (
-        file,
-        count,
-        freeforms,
-        question_count,
-        requirements,
-        general,
-        datums,
-        written,
-        not_written,
-    ) in [
+    for (file, count, freeforms, question_count, requirements, general, datums) in [
         (
             "cadgenbench_inputs/cgb243.step.gz",
             4,
@@ -268,10 +255,6 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             56,
             42, // 0.5.5 removes the two supporting-cap locations.
             3,
-            62,
-            &[
-                "shared planner dim:hole:128.220/bore.depth: bottom is unknown; bore extent is not an established blind drilling depth",
-            ][..],
         ),
         (
             "cadgenbench/threaded_connector_109.step",
@@ -281,8 +264,6 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             0,
             16, // 0.5.5 makes the connector's cap supporting evidence.
             2,
-            6,
-            &[][..],
         ),
     ] {
         let path = corpus.join(file);
@@ -359,40 +340,10 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
         assert_eq!(applied.requirements.len(), requirements, "{file}");
         assert_eq!(applied.general.len(), general, "{file}");
         assert_eq!(applied.datums.len(), datums, "{file}");
-        let loaded = specify_pmi::part::load(&path, None).unwrap();
-        let answers = json!({"part.material": "steel"});
-        let output = dir.join(format!(
-            "{}.step",
-            path.file_stem().unwrap().to_string_lossy()
-        ));
-        let report = write_parts(&[(&loaded, &applied, answers.as_object())], &output).unwrap();
-        // Besides the one line counting the dimensions under the general tolerance (#63).
-        let lines = report
-            .written
-            .iter()
-            .filter(|l| !l.ends_with("under the general tolerance"))
-            .count();
-        assert_eq!(lines, written, "{file}");
-        assert_eq!(
-            report.not_written, not_written,
-            "{file}: exact unresolved proposals"
-        );
-        let resumed = specify_pmi::part::load(&output, None).unwrap();
-        // ADR P11: stored are the answers that leave no PMI (the material is stated).
-        assert_eq!(
-            specify_pmi::resume::answers_for(&resumed).unwrap(),
-            Some(specify_pmi::feature_table::storable(
-                answers.as_object().unwrap()
-            )),
-            "{file}"
-        );
         println!(
-            "{file}: {count} measured threads, {freeforms} freeforms, {} questions, {} requirements, {} written, {} not written; answers resume",
+            "{file}: {count} measured threads, {freeforms} freeforms, {} questions, {} requirements",
             qs.len(),
             applied.requirements.len(),
-            report.written.len(),
-            report.not_written.len()
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

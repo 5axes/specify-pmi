@@ -1,55 +1,28 @@
-//! The command line (`specify-pmi`, the built binary) and `serve`, against the library and the
-//! Python oracle.
+//! The command line (`specify-pmi`, the built binary) and `serve`, against the library.
 //!
-//! The oracle sweep, [`the_command_line_matches_the_oracle`], is three checks (docs/design.md,
-//! "Feature ids cascade"), and every difference they find must have a verdict in
-//! `known_differences/cli.json`:
+//! [`the_command_line_composes_the_library`] checks composition, on the named wrapper cases
+//! in `file_cases`: the binary's `analyse`, `mesh`, `questions` and `write` outputs equal the
+//! library's own `api` results on the same inputs, exactly (the analysis file byte for byte),
+//! and each synthetic part's captured serve requests get the library's replies from
+//! `specify-pmi serve`. The captured usage command lines (`tests/fixtures/cli_oracle.json.gz`)
+//! are run for clap's usage errors and help.
 //!
-//! 1. **Composition**, on the named wrapper cases in `file_cases`: the binary's `analyse`, `mesh`,
-//!    `questions` and `write` outputs equal the library's own `api` results on the same inputs,
-//!    exactly (the analysis file byte for byte). This is where Rust-produced analyses are
-//!    checked: not against Python's, because feature ids differ by design (U2) and every
-//!    question id, answer key, intent requirement and report line embedding one would differ.
-//!    In a composition difference, `python` holds the library's result and `rust` the binary's.
-//! 2. **Python's inputs**: given Python's analysis and the oracle's answers (selected cases'
-//!    questions and scenarios), the binary's open questions are compared with Python's. Each
-//!    former whole-intent write has an exact not-applicable entry. Each
-//!    synthetic part's serve transcript is replayed reply by reply through `specify-pmi serve`
-//!    (an analyse reply by its envelope and mesh summary; questions, interpret, preview and
-//!    write replies, made from Python's analysis, fully, except a preview's anchor points,
-//!    which are compared with the library's on the same request and by which groups have one:
-//!    their values against Python's are the anchors sweep's, `tests/anchors.rs`). What other
-//!    areas' files explain is filtered out with `explained` (no stale check for them here).
-//! 3. **Exit codes, stdout and stderr** of the command lines in `tests/fixtures/cli_oracle.json.gz`
-//!    (Python's executable on the synthetic parts, captured by `tests/fixtures/cli_oracle.py`:
-//!    usage errors, help, refusals, failures, the summaries) and its serve session (malformed
-//!    lines, non-object requests, missing fields, unknown ops, refusals, anchoring another
-//!    file).
-//!
-//! The other tests check behaviour directly: specify-core's `test_assembly.py` command-line
-//! test, exit codes, and determinism (two runs give identical stdout and files).
+//! The other tests check behaviour directly: the command-line test of assemblies, exit codes,
+//! and determinism (two runs give identical stdout and files).
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use common::{
-    Difference, Tolerances, case, cases, check_known_with, compare, corpus_dir, explained,
-    is_error, load_known, read_json_gz, scenarios, without_threads_beyond_python,
-};
+use common::{Difference, Tolerances, cases, compare, corpus_dir, read_json_gz};
 use serde_json::{Map, Value, json};
 use specify_pmi::api;
 use specify_pmi::pyjson;
 use specify_pmi::rules;
 use specify_pmi::serve::Server;
-
-/// The areas whose known differences a CLI difference may already be explained by.
-const AREAS: [&str; 7] = [
-    "features", "existing", "rules", "mates", "mesh", "anchors", "writer",
-];
 
 // ---------------------------------------------------------------------------------------------
 // Running the binary
@@ -63,7 +36,7 @@ struct Run {
 }
 
 /// Runs the binary with `args`, in the repository root (so committed inputs can be named by
-/// their repository paths, as the CLI oracle names them).
+/// their repository paths, as the captured command lines name them).
 fn run<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Run {
     let out = Command::new(env!("CARGO_BIN_EXE_specify-pmi"))
         .args(args)
@@ -725,13 +698,17 @@ impl Session {
 // Differences
 // ---------------------------------------------------------------------------------------------
 
-fn difference(case: &str, path: &str, python: Option<Value>, rust: Option<Value>) -> Difference {
+fn difference(
+    case: &str,
+    path: &str,
+    expected: Option<Value>,
+    actual: Option<Value>,
+) -> Difference {
     Difference {
-        context: None,
         case: case.to_string(),
         path: path.to_string(),
-        python,
-        rust,
+        expected,
+        actual,
     }
 }
 
@@ -758,23 +735,6 @@ fn exactly(case: &str, at: &str, library: &Value, binary: &Value) -> Vec<Differe
     prefixed(compare(case, library, binary, &tolerances), at)
 }
 
-/// A comparison of the binary's `rust` with the oracle's `python`, once the threads Rust's
-/// diameter questions offer beyond Python's are set aside (stream S3;
-/// `common::without_threads_beyond_python`): every other option and choice must equal Python's.
-fn against_python(
-    case: &str,
-    python: &Value,
-    rust: &Value,
-    tolerances: &Tolerances,
-) -> Vec<Difference> {
-    compare(
-        case,
-        python,
-        &without_threads_beyond_python(rust),
-        tolerances,
-    )
-}
-
 /// Two texts that should be equal, as one difference if not.
 fn same_text(case: &str, path: &str, expected: &str, got: &str) -> Vec<Difference> {
     if expected == got {
@@ -786,44 +746,6 @@ fn same_text(case: &str, path: &str, expected: &str, got: &str) -> Vec<Differenc
         Some(json!(expected)),
         Some(json!(got)),
     )]
-}
-
-/// The differences between two lists of report lines, as multisets: `path[line]` (as the
-/// writer sweep, `tests/write_oracle.rs`, names them, so `writer.json` explains them here too).
-fn lines(case: &str, path: &str, python: &Value, rust: &Value) -> Vec<Difference> {
-    let count = |v: &Value| {
-        let mut m: BTreeMap<String, usize> = BTreeMap::new();
-        for l in v.as_array().into_iter().flatten() {
-            *m.entry(l.as_str().unwrap_or_default().to_string())
-                .or_default() += 1;
-        }
-        m
-    };
-    let (p, r) = (count(python), count(rust));
-    let mut out = Vec::new();
-    for line in p.keys().chain(r.keys()).collect::<BTreeSet<_>>() {
-        let (a, b) = (
-            p.get(line).copied().unwrap_or(0),
-            r.get(line).copied().unwrap_or(0),
-        );
-        if a != b {
-            out.push(difference(
-                case,
-                &format!("{path}[{line}]"),
-                (a > 0).then(|| json!(a)),
-                (b > 0).then(|| json!(b)),
-            ));
-        }
-    }
-    out
-}
-
-/// A write report against Python's: each list of lines as a multiset.
-fn report_lines(case: &str, python: &Value, rust: &Value) -> Vec<Difference> {
-    ["written", "not_written", "warnings"]
-        .iter()
-        .flat_map(|key| lines(case, &format!("write.{key}"), &python[key], &rust[key]))
-        .collect()
 }
 
 /// `text` with every occurrence of each `(from, to)` replaced, in order.
@@ -875,10 +797,7 @@ fn part_case(file: &str, k: Option<usize>) -> String {
 /// and gzipped inputs, one/two/three parts, explicit part selection, placed geometry,
 /// through/blind holes and patterns, and foreign PMI. CLI errors/refusals also have
 /// direct coverage in exit_codes_say_what_happened and the captured command lines.
-/// Selected corpus geometry remains in features/mesh, Python-intent writes and read-back in
-/// write_oracle, and questions/defaults/intents in rules_oracle. `python_inputs` below still
-/// checks every selected CLI question set and every scenario. Base corpus writes are the
-/// writer sweep's responsibility; SPECIFY_CORPUS_ALL=1 also replays them through the CLI.
+/// Corpus geometry, writes and read-back are the corpus pass's (`tests/corpus_pass.rs`).
 fn file_cases() -> Vec<(String, PathBuf, Vec<Option<usize>>)> {
     const WRAPPER_CASES: &[&str] = &[
         "parts/plate",
@@ -930,7 +849,7 @@ fn composition(dir: &Path) -> Vec<Difference> {
                 .map(|k| vec!["--part".to_string(), k.to_string()])
                 .unwrap_or_default();
 
-            // analyse: the file is Python's indent-1 text of the library's analysis.
+            // analyse: the file is the indent-1 text of the library's analysis.
             let a_path = dir.join(format!("analysis{tag}.json"));
             let mut args = vec!["analyse".to_string(), s(&input)];
             args.extend(part_args.clone());
@@ -1127,217 +1046,16 @@ fn composition(dir: &Path) -> Vec<Difference> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 2. Python's inputs
+// 2. Serve: each captured transcript's requests get the library's replies
 // ---------------------------------------------------------------------------------------------
 
-/// The binary's questions (all) and open ids for `answers` on Python's `analysis`, compared
-/// with Python's `questions` and `open` under `at`.
-fn questions_against(
-    dir: &Path,
-    name: &str,
-    at: &str,
-    analysis: &Value,
-    answers: &Value,
-    questions: &Value,
-    open: &Value,
-) -> Vec<Difference> {
-    let mut out = Vec::new();
-    let (a, q) = (dir.join("a.json"), dir.join("q.json"));
-    save(&a, analysis);
-    save(&q, answers);
-    let ran = run(&["questions", &s(&a), "--answers", &s(&q)]);
-    let opened = run(&["questions", &s(&a), "--answers", &s(&q), "--open"]);
-    if is_error(questions) {
-        // Python refused (a `ValueError`): the command line says `invalid answer: ...`.
-        let expected = format!(
-            "invalid answer: {}\n",
-            questions["message"].as_str().unwrap()
-        );
-        out.extend(same_text(
-            name,
-            &format!("{at}.questions.stderr"),
-            &expected,
-            &ran.stderr,
-        ));
-        out.extend(same_text(
-            name,
-            &format!("{at}.questions.exit"),
-            "2",
-            &ran.code.to_string(),
-        ));
-        return out;
-    }
-    let got: Value = serde_json::from_str(&ran.stdout).unwrap_or(Value::Null);
-    out.extend(prefixed(
-        against_python(name, questions, &got, &Tolerances::default()),
-        &format!("{at}.questions"),
-    ));
-    let got: Value = serde_json::from_str(&opened.stdout).unwrap_or(Value::Null);
-    let ids: Vec<Value> = got
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|q| q["id"].clone())
-        .collect();
-    out.extend(prefixed(
-        against_python(name, open, &Value::Array(ids), &Tolerances::default()),
-        &format!("{at}.open"),
-    ));
-    out
-}
-
-/// The command line's stderr for Python's refusal `failure` of an apply.
-fn removed_write(case: &str, old: Value) -> Difference {
-    difference(case, "whole_intent_write", Some(old), None)
-}
-
-fn python_inputs(dir: &Path) -> Vec<Difference> {
-    let started = std::time::Instant::now();
-    let mut out = Vec::new();
-    let all = cases();
-    let (mut asked, mut writes, mut scenario_count) = (0, 0, 0);
-    // Questions on every part's Python analysis: no STEP needed.
-    for c in &all {
-        let (Some(analysis), Some(questions)) = (c.artifact("analysis"), c.artifact("questions"))
-        else {
-            continue;
-        };
-        if is_error(&analysis) {
-            continue;
-        }
-        for label in ["none", "defaults"] {
-            let set = &questions[label];
-            if is_error(set) {
-                continue;
-            }
-            asked += 1;
-            out.extend(questions_against(
-                dir,
-                &c.name,
-                &format!("questions.{label}"),
-                &analysis,
-                &set["answers"],
-                &set["questions"],
-                &set["open"],
-            ));
-        }
-    }
-    // Wrapper writes on committed fixtures (including assemblies and foreign PMI).
-    // Corpus writes repeat write_oracle's reports and rules_oracle's intents; leave that
-    // geometry work to the library sweeps unless the full local sweep was requested.
-    for c in all
-        .iter()
-        .filter(|c| c.part().is_none() && (c.kind() != "corpus" || common::all_corpus()))
-    {
-        let Some(report) = c.artifact("write") else {
-            continue;
-        };
-        if report.get("skipped").is_some() {
-            continue;
-        }
-        let count = c.meta["parts"].as_u64().unwrap_or(1) as usize;
-        let part_cases: Vec<String> = if count > 1 {
-            (0..count).map(|k| format!("{}#{k}", c.name)).collect()
-        } else {
-            vec![c.name.clone()]
-        };
-        let found: Option<Vec<(String, Value, Value)>> = part_cases
-            .iter()
-            .map(|n| {
-                let p = all.iter().find(|p| p.name == *n)?;
-                Some((n.clone(), p.artifact("analysis")?, p.artifact("apply")?))
-            })
-            .collect();
-        let Some(found) = found else { continue };
-        if found.iter().any(|(_, a, _)| is_error(a)) {
-            continue;
-        }
-        if c.input().is_none() {
-            continue;
-        }
-        writes += 1;
-        let status: Vec<_> = found
-            .iter()
-            .map(|(name, _, apply)| json!({"part": name, "error": apply.get("error")}))
-            .collect();
-        out.push(removed_write(
-            &c.name,
-            json!({"apply": status, "write_error": report.get("error")}),
-        ));
-    }
-    // Every scenario: its questions, and its intent (and report, when it writes with answers,
-    // as the command line always does) through `write`.
-    for sc in scenarios() {
-        let Some(result) = &sc.result else { continue };
-        let c = case(&sc.case);
-        let Some(analysis) = c.artifact("analysis") else {
-            continue;
-        };
-        let name = format!("scenarios/{}", sc.name);
-        scenario_count += 1;
-        out.extend(questions_against(
-            dir,
-            &name,
-            "scenario",
-            &analysis,
-            &sc.answers,
-            &result["questions"],
-            &result["open"],
-        ));
-        if c.input().is_some() {
-            out.push(removed_write(
-                &name,
-                json!({
-                    "accept_defaults": sc.spec.get("accept_defaults") != Some(&json!(false)),
-                    "apply_error": result["apply"].get("error"),
-                    "write": sc.spec.get("write"),
-                }),
-            ));
-        }
-    }
-    out.extend(serve_replays(dir));
-    println!(
-        "python inputs: {asked} question sets, {writes} file writes, {scenario_count} scenarios in {:?}",
-        started.elapsed()
-    );
-    out
-}
-
-/// The mesh summary fields both engines must agree on (the rest, triangles, areas, box and
-/// edges, are properties of the triangulation, judged by the mesh sweep).
-fn mesh_fields(mesh: &Value, from_summary: bool) -> Value {
-    let face_count = if from_summary {
-        mesh["face_count"].clone()
-    } else {
-        json!(mesh["faces"].as_array().map_or(0, Vec::len))
-    };
-    json!({
-        "format": mesh["format"], "version": mesh["version"], "binding": mesh["binding"],
-        "face_count": face_count, "missing": mesh["missing"],
-    })
-}
-
-/// A reply without the keys named.
-fn without(reply: &Value, path: &[&str], key: &str) -> Value {
-    let mut out = reply.clone();
-    let mut at = &mut out;
-    for p in path {
-        match at.get_mut(*p) {
-            Some(next) => at = next,
-            None => return out,
-        }
-    }
-    if let Some(map) = at.as_object_mut() {
-        map.remove(key);
-    }
-    out
-}
-
-/// Each synthetic part's serve transcript replayed through `specify-pmi serve`.
-fn serve_replays(dir: &Path) -> Vec<Difference> {
+/// Each synthetic part's captured serve requests sent through `specify-pmi serve`, every
+/// reply against the library's own `Server` on the same request.
+fn serve_composition(dir: &Path) -> Vec<Difference> {
     let mut out = Vec::new();
     let output = dir.join("served");
     std::fs::create_dir_all(&output).unwrap();
+    let mut replayed = 0;
     for c in cases() {
         let Some(transcript) = c.artifact("serve") else {
             continue;
@@ -1348,100 +1066,27 @@ fn serve_replays(dir: &Path) -> Vec<Difference> {
             ("{input}", input_s.as_str()),
             ("{output}", output_s.as_str()),
         ];
-        let to_python = [
-            (input_s.as_str(), "{input}"),
-            (output_s.as_str(), "{output}"),
-        ];
         let name = format!("{}@serve", c.name);
         let mut session = Session::start();
         let mut library = Server::default();
         for (i, entry) in transcript.as_array().unwrap().iter().enumerate() {
             let request = replaced_in(&entry["request"], &to_rust);
+            let op = request["op"].as_str().unwrap_or_default().to_string();
             let reply = session.line(&request.to_string()).expect("a reply");
-            let mut reply = replaced_in(&reply, &to_python);
-            if let Some(trace) = reply.pointer_mut("/error/trace") {
-                *trace = json!("(omitted)");
-            }
-            let python = &entry["reply"];
-            let op = request["op"].as_str().unwrap_or_default();
-            let at = format!("serve[{i}].{op}");
-            let tolerances = Tolerances::default();
-            match op {
-                "analyse" if python["ok"] == json!(true) => {
-                    // The envelope, and the mesh by what both engines must agree on; the
-                    // analysis is the Rust engine's (feature ids cascade) and checked by
-                    // composition.
-                    let envelope = |r: &Value| {
-                        let keys: Vec<&String> = r["result"]
-                            .as_object()
-                            .map(|m| m.keys().collect())
-                            .unwrap_or_default();
-                        json!({"id": r["id"], "ok": r["ok"], "keys": keys})
-                    };
-                    out.extend(prefixed(
-                        against_python(&name, &envelope(python), &envelope(&reply), &tolerances),
-                        &at,
-                    ));
-                    out.extend(prefixed(
-                        against_python(
-                            &name,
-                            &mesh_fields(&python["result"]["mesh"], true),
-                            &mesh_fields(&reply["result"]["mesh"], false),
-                            &tolerances,
-                        ),
-                        &format!("{at}.mesh"),
-                    ));
+            let expected = library.reply(&request);
+            let scrub = |mut r: Value| {
+                if let Some(trace) = r.pointer_mut("/error/trace") {
+                    *trace = json!("(omitted)");
                 }
-                "preview" if python["ok"] == json!(true) => {
-                    let p = without(python, &["result", "intent"], "anchors");
-                    let r = without(&reply, &["result", "intent"], "anchors");
-                    out.extend(prefixed(against_python(&name, &p, &r, &tolerances), &at));
-                    // Which groups have an anchor, against Python; the anchors themselves,
-                    // against the library on the same request.
-                    let keys = |v: &Value| -> Value {
-                        json!(
-                            v.pointer("/result/intent/anchors")
-                                .and_then(Value::as_object)
-                                .map(|m| m.keys().cloned().collect::<Vec<_>>())
-                        )
-                    };
-                    out.extend(prefixed(
-                        against_python(&name, &keys(python), &keys(&reply), &tolerances),
-                        &format!("{at}.anchors"),
-                    ));
-                    let expected = replaced_in(&library.reply(&request), &to_python);
-                    out.extend(exactly(
-                        &name,
-                        &format!("composition.{at}"),
-                        &expected,
-                        &reply,
-                    ));
-                }
-                "write" if python["ok"] == json!(true) && reply["ok"] == json!(true) => {
-                    let p = without(python, &["result"], "report");
-                    let r = without(&reply, &["result"], "report");
-                    out.extend(prefixed(against_python(&name, &p, &r, &tolerances), &at));
-                    out.extend(report_lines(
-                        &name,
-                        &python["result"]["report"],
-                        &reply["result"]["report"],
-                    ));
-                    out.extend(same_text(
-                        &name,
-                        &format!("{at}.output"),
-                        python["result"]["report"]["output"]
-                            .as_str()
-                            .unwrap_or_default(),
-                        reply["result"]["report"]["output"]
-                            .as_str()
-                            .unwrap_or_default(),
-                    ));
-                }
-                _ => out.extend(prefixed(
-                    against_python(&name, python, &reply, &tolerances),
-                    &at,
-                )),
-            }
+                r
+            };
+            // A write's report names the file it wrote: both wrote the same path in turn.
+            out.extend(exactly(
+                &name,
+                &format!("composition.serve[{i}].{op}"),
+                &scrub(expected),
+                &scrub(reply),
+            ));
         }
         out.extend(same_text(
             &name,
@@ -1449,26 +1094,30 @@ fn serve_replays(dir: &Path) -> Vec<Difference> {
             "0",
             &session.finish().to_string(),
         ));
+        replayed += 1;
     }
+    assert!(replayed > 0, "no serve transcripts replayed");
     let _ = std::fs::remove_dir_all(&output);
     out
 }
 
 // ---------------------------------------------------------------------------------------------
-// 3. Exit codes, stdout and stderr against Python's executable
+// 3. Usage errors and help
 // ---------------------------------------------------------------------------------------------
 
-fn command_lines(dir: &Path) -> Vec<Difference> {
-    let oracle = read_json_gz(&common::fixtures().join("cli_oracle.json.gz"));
-    let mut out = Vec::new();
-    let runs = oracle["runs"].as_array().unwrap();
+/// The captured command lines' usage errors and help under clap (`usage_or_help`), and every
+/// whole-intent `write` refused as removed.
+fn usage_runs(dir: &Path) {
+    let captured = read_json_gz(&common::fixtures().join("cli_oracle.json.gz"));
+    let runs = captured["runs"].as_array().unwrap();
+    let mut usage = 0;
     for (i, r) in runs.iter().enumerate() {
         let name = format!("cli/{}", r["name"].as_str().unwrap());
         let tmp = dir.join(format!("run{i}"));
         std::fs::create_dir_all(&tmp).unwrap();
         for (file, spec) in r["inputs"].as_object().unwrap() {
             let text = if let Some(a) = spec.get("artifact") {
-                let c = case(a[0].as_str().unwrap());
+                let c = common::case(a[0].as_str().unwrap());
                 c.artifact(a[1].as_str().unwrap()).unwrap().to_string()
             } else if let Some(v) = spec.get("json") {
                 v.to_string()
@@ -1484,565 +1133,46 @@ fn command_lines(dir: &Path) -> Vec<Difference> {
             .iter()
             .map(|a| a.as_str().unwrap().replace("{tmp}", &tmp_s))
             .collect();
-        let ran = run(&args);
-        let scrub = |t: &str| t.replace(&tmp_s, "{tmp}");
-        let (stdout, stderr) = (scrub(&ran.stdout), scrub(&ran.stderr));
         let whole_intent =
             args.first().is_some_and(|a| a == "write") && !name.starts_with("cli/usage/");
-        if whole_intent {
-            assert_eq!(ran.code, 2, "{name}: {stderr}");
-            assert!(
-                stderr.contains("whole-intent write was removed"),
-                "{name}: {stderr}"
-            );
-            assert!(stdout.is_empty(), "{name}: {stdout}");
-            out.push(removed_write(
-                &name,
-                json!({"argv": r["argv"], "exit": r["exit"]}),
-            ));
-            std::fs::remove_dir_all(&tmp).unwrap();
-            continue;
-        }
-        // Python specify-core is retired and the command line is parsed by clap, so help and
-        // usage errors are clap's text, not argparse's: the captures' stdout and stderr differ
-        // (explained by `cli/usage/*` in known_differences/cli.json). What matters is checked
-        // here instead: the exit code (compared with Python's below, as for every run), a usage
-        // error's message on stderr naming the argument at fault with nothing on stdout, and
-        // help on stdout.
-        if let Some(rest) = name.strip_prefix("cli/usage/") {
-            usage_or_help(rest, r["exit"].as_i64().unwrap(), &stdout, &stderr);
-        }
-
-        out.extend(same_text(
-            &name,
-            "exit",
-            &r["exit"].to_string(),
-            &ran.code.to_string(),
-        ));
-        if r["stdout_noise"].as_u64().unwrap_or(0) > 0 {
-            out.push(difference(
-                &name,
-                "stdout_noise",
-                Some(r["stdout_noise"].clone()),
-                Some(json!(0)),
-            ));
-        }
-        let python_stdout = r["stdout"].as_str().unwrap();
-        let parsed = (
-            serde_json::from_str::<Value>(python_stdout),
-            serde_json::from_str::<Value>(&stdout),
-        );
-        match parsed {
-            (Ok(p), Ok(q)) => {
-                let diffs = prefixed(
-                    against_python(&name, &p, &q, &Tolerances::default()),
-                    "stdout",
+        let usage_case = name.strip_prefix("cli/usage/");
+        if whole_intent || usage_case.is_some() {
+            let ran = run(&args);
+            let scrub = |t: &str| t.replace(&tmp_s, "{tmp}");
+            let (stdout, stderr) = (scrub(&ran.stdout), scrub(&ran.stderr));
+            if whole_intent {
+                assert_eq!(ran.code, 2, "{name}: {stderr}");
+                assert!(
+                    stderr.contains("whole-intent write was removed"),
+                    "{name}: {stderr}"
                 );
-                // The text too, unless Rust's stdout holds threads beyond Python's (which the
-                // value comparison has set aside).
-                if diffs.is_empty() && without_threads_beyond_python(&q) == q {
-                    out.extend(same_text(&name, "stdout.text", python_stdout, &stdout));
-                }
-                out.extend(diffs);
-            }
-            _ => out.extend(same_text(&name, "stdout", python_stdout, &stdout)),
-        }
-        out.extend(same_text(
-            &name,
-            "stderr",
-            r["stderr"].as_str().unwrap(),
-            &stderr,
-        ));
-        for (file, python) in r["written"].as_object().unwrap() {
-            let rust = std::fs::read_to_string(tmp.join(file))
-                .ok()
-                .map(|t| scrub(&t));
-            if python.as_str() != rust.as_deref() {
-                out.push(difference(
-                    &name,
-                    &format!("written.{file}"),
-                    Some(python.clone()),
-                    rust.map(Value::String),
-                ));
+                assert!(stdout.is_empty(), "{name}: {stdout}");
+            } else if let Some(rest) = usage_case {
+                usage_or_help(rest, r["exit"].as_i64().unwrap(), &stdout, &stderr);
+                usage += 1;
             }
         }
         let _ = std::fs::remove_dir_all(&tmp);
     }
-    // The serve session.
-    let tmp = dir.join("serve");
-    std::fs::create_dir_all(&tmp).unwrap();
-    let tmp_s = s(&tmp);
-    let mut session = Session::start();
-    let serve = &oracle["serve"];
-    for (i, entry) in serve["lines"].as_array().unwrap().iter().enumerate() {
-        let line = entry["line"].as_str().unwrap().replace("{tmp}", &tmp_s);
-        let reply = session
-            .line(&line)
-            .map(|r| replaced_in(&r, &[(tmp_s.as_str(), "{tmp}")]));
-        let reply = reply.map(|mut r| {
-            if let Some(trace) = r.pointer_mut("/error/trace") {
-                *trace = json!("(omitted)");
-            }
-            r
-        });
-        out.extend(prefixed(
-            against_python(
-                "cli/serve",
-                &entry["reply"],
-                &reply.unwrap_or(Value::Null),
-                &Tolerances::default(),
-            ),
-            &format!("lines[{i}]"),
-        ));
-    }
-    out.extend(same_text(
-        "cli/serve",
-        "exit",
-        &serve["exit"].to_string(),
-        &session.finish().to_string(),
-    ));
-    let _ = std::fs::remove_dir_all(&tmp);
-    // The executables: specify-pmi's package scripts against this crate's binaries.
-    let cargo =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-    let names = regex::Regex::new(r#"(?m)^\[\[bin\]\]\s*\nname = "([^"]+)""#).unwrap();
-    let ours: BTreeSet<String> = names
-        .captures_iter(&cargo)
-        .map(|c| c[1].to_string())
-        .collect();
-    for program in oracle["programs"].as_array().unwrap() {
-        // The oracle's `specify-core` executable is this crate's `specify-pmi`.
-        let program = match program.as_str().unwrap() {
-            "specify-core" => "specify-pmi",
-            other => other,
-        };
-        if !ours.contains(program) {
-            out.push(difference(
-                "cli/programs",
-                &format!("programs.{program}"),
-                Some(json!(program)),
-                None,
-            ));
-        }
-    }
-    // The analysis and intent files' text: Python's `json.dumps(indent=1)` against what the
-    // command line writes for the same values (a float reaches the file through serde_json,
-    // which has no non-finite number, then pyjson's indent-1 form).
-    for (key, python) in oracle["json_text"].as_object().unwrap() {
-        let value = match key.as_str() {
-            "nan" => serde_json::to_value(f64::NAN).unwrap(),
-            "infinity" => serde_json::to_value(f64::INFINITY).unwrap(),
-            "minus_infinity" => serde_json::to_value(f64::NEG_INFINITY).unwrap(),
-            "non_ascii" => json!("Ø6.6 H11, ±0.1, Ra 0.8 µm, M5×0.8, ⌀4.2"),
-            other => panic!("json_text: unknown value {other}"),
-        };
-        out.extend(same_text(
-            "cli/json-text",
-            &format!("json_text.{key}"),
-            python.as_str().unwrap(),
-            &pyjson::dumps_indent1(&value),
-        ));
-    }
-    println!(
-        "command lines: {} runs and a serve session of {} lines",
-        runs.len(),
-        serve["lines"].as_array().unwrap().len()
-    );
-    out
-}
-
-// ---------------------------------------------------------------------------------------------
-// The sweep
-// ---------------------------------------------------------------------------------------------
-
-/// Stale checks cover the CLI operations exercised: selected questions, fixture base writes,
-/// and scenarios. Full corpus base-write history remains active with SPECIFY_CORPUS_ALL=1.
-/// Without corpus inputs, unavailable corpus operations are also left out.
-fn check_area(differences: &[Difference]) {
-    let path = common::known_differences_file("cli");
-    let entries: Vec<_> = load_known(&path)
-        .into_iter()
-        .filter(|e| {
-            if exact_default_array(e) {
-                return false;
-            }
-            common::all_corpus()
-                || !e.case.starts_with("corpus/")
-                || (!e.path.starts_with("write") && !e.path.starts_with("apply") && e.path != "whole_intent_write"
-                // Mixed question/write verdicts still explain every observed difference.
-                // Their exact selected question values are independently snapshot-checked.
-                && (e.path != "*" || differences.iter().any(|d| e.matches(d))))
-        })
-        .collect();
-    let mut entries: Vec<_> = if corpus_dir().is_some() {
-        entries
-    } else {
-        let on_corpus: Vec<String> = scenarios()
-            .into_iter()
-            .filter(|s| s.case.starts_with("corpus/"))
-            .map(|s| format!("scenarios/{}", s.name))
-            .collect();
-        println!("no corpus: corpus entries of cli not checked");
-        entries
-            .into_iter()
-            .filter(|e| {
-                (!e.case.starts_with("corpus/") && !on_corpus.contains(&e.case))
-                    || differences.iter().any(|d| e.matches(d))
-            })
-            .collect()
-    };
-    // A broad pre-existing comparison cannot satisfy an exact retired-command case.
-    entries.sort_by_key(|entry| entry.path != "whole_intent_write");
-    check_known_with(&path.display().to_string(), &entries, differences);
-}
-
-/// The 0.5.5 review pins complete captured default arrays. Check those
-/// before round 6's field-level comparison projects out known rule departures.
-fn exact_default_array(entry: &common::KnownDifference) -> bool {
-    entry.path == "questions.defaults.questions" && entry.exact.is_some()
-}
-
-fn check_default_arrays(differences: &[Difference]) {
-    let entries: Vec<_> = load_known(&common::known_differences_file("cli"))
-        .into_iter()
-        .filter(exact_default_array)
-        .filter(|entry| common::case_selected(&entry.case))
-        .collect();
-    let cases: BTreeSet<_> = entries.iter().map(|entry| entry.case.as_str()).collect();
-    let actual: Vec<_> = differences
-        .iter()
-        .filter(|d| {
-            cases.contains(d.case.as_str()) && d.exact().0 == "questions.defaults.questions"
-        })
-        .cloned()
-        .collect();
-    check_known_with("cli_arrays.json", &entries, &actual);
-}
-
-/// CLI prefixes artifact names onto paths, whereas rules_oracle puts them in case names.
-/// Inherit only exact reviewed old/new values, not the broader verdict scopes. Composition
-/// still compares the CLI with the library independently, without filtering any difference.
-fn without_reviewed_rule_departures(differences: Vec<Difference>) -> Vec<Difference> {
-    let reviewed = common::read_json_gz(&common::fixtures().join("rule_defaults_oracle.json.gz"));
-    let key = |case: &str, path: &str, python: &Value, rust: &Value| {
-        format!("{case}\0{}\0{python}\0{rust}", path.replace(".[", "["))
-    };
-    let mut known = std::collections::HashSet::new();
-    for d in reviewed.as_array().unwrap() {
-        let (case, artifact) = d["case"].as_str().unwrap().rsplit_once('/').unwrap();
-        for prefix in [format!("{artifact}."), format!("scenario.{artifact}.")] {
-            known.insert(key(
-                case,
-                &format!("{prefix}{}", d["path"].as_str().unwrap()),
-                &d["python"],
-                &d["rust"],
-            ));
-        }
-    }
-    // Python's accepted-default answers preserve its old datum overrides. That keeps
-    // different question membership from rules_oracle's newly accepted defaults. Pin these
-    // additional CLI variants exactly, including each field's old and new value.
-    let variants = json!([
-        [
-            "corpus/cadgenbench/flanged_spool_132",
-            "questions.defaults.questions[15].faces[0]",
-            69,
-            34
-        ],
-        [
-            "corpus/cadgenbench/flanged_spool_132",
-            "questions.defaults.questions[15].faces[1]",
-            null,
-            89
-        ],
-        [
-            "corpus/cadgenbench/flanged_spool_132",
-            "questions.defaults.questions[15].default[0]",
-            69,
-            34
-        ],
-        [
-            "corpus/cadgenbench/flanged_spool_132",
-            "questions.defaults.questions[15].default[1]",
-            null,
-            89
-        ],
-        [
-            "corpus/cadgenbench/flanged_spool_132",
-            "questions.defaults.questions[16].faces[0]",
-            55,
-            69
-        ],
-        [
-            "corpus/cadgenbench/flanged_spool_132",
-            "questions.defaults.questions[16].default[0]",
-            55,
-            69
-        ],
-        [
-            "corpus/gramel/string_post",
-            "questions.defaults.questions[15].faces[0]",
-            11,
-            0
-        ],
-        [
-            "corpus/gramel/string_post",
-            "questions.defaults.questions[15].default[0]",
-            11,
-            0
-        ],
-        [
-            "corpus/gramel/string_post",
-            "questions.defaults.questions[16].faces[0]",
-            null,
-            8
-        ],
-        [
-            "corpus/gramel/string_post",
-            "questions.defaults.questions[16].default[0]",
-            null,
-            8
-        ],
-        [
-            "parts/stack#2",
-            "questions.defaults.open[1]",
-            null,
-            "diameter.runout:turned_steps:3"
-        ]
-    ]);
-    for v in variants.as_array().unwrap() {
-        known.insert(key(
-            v[0].as_str().unwrap(),
-            v[1].as_str().unwrap(),
-            &v[2],
-            &v[3],
-        ));
-    }
-    differences
-        .into_iter()
-        .filter(|d| !known.contains(&key(&d.case, &d.path, &json!(d.python), &json!(d.rust))))
-        .collect()
-}
-
-/// Keep CLI/serve envelopes of measurement origins, ordered notes, planner reports (including
-/// general-dimension omissions under P11), combined classes, and standalone dimension rows
-/// (general dimensions are rows (Paul, 2026-11-21)). Keep these under the
-/// library rules' exact before/after guard.
-/// The snapshot retains its original datum-origin filename. Older reviewed CLI differences
-/// retain their existing verdicts; composition never enters this snapshot.
-fn check_datum_origin_departures(differences: &[Difference]) {
-    const PATTERN: &str = "measurement datum defaults in CLI and serve envelopes";
-    let prior: Vec<_> = load_known(&common::known_differences_file("cli"))
-        .into_iter()
-        .filter(|e| {
-            e.exact.is_none()
-                && e.pattern != PATTERN
-                && e.pattern != "Shared planner report item in serve (#75)"
-                && e.pattern != "Exact tap-drill defaults and dependent question order"
-                && e.pattern != "Combined ISO 2768 class choices in CLI and serve"
-                && e.pattern != "Absolute slash bounds are accepted by CLI answers"
-                && e.pattern != "Open questions are gaps: write writes what is answered (#228)"
-                && e.pattern != "general dimensions are rows (Paul, 2026-11-21)"
-        })
-        .collect();
-    let ties: Vec<_> = load_known(&common::known_differences_file("cli"))
-        .into_iter()
-        .filter(|entry| entry.pattern == PATTERN && entry.verdict == "equivalent")
-        .collect();
-    let mut departures: Vec<Value> = differences
-        .iter()
-        .filter(|d| !prior.iter().any(|e| e.matches(d)))
-        .map(|d| {
-            let mut row =
-                json!({"case": d.case, "path": d.path, "python": d.python, "rust": d.rust});
-            if ties.iter().any(|entry| entry.matches(d)) {
-                row["verdict"] = json!("equivalent");
-            }
-            row
-        })
-        .collect();
-    let on_corpus: BTreeSet<String> = scenarios()
-        .into_iter()
-        .filter(|s| s.case.starts_with("corpus/"))
-        .map(|s| format!("scenarios/{}", s.name))
-        .collect();
-    let available = |v: &Value| {
-        let case = v["case"].as_str().unwrap();
-        let path = v["path"].as_str().unwrap();
-        if !common::case_selected(case) {
-            return false;
-        }
-        if !common::all_corpus()
-            && case.starts_with("corpus/")
-            && (path.starts_with("write") || path.starts_with("apply"))
-        {
-            return false;
-        }
-        // Questions use captured analyses and are checked even without STEP inputs.
-        corpus_dir().is_some()
-            || path.starts_with("questions.")
-            || path.starts_with("scenario.")
-            || (!case.starts_with("corpus/") && !on_corpus.contains(case))
-    };
-    let order = |items: &mut Vec<Value>| {
-        items.sort_by(|a, b| {
-            (a["case"].as_str(), a["path"].as_str()).cmp(&(b["case"].as_str(), b["path"].as_str()))
-        })
-    };
-    order(&mut departures);
-    let path = common::fixtures().join("cli_datum_origins.json.gz");
-    if std::env::var_os("UPDATE_CLI_DATUM_ORIGINS").is_some() {
-        let mut merged = departures.clone();
-        if path.is_file() {
-            let old = read_json_gz(&path);
-            let mut reasons = std::collections::HashMap::new();
-            for mut row in old.as_array().unwrap().iter().cloned() {
-                if !available(&row) {
-                    merged.push(row);
-                } else if let Some(reason) = row.as_object_mut().unwrap().shift_remove("reason") {
-                    reasons.insert(row.to_string(), reason);
-                }
-            }
-            for row in &mut merged {
-                if let Some(reason) = reasons.remove(&row.to_string()) {
-                    row["reason"] = reason;
-                }
-            }
-        }
-        order(&mut merged);
-        let file = std::fs::File::create(&path).unwrap();
-        let mut gz = flate2::GzBuilder::new()
-            .mtime(0)
-            .write(file, flate2::Compression::best());
-        gz.write_all(&serde_json::to_vec_pretty(&merged).unwrap())
-            .unwrap();
-        gz.finish().unwrap();
-    }
-    let mut expected: Vec<_> = read_json_gz(&path)
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|v| available(v))
-        .cloned()
-        .collect();
-    // Explanations are fixture metadata; compare all observation fields literally.
-    for row in &mut expected {
-        if let Some(reason) = row.as_object_mut().unwrap().shift_remove("reason") {
-            assert!(
-                reason.as_str().is_some_and(|text| !text.trim().is_empty()),
-                "an oracle reason must be nonempty: {row}"
-            );
-        }
-    }
-    order(&mut expected);
-    assert_eq!(
-        expected, departures,
-        "review CLI datum-origin oracle departures"
-    );
-}
-
-/// The separate exact snapshot compares the complete question and its order.
-/// The ledger records the addition by question ID, and its open-list membership.
-fn field_departures(differences: Vec<Difference>) -> Vec<Difference> {
-    let mut out = Vec::new();
-    let mut added = std::collections::BTreeMap::<_, Vec<Value>>::new();
-    let mut opened = std::collections::BTreeMap::<_, Map<String, Value>>::new();
-    let measurement =
-        |id: &str| id.starts_with("length:planes:") || id.starts_with("location:holes:");
-    for mut d in differences {
-        if let Some((list, index)) = d.path.rsplit_once('[')
-            && index
-                .strip_suffix(']')
-                .is_some_and(|i| i.bytes().all(|b| b.is_ascii_digit()))
-            && let Some(value) = &d.rust
-        {
-            let list = list.trim_end_matches('.');
-            if list.ends_with(".questions")
-                && d.python.is_none()
-                && let Some(id) = value
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|id| measurement(id))
-            {
-                added
-                    .entry((d.case, list.to_string()))
-                    .or_default()
-                    .push(json!(id));
-                continue;
-            }
-            if list.ends_with(".open")
-                && let Some(id) = value.as_str().filter(|id| measurement(id))
-            {
-                opened
-                    .entry((d.case.clone(), list.to_string()))
-                    .or_default()
-                    .insert(id.into(), json!(true));
-                if d.python.is_none() {
-                    continue;
-                }
-                // The Python question at this index still needs its own verdict.
-                d.rust = None;
-            }
-        }
-        out.push(d);
-    }
-    for ((case, list), ids) in added {
-        out.push(difference(
-            &case,
-            &format!("{list}.measurement_count"),
-            Some(json!(0)),
-            Some(json!(ids.len())),
-        ));
-        out.push(difference(
-            &case,
-            &format!("{list}.measurement_ids"),
-            Some(json!([])),
-            Some(json!(ids)),
-        ));
-    }
-    out.extend(opened.into_iter().map(|((case, list), flags)| {
-        difference(
-            &case,
-            &format!("{list}.measurement_flags"),
-            Some(json!({})),
-            Some(json!(flags)),
-        )
-    }));
-    out
+    assert!(usage > 0, "no usage command lines");
 }
 
 #[test]
-fn the_command_line_matches_the_oracle() {
-    let dir = scratch("oracle");
-    let composition = composition(&dir);
-    assert!(
-        composition.is_empty(),
-        "library/executable differences: {composition:?}"
-    );
-    let (retired, active): (Vec<_>, Vec<_>) = python_inputs(&dir)
-        .into_iter()
-        .partition(|difference| difference.path == "whole_intent_write");
-    check_default_arrays(&active);
-    let mut differences = explained(&AREAS, &without_reviewed_rule_departures(active));
-    differences.extend(retired);
-    differences.extend(command_lines(&dir));
+fn the_command_line_composes_the_library() {
+    let dir = scratch("composition");
+    let mut differences = composition(&dir);
+    differences.extend(serve_composition(&dir));
+    usage_runs(&dir);
     let _ = std::fs::remove_dir_all(&dir);
-    let differences_for_ledger = field_departures(differences.clone());
-    if let Some(dir) = std::env::var_os("SPECIFY_DUMP") {
-        let dir = PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let rows: Vec<_> = differences_for_ledger
+    assert!(
+        differences.is_empty(),
+        "library/executable differences:\n{}",
+        differences
             .iter()
-            .map(|d| json!({"case":d.case,"path":d.path,"python":d.python,"rust":d.rust}))
-            .collect();
-        std::fs::write(
-            dir.join("cli.json"),
-            serde_json::to_vec_pretty(&rows).unwrap(),
-        )
-        .unwrap();
-    }
-    check_datum_origin_departures(&differences);
-    check_area(&differences_for_ledger);
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

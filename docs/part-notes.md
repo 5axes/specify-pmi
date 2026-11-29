@@ -65,9 +65,7 @@ and exact stored-answer payload already match it. Edits and removals use normal 
 
 `tests/part_notes.rs` checks literal text and ordering, write/read answer equality,
 byte-stable rewrite, edits and removal, foreign attribute sets without a resume payload,
-assembly ownership, invalid inputs and a live OpenCascade import when the Python venv is
-available. The complete Python/Rust rules departures are pinned in
-`tests/fixtures/rule_defaults_oracle.json.gz`; CLI envelopes have a separate exact snapshot.
+assembly ownership and invalid inputs.
 
 With quiddity-rust v0.2.6 (#137), written notes appear in the `General notes` callout.
 Blank and whitespace-only rows display `(blank)` to avoid an empty tessellated curve;

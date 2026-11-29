@@ -21,6 +21,9 @@ env:
   QUIDDITY_CORPUS: ${{ github.workspace }}/quiddity-corpus
   SPECIFY_CORPUS: ${{ github.workspace }}/quiddity-corpus
   QUIDDITY_CORPUS_REQUIRED: "1"
+  # The corpus pass's slowest file (cgb202, several minutes) runs on pushes to main, nightly
+  # and on dispatch, not on pull requests (tests/corpus_pass.rs, MAIN_ONLY).
+  SPECIFY_CORPUS_MAIN: ${{ github.event_name != 'pull_request' && '1' || '0' }}
 
 jobs:
   build:

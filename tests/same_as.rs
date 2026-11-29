@@ -1,5 +1,5 @@
 //! Identical features are asked about once, and each still gets its own spec: specify-pmi's
-//! `tests/test_same_as.py`, on the oracle's captured analyses of the corpus spool and NIST
+//! `tests/test_same_as.py`, on the captured analyses of the corpus spool and NIST
 //! CTC-03.
 
 mod common;

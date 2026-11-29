@@ -10,14 +10,15 @@ Apache-2.0.
 
 Ground rules, from the maintainer's brief:
 
-- **Accuracy over parity.** Python's outputs are the oracle, not the specification. Every
-  difference gets a verdict with evidence (`rust-correct`, `rust-wrong`, `equivalent`,
-  `undetermined`, `not-applicable`). Behaviour that exists only to work round OpenCascade is not
-  copied where haecceity is more correct.
+- **Accuracy over parity.** The functional tests are the specification, and the corpus is
+  checked with rules, not pinned values. Python's 0.2.x outputs survive only as frozen inputs
+  (captured analyses, intents and the files it wrote), never as expected values with verdicts.
+  Behaviour that exists only to work round OpenCascade is not copied where haecceity is more
+  correct.
 - **Compatible interfaces.** The command line (`parts`, `analyse`, `mesh`, `questions`, `write`,
   `serve`) and the JSON formats (analysis, answers, intent, mesh, write report, serve protocol)
   stay specify-core's, so Draftwright Specify can run either engine. A deliberate change is
-  recorded in the known differences with its reason.
+  recorded in the changelog with its reason.
 - **Honest failure.** Refuse or report; never silently drop or guess. Deterministic output.
 - **Upstream is read-only.** quiddity-rust and draftwright-rust belong to other runs. What this
   crate needs from them and lacks is recorded in [upstream-needs.md](upstream-needs.md), with a
@@ -123,10 +124,8 @@ the resume correspondence rule below handles feature-ID changes.
   decision 2026-10-15; also the gzipped fixtures). A stream that needs another crate adds one line to `Cargo.toml` and says why in its
   commit; the mates stream is expected to add a polygon-boolean crate for flat contacts
   (upstream need U5).
-- Toolchain 1.99 (`rust-toolchain.toml`), edition 2024. No OpenCascade, no Python at run time.
-  Python is used by the oracle capture tool and optional live checks. Live tests require
-  an explicit `SPECIFY_TEST_PYTHON` path and never discover another host checkout;
-  additional plain NIST inputs use `SPECIFY_TEST_NIST_AP242`. Frozen captures are unchanged.
+- Toolchain 1.99 (`rust-toolchain.toml`), edition 2024. No OpenCascade, no Python at run time
+  or in the Rust tests.
 
 ## Module map
 
@@ -440,12 +439,10 @@ fingerprint is the lowercase hex SHA-256 of that text's UTF-8 bytes (Python
 `hashlib.sha256(text.encode()).hexdigest()`). Example, the plate's first two faces:
 `[["plane", [-50.0, 0.0, 0.0]], ["plane", [0.0, -30.0, 0.0]], ...]` where schema 1 had
 `[-50.0, -0.0, -0.0]` from OpenCascade and `[-50.0, -0.0, 0.0]` from haecceity.
-`resume::fingerprint_of` implements both schemas over such a list; the cross-engine check
-(`tests/cross_engine.rs`, `schema_two_fingerprints_are_the_same_in_both_engines`) compares it
-with specify-core's own `resume.fingerprint` (branch `fingerprint-v2`) and with the hash computed
-in the capture from Python's own faces (`tools/capture/crossengine.py`, `_fingerprint_v2`) on
-every part of every file in the check: equal wherever the two engines' rounded faces are (all but
-NIST CTC-05, whose face integrals differ, U11).
+`resume::fingerprint_of` implements both schemas over such a list. `tests/resume.rs` checks the
+schema 1 text and hash of the plate as specify-core 0.2.x stored it, and that such a file does
+not resume here because its zeros carry OpenCascade's signs; `tests/cross_engine.rs` reopens
+every file 0.2.x wrote and checks that whatever resumes is exactly what it stores.
 
 ## What is written, and how it differs
 
@@ -489,54 +486,35 @@ items written; replace: exactly the items written), the stored answers read back
 over the destination (symlink written through, permissions kept), as Python does. Any difference
 leaves the destination and the source untouched (exit 1).
 
-## Oracle and tests
+## Tests
 
-### Capture tool
+### Captured cases
 
-`tools/capture.py`, run with `/Users/paul/repos/specify-core/.venv/bin/python` (specify-core's
-271 tests pass there). It writes compact checked fixtures under `tests/fixtures/oracle/`, gzipped
-JSON, one directory per case, each with `meta.json` (input path relative to its root, the input's
-sha256, specify-core's and quiddity's versions and git revision, the command run). For each
-input part (each part of an assembly):
-
-- `analysis` (`api.analyse`), `parts` for assemblies;
-- `questions` with no answers and after `with_all_defaults`, with defaults, bases, reasons and
-  attention; `open` ids; `problems`;
-- `preview` intent, `apply(accept_defaults)` intent, `general` dimensions;
-- scenarios: answer sets taken from specify-core's tests (extras, datums D–H and frames, typed
-  specs, ± locating, runouts, fits, threads, knurls, mates) with their questions, intents,
-  problems and refusals (the error kind and message);
-- `interpret` cases from `test_choices.py` (typed text → value or refusal);
-- the write report and the written STEP read back by Python. **The read-back calls Python's
-  functions directly, not `api.analyse`**: for a file with stored answers it can resume,
-  `api.analyse` returns `existing: []` and `part: {}` (`api.py`, the `answers_for` branch), and
-  Python stores answers on every write of a bare part, so every synthetic part's read-back
-  would be empty. The capture records, for every written part, `readback.json` = `{existing:
-  [e.to_dict() for e in read_existing(load(out, part=k))], part: part_settings(that loaded
-  part), resume: resume.answers_for(that loaded part)}` (a call that raises gives `{error,
-  message}` in place of its value). The same artifact shape comes from `capture.py readback`
-  (stage 4's cross-engine check). For synthetic parts and NIST files only, the written STEP is
-  committed gzipped as `written.step.gz` (stages 3 and 4 resume and read Python-written files);
-  its bytes are not a parity target;
-- mesh summary: face count, triangles per face, `missing`, bbox, per-face mesh area, edge count
-  (not the triangles: meshes are checked by properties, not parity);
-- anchors for preview groups; a `serve` transcript of one session per synthetic part.
+`tests/fixtures/oracle/` holds frozen inputs captured from specify-core 0.2.x (Python): one
+directory per case, each with `meta.json` (the input path relative to its root, the input's
+sha256 and that of its decompressed bytes for a `.gz`, the base answers) and `analysis.json`;
+`written.step.gz`, the file 0.2.x wrote, for the synthetic parts and NIST files; a few captured
+intents (`apply.json`), read-backs and `serve` transcripts that tests read as inputs; and
+`scenarios/`, answer sets transcribed from specify-core's tests. Its README lists them. They are
+not expected values: no test compares the engine's output with Python's. The capture tool and
+the parity ledger that once judged every difference against Python were removed (2026-11-29).
+`tests/oracle_harness.rs` checks that every case's input is the file it was captured from, and
+that `tests/common/corpus.rs`'s selection covers every feature family the captured analyses
+record.
 
 Inputs: the synthetic parts of specify-core's `tests/conftest.py` and of individual tests, built by
 `tools/make_parts.py` and committed under `tests/fixtures/parts/`; NIST's AP242 CTC-01 to 05
 (public-domain US government works, gzipped and committed as haecceity does); the quiddity corpus
-(`QUIDDITY_CORPUS`, default `/Users/paul/repos/quiddity/tests/corpus`, never searched for
-elsewhere), not committed: its outputs are committed, its inputs are not. A `readback` mode runs
-the same direct read-back (above) on a STEP the Rust port wrote, for the cross-engine check.
+(`QUIDDITY_CORPUS` or `SPECIFY_CORPUS`, never searched for elsewhere), not committed. CI runs the
+corpus files `tests/common/corpus.rs` selects; `SPECIFY_CORPUS_ALL=1` selects every captured one
+locally. Local tests whose input is a corpus file skip when the corpus does not have it. CI
+checks out the pinned corpus and sets `QUIDDITY_CORPUS_REQUIRED=1`, making a missing corpus or
+captured input fatal.
 
 **Gzipped corpus files.** Six corpus inputs are gzipped (`cadgenbench_inputs/cgb{202,217,242,
-243}.step.gz`, `inventory_refusal/{13975,14052}.step.gz`); Python's engine does not read gzip, and
-haecceity's `corpus_upgrade.json` pins the `cadgenbench_inputs` ones as upgradable, so keeping
-them as refusals would lose real cases. Decision: both engines see the decompressed file. The
-capture tool decompresses to a temporary `.step` and runs Python on it; `meta.json` records the
-sha256 of both the `.gz` and the decompressed bytes (the binding's `source_sha256` is the
-decompressed one); the Rust harness's `case.input()` decompresses to a temporary file and
-returns its path.
+243}.step.gz`, `inventory_refusal/{13975,14052}.step.gz`). The harness's `case.input()`
+decompresses to a temporary file and returns its path; `meta.json` records the sha256 of both the
+`.gz` and the decompressed bytes (the binding's `source_sha256` is the decompressed one).
 
 **Gzipped STEP files are read and written (maintainer decision 2026-10-15).** The Rust engine no
 longer refuses gzip, where specify-core does. A file is gzip when it begins with gzip's magic
@@ -549,44 +527,32 @@ but cannot be decompressed: …"). The writer writes STEP text unless the destin
 in `.gz`, when the verified text is gzipped (no name, no time stamp); a write in place to a `.gz`
 input therefore stays gzipped. `write_bytes` returns STEP text. Tests: `tests/gzip.rs`.
 
-### Comparison harness and known differences
+### Corpus rules
 
-`tests/common/` (oracle stream): load a case, compare a Rust JSON value with the oracle's by path
-with numeric tolerances (relative 1e-9 by default, per-field overrides such as areas 1e-6),
-collect differences as `{case, path, python, rust}`. Each difference must match an entry in
-`tests/fixtures/known_differences/<area>.json`, one file per area (`analysis`, `features`, `existing`,
-`rules`, `mates`, `mesh`, `anchors`, `writer`, `cli`), each owned by the stream for that area:
+`tests/corpus_pass.rs` has one test per selected input file (the synthetic and NIST parts, and
+the selected corpus files), so nextest runs them in parallel. Each part is analysed once,
+written once in process with an edit list accepting the interview's suggestions (material
+6061-T6 where it is open), and the written file analysed again; then every rule runs on it: the
+feature table's rows have faces where they can write PMI; the write is accepted (FTC-09 e1's
+surface-only part refuses for want of material) and adds no EXPRESS violation; no row is left
+open and `no_pmi` holds only approvals whose size a datum owns; the written locations have faces,
+unique support pairs, parallel plane supports and no closed plane chains, and every requirement
+the shared planner plans for the answers given is written; a file of one part resumes what it
+stores. A failure names the rule and the part. Two known failures on NIST fixtures with PMI of
+their own are listed in the test (`KNOWN`), each of which must still fail. cgb202, several
+minutes, runs only with `SPECIFY_CORPUS_MAIN=1`, which CI sets on pushes to main, nightly and on
+dispatch. The command line's composition of the same write is checked byte for byte by
+`tests/cli.rs`.
 
-```json
-{"case": "corpus/cadgenbench/flanged_spool_132", "path": "features[*].faces",
- "pattern": "holes faces exclude floors", "verdict": "rust-correct | rust-wrong | equivalent | undetermined | not-applicable",
- "evidence": "what was checked: the geometry, the standard, the file text, a test"}
-```
-
-An unmatched difference fails the test, and so does an entry that matches nothing (stale). A
-`rust-wrong` entry is a bug kept visible, not a pass. The area's own sweep checks both
-conditions. The writer applies its ledger in each input group and checks staleness in
-the group that holds the literal case or the case glob's recorded witness. The harness also has a
-non-asserting `explained(areas, diffs) -> Vec<Difference>` returning only the differences no
-entry of the named areas' files matches, with no stale check and no tally: a sweep that crosses
-areas filters through earlier areas' files with it, because running their `check_known` there
-would report every entry not met in that sweep as stale.
-
-**Feature ids cascade.** Feature ids differ between engines by design (defining versus
-constituent faces, U2), and question ids, answer keys, intent requirements and report lines
-embed them. So comparisons with Python are made where the inputs are Python's (Python's
-analysis and answers into the Rust rules, writer, CLI and serve); Rust-produced analyses are
-checked by composition (the CLI equals the library) and by smoke tests (the rules run on them
-without panic or refusal), not entry by entry against Python. The cascade is recorded once as a
-documented rule in the `cli` area, not per difference. Local tests whose input is a corpus file
-skip when `QUIDDITY_CORPUS` does not have it. CI checks out the pinned corpus and sets
-`QUIDDITY_CORPUS_REQUIRED=1`, making a missing corpus or captured input fatal.
+`tests/mesh.rs` meshes every part of every captured input and checks each face against the
+exact geometry (area within 1% of `face_moments` or within the boundary's chord allowance,
+triangle centroids within the deflection, outward winding but for speck triangles), with an
+explicit list of known haecceity issues (`KNOWN_MESH_ISSUES`), each of which must still fail.
 
 Python's unit tests are ported where they test behaviour (named after the Python test, citing
 it), not where they test an OpenCascade workaround (`test_p21.py`, `test_magnitudes.py`,
 `test_conformance.py`'s text fixes, `test_merge.py`'s transplant: their intent is re-expressed
-against haecceity, e.g. "the original file is kept byte for byte" for `Mode::Add`). No test is
-weakened: a Python assertion that does not hold in Rust becomes a known difference with a verdict.
+against haecceity, e.g. "the original file is kept byte for byte" for `Mode::Add`).
 
 Each of specify-core's 32 test files appears once below (the stage porting it in brackets).
 
@@ -611,15 +577,12 @@ that tool, see "later").
 validates every written instance; the test asserts the write report and a clean express check)
 and "what was asked is what is read back". Dropped: its assertions on OpenCascade text fixes
 (runout zones dropped, type limits, simple tolerances, part datums, the metre scale) and on the
-text routes for notes, threads and knurls, which this port does not write (each a
-`not-applicable` entry in `writer.json` naming the assertion), and its use of
+text routes for notes, threads and knurls, which this port does not write, and its use of
 `tools/conformance`'s generated corpus (that tool is in "later").
 
-**JSON text.** Documents are compared parsed, not as text. Two text-level differences are
-expected and recorded by the CLI stream up front: Python writes the analysis file with
-`json.dumps(indent=1)` and `ensure_ascii` on, escaping µ, × and ⌀, where `serde_json` writes
-UTF-8 (`equivalent`: same parsed value); Python can write `NaN`/`Infinity` tokens where a value
-escapes `features._plain`, and `serde_json` writes `null` (`rust-correct`: RFC 8259 has no such
+**JSON text.** Python writes the analysis file with `json.dumps(indent=1)` and `ensure_ascii`
+on, escaping µ, × and ⌀; `pyjson` writes the same text. Python can write `NaN`/`Infinity`
+tokens where a value escapes `features._plain`; `serde_json` writes `null` (RFC 8259 has no such
 tokens and a JavaScript client's `JSON.parse` rejects them).
 
 ## Out of scope for now
@@ -648,112 +611,60 @@ at degenerate corners.
 ## Status
 
 All five planned stages are delivered: every module of specify-core is ported, composed by the
-API, the command line and `serve`, and checked against outputs captured from specify-core
-(Python). What follows states what the tests verify, as of stage 5 (consolidation). The known
-differences are generated into [known-differences.md](known-differences.md) by
-`tests/known_differences_doc.rs`, which fails when the document is not the rendering of
-`tests/fixtures/known_differences/*.json`.
-
-Stage 5 was integrated into `main` on 2026-10-09. It delivered the generated known-differences
-document, this Status section and the README's usage and differences. On the merged tree
-`cargo fmt --all --check` and `cargo clippy --all-targets --release -- -D warnings` are clean,
-and `SPECIFY_CORPUS=... cargo test --release` passes all 302 tests. The dependencies have since
-moved from rev a16d7af to `prototype/rust-port` (5798c59, Q2), with every oracle comparison
-rerun and the changed differences rejudged; that move was integrated into `main` on 2026-10-09,
-where fmt and clippy are clean and all 302 tests pass with `SPECIFY_CORPUS` set. Three of the maintainer's
-decisions were then integrated into `main` on 2026-10-09: stored answers schema 2 (Q14, Rust
-engine), ISO 286 to 3150 mm (Q8, Rust engine; the comparison with Python above 500 mm waits for
-specify-core's extension) and writing the rest of an intent whose items name no faces (Q17).
-On that tree fmt and clippy are clean and all 312 tests pass with `SPECIFY_CORPUS` set. Two
-more were integrated on 2026-10-10: the knurl derivation (Q4 and Q15; straight and diamond
-knurls are written through `turned_knurl`, questions.md Q15 status) and haecceity's writer
-decisions with the pin moved to 10884b8 (notes and finish written in standard forms, Q3;
-OpenCascade opens every Rust-written file, Q16; U14's stand-in removed). On that tree fmt and
-clippy are clean and all 317 tests pass with `SPECIFY_CORPUS` set. On 2026-10-10 the
-comparisons were recaptured against specify-core's branches `iso286-3150` and `fingerprint-v2`
-(questions.md Q8 and Q14 status, "Recapture source"): the ISO 286 and choices grids, the NIST
-CTC-05 oracle cases and the cross-engine fixtures. That recapture was integrated into `main` on 2026-10-10;
-on that tree fmt and clippy are clean and all 318 tests pass with `SPECIFY_CORPUS` set.
+API, the command line and `serve`. The port was checked against outputs captured from
+specify-core (Python) until 2026-11-29, when that comparison and its ledger of judged
+differences were retired (the history is in git); the functional tests and the corpus rules
+are the specification now.
 
 ### Implemented and verified, per module
 
-Counts of differences are those each area's sweep prints with `SPECIFY_CORPUS` set (corpus
-cases skip without it); each difference matches an entry with a verdict, and an unmatched
-difference or a stale entry fails the sweep.
-
-| Module | Verified by | Against Python |
-|---|---|---|
-| Oracle and harness (`tools/capture.py`, `tools/capture/`, `tests/common`) | `tests/oracle_harness.rs` (the harness on hand-made values; every case's input is the file it was captured from) | Fixtures for the 11 synthetic parts, the quiddity corpus cases and the NIST AP242 files, plus scenarios transcribed from specify-core's tests |
-| `part.rs` (load, parts, binding at `loader_version` 2) | `tests/part.rs` | Face numbering equals Python's on every synthetic, corpus and NIST part checked except corpus `inventory_refusal/13975` (Q10, Q13); NIST products with surface models are one part (Q7) |
-| `standards.rs`, `materials.rs`, `choices.rs`, `pyfmt.rs`, `pyjson.rs` | `tests/standards.rs`, `tests/materials.rs`, `tests/choices.rs`, `tests/pyfmt.rs` | Equal to Python-generated tables and sweeps (`choices_oracle.json.gz`, `pyfmt.json`) |
-| `features.rs` | `tests/features.rs` | 120 corpus and NIST parts, none refused as degraded: 19945 differences since the move to 5798c59 (14661 undetermined, most of them the vertices and triangles of three sheet-metal flat patterns; 3900 rust-wrong, 1161 rust-correct, 211 equivalent, 12 not-applicable; 8652 on a16d7af), each face value judged against OpenCascade's adaptive integral; at 5d39eee quiddity-rust's reconciliation removed 252 of them (Rust-only features, 158 of them rust-wrong blend chains; U2) and added none; unchanged at 10884b8 |
-| `existing.rs` | `tests/existing.rs` | 120 inputs and 17 written parts: 230 differences (208 rust-correct, 22 not-applicable) |
-| `rules/`, `extras.rs`, `general.rs`, `locations.rs`, `problems.rs` | `tests/rules_oracle.rs`, `tests/rules.rs`, `tests/datums.rs`, `tests/general.rs`, `tests/locations.rs`, `tests/extras.rs`, `tests/problems.rs`, `tests/attention.rs`, `tests/basis.rs`, `tests/call_out.rs`, `tests/same_as.rs`, `tests/profile_runout.rs`, `tests/threads.rs`, `tests/mmc_finish_notes.rs`, `tests/preview.rs`, `tests/rust_analyses.rs` | Equal to Python on all 994 captured artifacts (from Python's inputs: 252 question sets, 116 file writes, 98 scenarios); `rules.json` holds only the knurl parameters Python's intent lacks (Q4, Q15); the fits above 500 mm (Q8) are compared with specify-core's `iso286-3150` (NIST CTC-05 recaptured). The rules also run on the Rust engine's own analyses of every synthetic part (`tests/rust_analyses.rs`) |
-| `mates.rs` | `tests/mates.rs` | 18 multi-part parts: 7 differences (6 not-applicable, Q7; 1 rust-correct) |
-| `mesh.rs`, `triangulate.rs` | `tests/mesh.rs` | 120 cases, 1 312 080 triangles: 1048 differences (553 equivalent, 419 rust-correct, 37 undetermined, 27 not-applicable, 12 rust-wrong); meshes judged by properties (areas, boxes, edges, missing faces), not triangle by triangle |
-| `anchors.rs`, `sightlines.rs` | `tests/anchors.rs` | 126 cases, 719 anchors: 265 differences (133 equivalent, 125 rust-correct, 6 not-applicable, 1 undetermined; 259 before NIST CTC-05 was recaptured) |
-| `writer.rs`, `resume.rs` | `tests/writer.rs`, `tests/resume.rs`, `tests/assembly_write.rs`, `tests/write_oracle.rs` | 138 writes, from Python's intents, read back by the Rust reader: 93 differences after NIST CTC-05 was recaptured (78 rust-correct, 15 not-applicable, none undetermined or rust-wrong; 91 at 10884b8 with knurls written; 95 before the knurls, 713 before the Q17 integration and the notes written in standard forms, Q3); every file `tests/writer.rs` writes passes haecceity's EXPRESS schema and rule checks |
-| `api.rs`, `main.rs`, `serve.rs` | `tests/api.rs`, `tests/cli.rs`, `tests/serve.rs` | The binary's `analyse`, `mesh`, `questions` and `write` against the library's results (exactly) and against Python's command line and serve transcripts (`cli_oracle.json.gz`): 50 differences (24 rust-correct, 15 equivalent, 11 not-applicable; 55 before NIST CTC-05 was recaptured); `test_serve.py` and `test_assembly.py`'s API and command-line tests ported |
-| Cross-engine (`examples/write_fixtures.rs`, `tools/capture/crossengine.py`) | `tests/cross_engine.rs` | Python reading every Rust-written synthetic and NIST file, and the Rust engine reading the 11 Python-written synthetic files: 53 differences with specify-core's `fingerprint-v2` (44 rust-correct, 6 undetermined, 2 not-applicable, 1 rust-wrong: NIST CTC-05's fingerprint, U11), 15 Rust-written parts resumed by Python with the same answers; 66 at 10884b8 before specify-core read schema 2 |
-
-Known-difference entries by verdict (entries, not differences): 3898 in all, 950 rust-correct,
-1431 rust-wrong, 77 equivalent, 1392 undetermined, 48 not-applicable, after the recapture against
-specify-core's `iso286-3150` and `fingerprint-v2` (3904 at 10884b8 with the notes and knurls
-written; 4164 after the Q8, Q14 and Q17 integration; 4152 after the move to `prototype/rust-port` 5798c59; 3634 at stage 5, on a16d7af). The whole suite
-(`SPECIFY_CORPUS=/Users/paul/repos/quiddity/tests/corpus cargo test --release`, 318 tests
-since the recapture against specify-core's branches) passed at stage 5, again after the move to
-`prototype/rust-port` 5798c59, after the Q8, Q14 and Q17 integration, and after the knurl and
-notes integration on 2026-10-10; and after the recapture against specify-core's branches was
-integrated on 2026-10-10. The command line was also run by hand at stage 5 on `tests/fixtures/parts/plate.step` and `assembly.step`
-(every README command; exit codes as documented).
+| Module | Verified by |
+|---|---|
+| Captured cases and harness (`tests/common`) | `tests/oracle_harness.rs` (every case's input is the file it was captured from; the corpus selection covers every recorded family) |
+| `part.rs` (load, parts, binding at `loader_version` 2) | `tests/part.rs` (face numbering of the synthetic parts against literals; NIST products with surface models are one part, Q7) |
+| `standards.rs`, `materials.rs`, `choices.rs`, `pyfmt.rs`, `pyjson.rs` | `tests/standards.rs`, `tests/materials.rs`, `tests/choices.rs`, `tests/pyfmt.rs`: equal to frozen tables (`iso286_oracle.json.gz`, `choices_oracle.json.gz`, `pyfmt.json`) |
+| `features.rs` | `tests/features.rs`, `tests/schema6.rs`, the corpus pass |
+| `existing.rs` | `tests/existing.rs` |
+| `rules/`, `extras.rs`, `general.rs`, `locations.rs`, `problems.rs` | `tests/rules.rs`, `tests/datums.rs`, `tests/general.rs`, `tests/locations.rs`, `tests/extras.rs`, `tests/problems.rs`, `tests/attention.rs`, `tests/basis.rs`, `tests/call_out.rs`, `tests/same_as.rs`, `tests/profile_runout.rs`, `tests/threads.rs`, `tests/mmc_finish_notes.rs`, `tests/preview.rs`, `tests/rust_analyses.rs` |
+| `mates.rs` | `tests/mates.rs` |
+| `mesh.rs`, `triangulate.rs` | `tests/mesh.rs` (every captured part against the exact geometry) |
+| `anchors.rs`, `sightlines.rs` | `tests/anchors.rs` |
+| `writer.rs`, `resume.rs` | `tests/writer.rs`, `tests/resume.rs`, `tests/assembly_write.rs`, `tests/cross_engine.rs` (files 0.2.x wrote), the corpus pass (EXPRESS checks of every write) |
+| `api.rs`, `main.rs`, `serve.rs` | `tests/api.rs`, `tests/cli.rs` (the binary and `serve` equal the library exactly), `tests/serve.rs` |
 
 ### Stand-ins in use
 
 What quiddity-rust does not yet provide, with the local stand-in (details and the "met when"
-in [upstream-needs.md](upstream-needs.md)) and the parts each affects in the oracle:
+in [upstream-needs.md](upstream-needs.md)) and the parts each affects:
 
-| Need | Stand-in | Affects in the oracle |
+| Need | Stand-in | Affects |
 |---|---|---|
 | U1 part of an assembly in its own frame | None: met at quiddity-rust 0d601d2 (`StepFile::part`); the stand-in is gone | The 5 parts of `parts/assembly` and `parts/stack` are haecceity's own `Part`s, checked against their first instance in the whole read (`tests/part.rs`, `parts_of_assemblies_carry_their_instances_unresolved_lists`) |
-| U2 constituent faces, pattern members | Defining faces; members matched to hole records by equality | Feature ids can still differ from Python's (the cascade, `cli.json`); remaining constituent-face and member-link departures are in `features.json`. #100 now claims drill-point cones, rectangular slot end walls and proved polygonal-boss free-end caps |
-| U3 notes and surface finish | None: met at 10884b8, written in standard forms | specify-core does not read the surface texture (`cross_engine.json`, rust-correct) |
-| U4 face triangulation | `triangulate.rs` (constrained Delaunay in parameter space, `spade`) | Every mesh; faces listed in `missing`: cgb202 face 399 (U13), the zero-area thread end faces of `threaded_connector_109` and cgb242 face 483, and `inventory_refusal/14052` face 1 (a hole crossing its outer loop) (`mesh.json`) |
-| U5 overlap area of coplanar faces | Polygon intersection of the faces' loops (`i_overlay`), arcs resampled exactly | Contacts of every assembly part: the 18 multi-part parts the mates sweep compares; equal to Python's 3 decimals on `parts/stack` |
-| U6 a point on the trimmed face | `face_centre` if inside the face's domain, else the largest triangle's centroid, else no anchor | Every anchor (719 on 126 cases); NIST FTC-07 faces 185-187, where Python's point is off the trim (`anchors.json`, rust-correct); NIST CTC-05 AP242's two cylinders labelled from another point on them (`anchors.json`, equivalent) |
-| U7 read-back verification as a library function | The comparison rebuilt from `pmi::read` and `pmi::write::differences` | Every write (136 oracle writes, `tests/write_oracle.rs`) |
+| U2 constituent faces, pattern members | Defining faces; members matched to hole records by equality | Feature ids can still differ from Python's (constituent faces, member links). #100 now claims drill-point cones, rectangular slot end walls and proved polygonal-boss free-end caps |
+| U3 notes and surface finish | None: met at 10884b8, written in standard forms | specify-core does not read the surface texture |
+| U4 face triangulation | `triangulate.rs` (constrained Delaunay in parameter space, `spade`) | Every mesh; faces listed in `missing`: cgb202 face 399 (U13), the zero-area thread end faces of `threaded_connector_109` and cgb242 face 483, and `inventory_refusal/14052` face 1 (a hole crossing its outer loop) |
+| U5 overlap area of coplanar faces | Polygon intersection of the faces' loops (`i_overlay`), arcs resampled exactly | Contacts of every assembly part (`tests/mates.rs`) |
+| U6 a point on the trimmed face | `face_centre` if inside the face's domain, else the largest triangle's centroid, else no anchor | Every anchor |
+| U7 read-back verification as a library function | The comparison rebuilt from `pmi::read` and `pmi::write::differences` | Every write (the corpus pass writes every captured part) |
 | U8 thread pitch and 'number of threads' | haecceity's own test mapping; pitch, drill and depths in an `AttributeSet` | Every written thread |
 | U9 names over the assembly structure, one read | None: met at quiddity-rust 0d601d2 (`PartDefinition.name`, `product_id`, `StepFile` read once); the stand-in is gone | Every load; `parts/wrapped` named "assembly"; NIST FTC-08 and CTC-04 RD named by the product id |
 | U10 specify-core's notes on faces | Its `GEOMETRIC_ITEM_SPECIFIC_USAGE`s read from the `p21::Document` | Reading the 11 Python-written synthetic files (`tests/existing.rs`, `tests/cross_engine.rs`) |
-| U11 `face_moments` on every face | None: a face without moments refuses the part; accuracy reported value by value | None refused since 5798c59 (cgb217 face 29, refused at a16d7af, now has moments); 1407 face values `rust-wrong`, 1167 `undetermined` (`features.json`); the schema 2 fingerprint of NIST CTC-05 AP242, whose rounded centroids differ on eight faces (`cross_engine.json`, rust-wrong) |
-| U12 families not recognised | None: absent from the analysis | One `rust-wrong` entry per remaining family (`section_recesses`, `risers`, `step_levels`: 853 features) in `features.json`; 2740 features at a16d7af, ten families |
-| U13 simple parameter-space loops | Closed freeform directions unwrapped; a loop still crossing or jumping refuses the face | cgb202 face 399, listed in `missing` (`mesh.json`, rust-wrong); cgb242 faces 715 and 726 triangulate since 5798c59 |
+| U11 `face_moments` on every face | None: a face without moments refuses the part; accuracy reported value by value | None refused since 5798c59 (cgb217 face 29, refused at a16d7af, now has moments); face integrals on small freeform faces differ from OpenCascade's by a few percent |
+| U12 families not recognised | None: absent from the analysis | The families quiddity-rust does not yet recognise |
+| U13 simple parameter-space loops | Closed freeform directions unwrapped; a loop still crossing or jumping refuses the face | cgb202 face 399, listed in `missing` (`KNOWN_MESH_ISSUES`); cgb242 faces 715 and 726 triangulate since 5798c59 |
 | U14 replace of a thread haecceity wrote | None: met at 10884b8, an ordinary replace | Every rewrite of a resumed part with a thread (`tests/resume.rs`) |
 | U15 OpenCascade crashes on datum symbols | None: met at 10884b8 (no relationship written, Q16) | None: specify-core loads every Rust-written file |
 
-### Open rust-wrong and undetermined work
+### Known issues
 
-Listed entry by entry in [known-differences.md](known-differences.md), "Open work"; in short:
-
-- **features** (1418 rust-wrong, 1386 undetermined entries): face areas and centroids off the
-  adaptive integral (U11: 1407 rust-wrong, 1167 where neither engine is within 1e-6); the three
-  missing families (U12); 158 blend chains Python supersedes by its fillets (U2's
-  reconciliation); constituent faces (U2); families or features one engine reports and the
-  other does not (among them the recess source families Python's evidence view leaves out),
-  and small differences in feature records (locations up to 1.85e-3 mm, body keys up to 2e-5
-  relative, 3e-4 on cgb217, blend points up to 0.023 mm, sheet-metal flat patterns tessellated
-  more coarsely), undetermined; corpus `inventory_refusal/13975`'s face order (Q10).
-- **mesh** (12 rust-wrong, 4 undetermined): a freeform face not triangulated (cgb202 face 399,
-  U13); single inward triangles of at most 7.3e-6 mm2 on eight faces at degenerate corners
-  (cgb202, cgb207, cgb242); refinement stopping at its round cap on cgb243 face 537; NIST CTC-05 AP242
-  edges, the folded surface and the face order of `inventory_refusal/13975` (Q13), undetermined.
-- **anchors** (1 undetermined): a leader from `inventory_refusal/14052`'s invalid face.
-- **cross_engine** (1 rust-wrong, 1 undetermined): the schema 2 fingerprint of NIST CTC-05,
-  whose rounded face centroids differ where haecceity's face integrals are off (U11); Python
-  does not read AP242 threads (Q20). Resume (Q14): specify-core (`fingerprint-v2`) resumes the
-  Rust writer's schema 2 answers, and its own schema 2 fingerprint equals the Rust engine's on
-  every other part; the oracle's schema 1 files fail in Rust on signs of zero, as the rule says.
-- **rules, existing, mates, writer, cli**: none (the writer's three knurl entries went with Q4
-  and Q15).
+- **mesh** (`KNOWN_MESH_ISSUES` in `tests/mesh.rs`): cgb202 face 399 is not triangulated (its
+  boundary samples cross at a narrow neck, U13); refinement stops at its round cap on cgb243
+  face 537 and does not settle on the folded freeform face 1 of `inventory_refusal/13975`
+  (Q13); speck triangles (under 1e-4 mm²) wound inward at degenerate corners.
+- **writes in add mode** (`KNOWN` in `tests/corpus_pass.rs`): on NIST CTC-05 AP242 the depth
+  written on ten holes closes a chain with the file's own plane locations; on NIST CTC-02 AP242
+  the accepted none decisions for datum A's flatness and datum B's control are dropped on
+  reopening, once datums A and B are written and the file's own tolerances state them.
 
 ### Open questions
 
@@ -780,14 +691,10 @@ The remaining questions and interim behaviour are recorded in [questions.md](que
   round-trip tool; the NIST coverage tooling and `test_nist_coverage.py`; the conformance corpus
   maker; inch-specific defaults.
 - **Waiting on quiddity-rust:** each need in [upstream-needs.md](upstream-needs.md); when one
-  is met, its stand-in is replaced and the affected area files' entries go stale, which the
-  sweeps report.
-- **Not captured by the oracle** (`tests/fixtures/oracle/README.md`): scenarios whose input is a
-  file Python wrote (built instead from the committed `written.step.gz` files by
-  `tests/resume.rs`, `tests/writer.rs` and `tests/cross_engine.rs`), an assembly write with
-  different answers per part through Python, and tests of internals on hand-made face dicts.
+  is met, its stand-in is replaced, and a known issue it fixes fails its test until it is
+  removed from the list.
 - **CI and the corpus:** Ubuntu and macOS test the full workspace with Quiddity's corpus pinned
   to `6d544e060cd0eeb4442d2196e5df757b5a15ea55`, matching quiddity-rust's suite. Both
   `QUIDDITY_CORPUS` and `SPECIFY_CORPUS` point to the sparse checkout;
   `QUIDDITY_CORPUS_REQUIRED=1` prevents silent skips. Local runs without the switch can still
-  omit the corpus (Q5, decided 2026-10-20). Live Python/OpenCascade checks remain opt-in.
+  omit the corpus (Q5, decided 2026-10-20).

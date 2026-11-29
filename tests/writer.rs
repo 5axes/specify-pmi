@@ -1,15 +1,14 @@
 //! The writer: specify-core's `tests/test_writer.py`, `test_requirements.py` (the semantic
 //! content), `test_resume.py`, `test_merge.py` (re-expressed for haecceity's add mode),
-//! `test_conformance.py` (as docs/design.md "Oracle and tests" keeps it), `test_drawn.py`
+//! `test_conformance.py` (as docs/design.md "Tests" keeps it), `test_drawn.py`
 //! (datum symbols) and the write side of `test_threads.py` and `test_mmc_finish_notes.py`.
 //!
-//! Each test names the Python test it ports. Analyses are the oracle's (Python's, captured), so
+//! Each test names the Python test it ports. Analyses are the captured ones (Python's), so
 //! intents come from the Rust rules on the analysis the Python test used; the analysis of a
 //! file the writer wrote is that analysis with the file's binding and its PMI as the Rust reader
 //! reads it (as `api.analyse` composes it: a file whose answers resume is analysed as its
 //! geometry alone). What Python asserted of the text route, OpenCascade's text fixes and
-//! leaders is not ported (not-applicable entries in `known_differences/writer.json`, raised by
-//! `tests/write_oracle.rs`); every other assertion is kept, or re-expressed where haecceity
+//! leaders is not ported; every other assertion is kept, or re-expressed where haecceity
 //! writes the same intent another way, which the comment says.
 
 mod common;

@@ -1,5 +1,5 @@
 //! Dimensions under the general tolerance, found and listed (written since #63): specify-pmi's
-//! `tests/test_general.py`, on the oracle's captured analyses of the pin and the plate.
+//! `tests/test_general.py`, on the captured analyses of the pin and the plate.
 //!
 //! `test_listed_but_not_written`'s write is the writer's (stage 3); its rules side (listed in
 //! the intent, not among the requirements, kept by an intent's JSON round trip) is here.

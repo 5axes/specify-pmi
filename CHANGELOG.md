@@ -20,6 +20,16 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   v0.7.0-rc.2 (`=0.7.0-rc.2`). Deleted from `src/resume.rs`: `tolerant_faces_match`,
   `axisymmetric_ambiguous`, `unchanged_correspondence_map` (with `Unchanged`), the same-version
   fingerprint gate, the 0.01 mm `CENTROID_TOLERANCE_MM` and its helpers.
+- **Tests only: the Python oracle is gone, and the corpus is checked by one pass of rules.** The ledger of judged
+  differences from specify-core 0.2.x (`tests/fixtures/known_differences/`, `docs/known-differences.md`), the comparison
+  sweeps that used it, the exact departure snapshots (`cli_datum_origins.json.gz`, `rule_defaults_oracle.json.gz`), the
+  OpenCascade read-back of Rust-written files (`tests/fixtures/cross_engine/`, `examples/write_fixtures.rs`), the capture
+  tools and the opt-in live Python checks are removed. Captured analyses, intents and the files 0.2.x wrote remain as
+  frozen inputs. The five corpus sweeps (feature-table defaults and rows, the write oracle, resume and planner locations)
+  are one test per input file, `tests/corpus_pass.rs`: analyse, write once with an edit list accepting the suggestions,
+  analyse again, and check every rule; cgb202 runs on main only (`SPECIFY_CORPUS_MAIN=1`). The mesh checks and the
+  reopening of 0.2.x files assert directly. No engine behaviour changes.
+
 - **A datum moved to another face, a hole function changed to another kind, or another material is written**: on a
   file Specify wrote, a `change` of `datum.A` (or B, C) to another face, or of a tapped hole's `hole.function` to a fit,
   was taken out of the edit list as unchanged, so Save wrote nothing and said nothing; so was a `fill` of a material (any
