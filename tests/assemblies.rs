@@ -165,6 +165,9 @@ fn a_part_is_analysed_as_before_from_one_read() {
     // quiddity 0.7.0 adds the planner input's curved `ends`, each depth's `start` faces and the
     // pin's step-level shoulder (plane 2).
     // Row 2.5 adds quiddity's datum candidates (`datum_candidates`) to both.
+    // Row 1.10 adds each hole record's `bore_faces`; quiddity stage23's planner input adds
+    // sizes, contracts, positioned, inclined, step floors, hole carriers/ends/stage and end
+    // tangents, and defers the pin's envelope per dimension.
     let base: Value = serde_json::from_str(
         &std::fs::read_to_string(
             common::fixtures()
