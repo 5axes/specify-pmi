@@ -1,6 +1,6 @@
-//! ADR P11 (which replaced P9 §3's reconciliation): the file's PMI is the only copy. An
-//! unchanged round trip resumes every stored answer with no conflict; the edited plate is the
-//! fixture the feature table's tests (`tests/feature_table.rs`) reopen.
+//! ADR P11 (which replaced P9 §3's reconciliation): the file's PMI is the only copy. The edited
+//! plate is the fixture the feature table's tests (`tests/feature_table.rs`) reopen; that a
+//! written file resumes every answer it stores is the corpus pass's (`tests/corpus_pass.rs`).
 
 mod common;
 
@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use serde_json::{Map, Value, json};
 use specify_pmi::api;
 use specify_pmi::part::{LoadedPart, load_bytes};
-use specify_pmi::resume;
 
 fn plate() -> PathBuf {
     common::fixtures().join("parts").join("plate.step")
@@ -119,73 +118,4 @@ fn regenerate_the_edited_plate() {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut gz, &bytes).unwrap();
     std::fs::write(path, gz.finish().unwrap()).unwrap();
-}
-
-// An unchanged round trip resumes every answer with no conflict, across the corpus parts the
-// write oracle writes (with QUIDDITY_CORPUS or SPECIFY_CORPUS; the fixtures otherwise).
-common::case_group_tests!(check_unchanged_round_trips;
-    0 => an_unchanged_round_trip_resumes_every_answer_group_0,
-    1 => an_unchanged_round_trip_resumes_every_answer_group_1,
-    2 => an_unchanged_round_trip_resumes_every_answer_group_2,
-    3 => an_unchanged_round_trip_resumes_every_answer_group_3,
-    4 => an_unchanged_round_trip_resumes_every_answer_group_4,
-    5 => an_unchanged_round_trip_resumes_every_answer_group_5,
-    6 => an_unchanged_round_trip_resumes_every_answer_group_6,
-    7 => an_unchanged_round_trip_resumes_every_answer_group_7,
-);
-
-fn check_unchanged_round_trips(group: usize) {
-    let plate = common::case("parts/plate");
-    let mut visited_plate = false;
-    let mut parts = 0;
-    let mut failures = Vec::new();
-    for c in common::cases()
-        .into_iter()
-        .filter(|case| case.group() == group)
-    {
-        if c.part().is_some() || c.meta["parts"].as_u64().unwrap_or(1) != 1 {
-            continue;
-        }
-        let Some(input) = c.input() else { continue };
-        let Some(answers) = c.meta["answers"].as_object().cloned() else {
-            continue;
-        };
-        let Ok(analysis) = api::analyse_file(&input, None) else {
-            continue;
-        };
-        let Ok(intent) = api::apply(&analysis, &answers, true) else {
-            continue;
-        };
-        let Ok(source) = specify_pmi::part::load(&input, None) else {
-            continue;
-        };
-        let bytes = source.bytes.to_vec();
-        let Ok((written, _)) =
-            common::whole_intent::write_bytes(bytes, &[(intent, Some(answers.clone()))])
-        else {
-            continue;
-        };
-        let back = load(written);
-        let Some(expected) = resume::answers_for(&back).unwrap() else {
-            continue;
-        };
-        parts += 1;
-        visited_plate |= c.name == plate.name;
-        let again = api::analyse(&back).unwrap();
-        if again["resume"].get("conflicts").is_some()
-            || again["resume"]["answers"] != Value::Object(expected)
-        {
-            failures.push(format!("{}: {}", c.name, again["resume"]));
-        }
-    }
-    println!(
-        "unchanged round trips: {parts} parts, {} with conflicts",
-        failures.len()
-    );
-    // The original sweep required at least one successful round trip. This
-    // committed fixture must contribute one even when the corpus is absent.
-    if plate.group() == group {
-        assert!(visited_plate, "the plate must reach the round-trip check");
-    }
-    assert!(failures.is_empty(), "{failures:#?}");
 }

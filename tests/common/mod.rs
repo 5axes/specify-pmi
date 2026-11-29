@@ -1,84 +1,28 @@
-//! The Python oracle, for integration tests: captured cases, scenarios, and a comparison with
-//! known differences.
+//! Shared test support: the captured cases (`tests/fixtures/oracle/`), the corpus, and a
+//! JSON comparison.
 //!
-//! Each integration test that uses it says `mod common;`. The oracle is
-//! `tests/fixtures/oracle/`, written by `tools/capture.py` from specify-core (Python); its
-//! README lists every artifact. Comparing Rust output with it:
-//!
-//! ```ignore
-//! mod common;
-//! use common::{Tolerances, cases, check_known, compare};
-//!
-//! #[test]
-//! fn features_match_the_oracle() {
-//!     let tolerances = Tolerances::default().with("faces[*].area", 1e-6, 0.0);
-//!     let mut differences = Vec::new();
-//!     for case in cases() {
-//!         let Some(input) = case.input() else { continue }; // a corpus file not here: skipped
-//!         let Some(python) = case.artifact("analysis") else { continue };
-//!         let rust = /* the port's analysis of `input`, as JSON */;
-//!         differences.extend(compare(&case.name, &python, &rust, &tolerances));
-//!     }
-//!     check_known("features", &differences); // once per area, in that area's sweep
-//! }
-//! ```
-//!
-//! A difference must match an entry of `tests/fixtures/known_differences/<area>.json` (see its
-//! README): `check_known` fails on any that does not, and on any entry that matched nothing.
-//! A sweep that crosses areas filters through other areas' files with `explained`, which
-//! asserts nothing.
+//! Each integration test that uses it says `mod common;`. The captured cases are frozen inputs:
+//! each case names its input file (committed, or in the corpus) and its sha256, and some carry
+//! an analysis, answers or a file written by specify-core 0.2.x that tests read as inputs. The
+//! README in `tests/fixtures/oracle/` lists them.
 
 // Each test crate uses a different part of this module.
 #![allow(dead_code)]
 
 pub mod accept_all;
 pub(crate) mod corpus;
+pub mod depths;
 pub mod numbering;
 pub mod whole_intent;
-
-// Keep the list of Rust test names explicit while checking that each sweep has
-// one entry per group.
-#[allow(unused_macros)]
-macro_rules! case_group_tests {
-    ($check:ident; $($group:literal => $test:ident),+ $(,)?) => {
-        const _: () = {
-            let groups = [$($group),+];
-            assert!(groups.len() == common::corpus::GROUPS);
-            let mut index = 0;
-            while index < groups.len() {
-                assert!(groups[index] == index);
-                index += 1;
-            }
-        };
-        $(
-            #[test]
-            fn $test() {
-                $check($group);
-            }
-        )+
-    };
-}
-#[allow(unused_imports)]
-pub(crate) use case_group_tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-
-/// The verdicts a known difference may carry.
-pub const VERDICTS: [&str; 6] = [
-    "rust-correct",
-    "rust-wrong",
-    "equivalent",
-    "undetermined",
-    "not-applicable",
-    "resolved",
-];
 
 /// `tests/fixtures`.
 pub fn fixtures() -> PathBuf {
@@ -134,18 +78,6 @@ pub fn corpus_dir() -> Option<PathBuf> {
 /// The pin's largest diameter establishes datum A. Its general size remains deferred.
 pub const PIN_DATUM_A_SIZE_OMISSION: &str = "general size 10 on turned_steps:0 faces [0]: the faces establish a datum and the writer cannot mark a datum feature of size";
 
-/// Optional live Python checks must opt into an explicit environment. Frozen captures
-/// remain the default comparison; never discover another checkout on the host.
-pub fn live_python() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("SPECIFY_TEST_PYTHON")?);
-    assert!(
-        path.is_file(),
-        "SPECIFY_TEST_PYTHON is not a file: {}",
-        path.display()
-    );
-    Some(path)
-}
-
 /// A gzipped JSON file, parsed. Panics if it cannot be read: a fixture is broken.
 pub fn read_json_gz(path: &Path) -> Value {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -156,7 +88,7 @@ pub fn read_json_gz(path: &Path) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: not JSON: {e}", path.display()))
 }
 
-/// Whether `value` is a recorded Python failure (`{error, message, ..}`) rather than a result.
+/// Whether `value` is a recorded failure (`{error, message, ..}`) rather than a result.
 pub fn is_error(value: &Value) -> bool {
     value.get("error").is_some_and(Value::is_string)
         && value.get("message").is_some_and(Value::is_string)
@@ -173,7 +105,7 @@ pub struct Case {
     /// Its directory under `tests/fixtures/oracle`.
     pub dir: PathBuf,
     /// Its `meta.json`: `kind` (`parts`, `nist`, `corpus`), `input` (relative to the kind's
-    /// root), `input_sha256`, `decompressed_sha256` for a `.gz`, `part`, versions, `answers`.
+    /// root), `input_sha256`, `decompressed_sha256` for a `.gz`, `part`, `parts`, `answers`.
     pub meta: Value,
 }
 
@@ -181,7 +113,9 @@ pub fn all_corpus() -> bool {
     std::env::var("SPECIFY_CORPUS_ALL").as_deref() == Ok("1")
 }
 
-/// Also accepts ledger globs and rule-artifact suffixes, e.g. corpus/x/y#0/questions.
+/// Whether a case runs: every committed case, and the corpus cases of `corpus::SUBSET`
+/// (all of them with `SPECIFY_CORPUS_ALL=1`). Also accepts globs and artifact suffixes, e.g.
+/// corpus/x/y#0/questions.
 pub fn case_selected(name: &str) -> bool {
     if all_corpus() || !name.starts_with("corpus/") {
         return true;
@@ -254,10 +188,6 @@ fn collect_cases(root: &Path, dir: &Path, out: &mut Vec<Case>) {
 }
 
 impl Case {
-    pub fn group(&self) -> usize {
-        corpus::group(Path::new(self.meta["input"].as_str().expect("meta.input")))
-    }
-
     /// `parts`, `nist` or `corpus`.
     pub fn kind(&self) -> &str {
         self.meta["kind"].as_str().expect("meta.kind")
@@ -268,11 +198,10 @@ impl Case {
         self.meta["part"].as_u64().map(|k| k as usize)
     }
 
-    /// The input file both engines read, or None when it is a corpus file this run does not
-    /// have (the caller skips the case; the reason is printed). A `.gz` input is decompressed
-    /// once to a temporary file, whose path is returned. Panics when a committed input is
-    /// missing, or when the input's bytes are not those the oracle was captured from (the
-    /// oracle is stale for it).
+    /// The input file, or None when it is a corpus file this run does not have (the caller
+    /// skips the case; the reason is printed). A `.gz` input is decompressed once to a
+    /// temporary file, whose path is returned. Panics when a committed input is missing, or
+    /// when the input's bytes are not those the case was captured from.
     pub fn input(&self) -> Option<PathBuf> {
         let rel = self.meta["input"].as_str().expect("meta.input");
         let root = match self.kind() {
@@ -316,7 +245,7 @@ impl Case {
         assert_eq!(
             sha256(&stored),
             sha,
-            "{}: {} is not the file the oracle was captured from",
+            "{}: {} is not the file the case was captured from",
             self.name,
             path.display()
         );
@@ -329,15 +258,15 @@ impl Case {
         Some(decompressed(&path, inner))
     }
 
-    /// The artifact `name` (`analysis`, `questions`, `mesh`, ..: `<name>.json.gz`), if the
-    /// case has it. A Python failure is an artifact too (`is_error`).
+    /// The artifact `name` (`analysis`, `apply`, `serve`, ..: `<name>.json.gz`), if the case
+    /// has it. A recorded failure is an artifact too (`is_error`).
     pub fn artifact(&self, name: &str) -> Option<Value> {
         let path = self.dir.join(format!("{name}.json.gz"));
         path.is_file().then(|| read_json_gz(&path))
     }
 
-    /// The STEP Python wrote (`written.step.gz`, synthetic and NIST cases), decompressed to a
-    /// temporary file; None when the case has none.
+    /// The STEP specify-core 0.2.x wrote (`written.step.gz`, synthetic and NIST cases),
+    /// decompressed to a temporary file; None when the case has none.
     pub fn written_step(&self) -> Option<PathBuf> {
         let path = self.dir.join("written.step.gz");
         if !path.is_file() {
@@ -346,12 +275,6 @@ impl Case {
         let bytes = gunzip(&std::fs::read(&path).expect("written.step.gz"));
         Some(decompressed(&path, &sha256(&bytes)))
     }
-}
-
-/// An artifact of the oracle as a whole (`interpret`), if captured.
-pub fn oracle_artifact(name: &str) -> Option<Value> {
-    let path = oracle_dir().join(format!("{name}.json.gz"));
-    path.is_file().then(|| read_json_gz(&path))
 }
 
 /// The sha256 of `bytes`, lower-case hex.
@@ -394,7 +317,7 @@ pub fn decompressed(gz: &Path, expected: &str) -> PathBuf {
         assert_eq!(
             sha256(&bytes),
             expected,
-            "{}: decompressed bytes are not those the oracle was captured from",
+            "{}: decompressed bytes are not those the case was captured from",
             gz.display()
         );
         std::fs::create_dir_all(&dir).expect("temporary directory");
@@ -407,7 +330,7 @@ pub fn decompressed(gz: &Path, expected: &str) -> PathBuf {
     out
 }
 
-/// A scenario: an answer set transcribed from one of specify-pmi's tests, on one case.
+/// A scenario: an answer set transcribed from one of specify-core's tests, on one case.
 #[derive(Debug, Clone)]
 pub struct Scenario {
     /// The file stem under `tests/fixtures/oracle/scenarios/`.
@@ -416,13 +339,10 @@ pub struct Scenario {
     pub case: String,
     pub answers: Value,
     pub why: String,
-    /// The Python test (file::function) it comes from.
+    /// The specify-core test (file::function) it comes from.
     pub from: String,
     /// The whole input (`accept_defaults`, `write` when present).
     pub spec: Value,
-    /// Python's result: `questions`, `open`, `problems`, `preview`, `apply` (and `write`,
-    /// `readback` when the scenario writes), each a value or a failure (`is_error`).
-    pub result: Option<Value>,
 }
 
 /// Every scenario, sorted by name.
@@ -450,13 +370,11 @@ pub fn scenarios() -> Vec<Scenario> {
             let spec: Value =
                 serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let text = |key: &str| spec[key].as_str().unwrap_or_default().to_owned();
-            let result = dir.join(format!("{name}.result.json.gz"));
             Scenario {
                 case: text("case"),
                 answers: spec["answers"].clone(),
                 why: text("why"),
                 from: text("from"),
-                result: result.is_file().then(|| read_json_gz(&result)),
                 spec,
                 name,
             }
@@ -469,53 +387,15 @@ pub fn scenarios() -> Vec<Scenario> {
 // Comparison
 // ---------------------------------------------------------------------------------------------
 
-/// One place where the Rust value is not Python's. `None` on one side: the key or element is
-/// missing there. Paths read `faces[3].area`, `features[id=holes:3].faces[0]` (an array aligned
-/// by a key); the root is `""`.
+/// One place where two JSON values differ. `None` on one side: the key or element is missing
+/// there. Paths read `faces[3].area`, `features[id=holes:3].faces[0]` (an array aligned by a
+/// key); the root is `""`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Difference {
     pub case: String,
     pub path: String,
-    pub python: Option<Value>,
-    pub rust: Option<Value>,
-    pub context: Option<ArrayContext>,
-}
-
-/// Pin an unkeyed array as a whole. Its children retain their legacy paths for
-/// the historical ledgers, while exact entries bind to the array's stable path.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ArrayContext {
-    suffix_len: usize,
-    selector: String,
-    values: Arc<[Option<Value>; 2]>,
-}
-
-impl Difference {
-    pub fn exact(&self) -> (String, [Option<&Value>; 2]) {
-        let (path, values) = match &self.context {
-            Some(context) => (
-                format!(
-                    "{}{}",
-                    &self.path[..self.path.len() - context.suffix_len],
-                    context.selector
-                ),
-                [context.values[0].as_ref(), context.values[1].as_ref()],
-            ),
-            None => (
-                self.path.clone(),
-                [self.python.as_ref(), self.rust.as_ref()],
-            ),
-        };
-        let path = path.trim_end_matches('.');
-        (
-            if path.is_empty() {
-                "$".into()
-            } else {
-                path.into()
-            },
-            values,
-        )
-    }
+    pub expected: Option<Value>,
+    pub actual: Option<Value>,
 }
 
 impl fmt::Display for Difference {
@@ -533,11 +413,11 @@ impl fmt::Display for Difference {
         };
         write!(
             f,
-            "{} {}: python {} rust {}",
+            "{} {}: expected {} actual {}",
             self.case,
             self.path,
-            show(&self.python),
-            show(&self.rust)
+            show(&self.expected),
+            show(&self.actual)
         )
     }
 }
@@ -596,17 +476,17 @@ impl Tolerances {
     }
 }
 
-/// Every difference between `python` and `rust` (objects by key, in any order; arrays by
+/// Every difference between `expected` and `actual` (objects by key, in any order; arrays by
 /// index or by key; numbers within `tolerances`; everything else exactly). Missing and extra
 /// keys and elements are differences too.
 pub fn compare(
     case: &str,
-    python: &Value,
-    rust: &Value,
+    expected: &Value,
+    actual: &Value,
     tolerances: &Tolerances,
 ) -> Vec<Difference> {
     let mut out = Vec::new();
-    walk(case, "", python, rust, tolerances, &mut out);
+    walk(case, "", expected, actual, tolerances, &mut out);
     out
 }
 
@@ -621,21 +501,15 @@ fn join(path: &str, key: &str) -> String {
 fn walk(
     case: &str,
     path: &str,
-    python: &Value,
-    rust: &Value,
+    expected: &Value,
+    actual: &Value,
     tol: &Tolerances,
     out: &mut Vec<Difference>,
 ) {
     let differ = |out: &mut Vec<Difference>| {
-        out.push(Difference {
-            case: case.to_owned(),
-            path: path.to_owned(),
-            python: Some(python.clone()),
-            rust: Some(rust.clone()),
-            context: None,
-        })
+        out.push(missing(case, path.to_owned(), Some(expected), Some(actual)))
     };
-    match (python, rust) {
+    match (expected, actual) {
         (Value::Object(p), Value::Object(r)) => {
             for (key, pv) in p {
                 let at = join(path, key);
@@ -670,33 +544,12 @@ fn walk(
                     }
                 }
                 None => {
-                    let all_start = out.len();
-                    let face_ids = path == "faces"
-                        && [p, r].into_iter().all(|items| {
-                            items
-                                .iter()
-                                .enumerate()
-                                .all(|(i, face)| face["id"].as_u64() == Some(i as u64))
-                        });
                     for i in 0..p.len().max(r.len()) {
-                        let start = out.len();
                         let at = format!("{path}[{i}]");
                         match (p.get(i), r.get(i)) {
                             (Some(pv), Some(rv)) => walk(case, &at, pv, rv, tol, out),
                             (pv, rv) => out.push(missing(case, at, pv, rv)),
                         }
-                        if face_ids && out.len() > start {
-                            array_context(
-                                &mut out[start..],
-                                path,
-                                &format!("[id={i}]"),
-                                p.get(i),
-                                r.get(i),
-                            );
-                        }
-                    }
-                    if !face_ids && out.len() > all_start {
-                        array_context(&mut out[all_start..], path, "", Some(python), Some(rust));
                     }
                 }
             }
@@ -718,35 +571,22 @@ fn walk(
                 differ(out);
             }
         }
-        _ if python == rust => {}
+        _ if expected == actual => {}
         _ => differ(out),
     }
 }
 
-pub fn array_context(
-    differences: &mut [Difference],
-    path: &str,
-    selector: &str,
-    python: Option<&Value>,
-    rust: Option<&Value>,
-) {
-    let values = Arc::new([python.cloned(), rust.cloned()]);
-    for d in differences {
-        d.context = Some(ArrayContext {
-            suffix_len: d.path.len() - path.len(),
-            selector: selector.into(),
-            values: Arc::clone(&values),
-        });
-    }
-}
-
-fn missing(case: &str, path: String, python: Option<&Value>, rust: Option<&Value>) -> Difference {
+fn missing(
+    case: &str,
+    path: String,
+    expected: Option<&Value>,
+    actual: Option<&Value>,
+) -> Difference {
     Difference {
         case: case.to_owned(),
         path,
-        python: python.cloned(),
-        rust: rust.cloned(),
-        context: None,
+        expected: expected.cloned(),
+        actual: actual.cloned(),
     }
 }
 
@@ -791,422 +631,6 @@ pub fn glob_match(glob: &str, text: &str) -> bool {
         }
     }
     g[gi..].iter().all(|&c| c == '*')
-}
-
-// ---------------------------------------------------------------------------------------------
-// Known differences
-// ---------------------------------------------------------------------------------------------
-
-/// Allow platform float noise using the oracle's relative 1e-9 tolerance, with an absolute
-/// 1e-9 floor for values near zero.
-const EXACT_VALUE_TOLERANCE: f64 = 1e-9;
-
-fn exact_value_matches(recorded: &Value, actual: &Value) -> bool {
-    match (recorded, actual) {
-        (Value::Number(recorded), Value::Number(actual)) => {
-            let a = recorded.as_f64().unwrap_or(f64::NAN);
-            let b = actual.as_f64().unwrap_or(f64::NAN);
-            (a - b).abs()
-                <= (EXACT_VALUE_TOLERANCE * a.abs().max(b.abs())).max(EXACT_VALUE_TOLERANCE)
-        }
-        (Value::Array(recorded), Value::Array(actual)) => {
-            recorded.len() == actual.len()
-                && recorded
-                    .iter()
-                    .zip(actual)
-                    .all(|(recorded, actual)| exact_value_matches(recorded, actual))
-        }
-        (Value::Object(recorded), Value::Object(actual)) => {
-            recorded.len() == actual.len()
-                && recorded.iter().all(|(key, value)| {
-                    actual
-                        .get(key)
-                        .is_some_and(|actual| exact_value_matches(value, actual))
-                })
-        }
-        _ => recorded == actual,
-    }
-}
-
-/// An entry of `tests/fixtures/known_differences/<area>.json`: the differences whose case and
-/// path match its globs, what they are (`pattern`), whether Rust or Python is right
-/// (`verdict`), and what was checked to say so (`evidence`).
-#[derive(Debug, Clone)]
-pub struct KnownDifference {
-    pub case: String,
-    pub witness: Option<String>,
-    pub path: String,
-    pub pattern: String,
-    pub verdict: String,
-    pub evidence: String,
-    pub values: Option<(Option<Value>, Option<Value>)>,
-    pub exact: Option<[Option<Value>; 2]>,
-}
-
-impl KnownDifference {
-    pub fn matches(&self, difference: &Difference) -> bool {
-        if let Some((python, rust)) = &self.values {
-            self.case == difference.case
-                && self.path == difference.path
-                && *python == difference.python
-                && *rust == difference.rust
-        } else if let Some(values) = &self.exact {
-            if self.case != difference.case {
-                return false;
-            }
-            let (path, actual) = difference.exact();
-            self.path == path
-                && values.iter().zip(actual).all(|(recorded, actual)| {
-                    match (recorded.as_ref(), actual) {
-                        (Some(recorded), Some(actual)) => exact_value_matches(recorded, actual),
-                        (None, None) => true,
-                        _ => false,
-                    }
-                })
-        } else {
-            glob_match(&self.case, &difference.case) && glob_match(&self.path, &difference.path)
-        }
-    }
-}
-
-/// `tests/fixtures/known_differences/<area>.json`.
-pub fn known_differences_file(area: &str) -> PathBuf {
-    fixtures()
-        .join("known_differences")
-        .join(format!("{area}.json"))
-}
-
-/// The entries of `path` (none if it does not exist yet), each checked: every field a
-/// non-empty string, the verdict one of `VERDICTS`. Panics naming every bad entry.
-pub fn load_known(path: &Path) -> Vec<KnownDifference> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let value: Value =
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: not JSON: {e}", path.display()));
-    let Value::Array(items) = value else {
-        panic!("{}: not a JSON array of entries", path.display());
-    };
-    let mut bad = Vec::new();
-    let mut out = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        match entry(item) {
-            Ok(known) => out.push(known),
-            Err(why) => bad.push(format!("  entry {i}: {why}")),
-        }
-    }
-    assert!(
-        bad.is_empty(),
-        "{}: bad entries:\n{}",
-        path.display(),
-        bad.join("\n")
-    );
-    out
-}
-
-fn entry(item: &Value) -> Result<KnownDifference, String> {
-    let empty = Map::new();
-    let fields = item.as_object().unwrap_or(&empty);
-    let field = |key: &str| match fields.get(key) {
-        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
-        _ => Err(format!("'{key}' must be a non-empty string")),
-    };
-    let values = fields
-        .get("values")
-        .map(|v| {
-            let v = v.as_object().ok_or("'values' must be an object")?;
-            if v.is_empty()
-                || v.keys()
-                    .any(|key| !matches!(key.as_str(), "python" | "rust"))
-            {
-                return Err("'values' must contain python, rust, or both");
-            }
-            Ok((v.get("python").cloned(), v.get("rust").cloned()))
-        })
-        .transpose()?;
-    let exact = fields
-        .get("exact")
-        .map(|value| {
-            let pair = value
-                .as_array()
-                .filter(|a| a.len() == 2)
-                .ok_or("exact must hold the Python and Rust values")?;
-            let read = |value: &Value| match value.as_array().map(Vec::as_slice) {
-                Some([]) => Ok(None),
-                Some([value]) => Ok(Some(value.clone())),
-                _ => Err("each exact side must be [] for missing or [value]"),
-            };
-            Ok::<_, &str>([read(&pair[0])?, read(&pair[1])?])
-        })
-        .transpose()?;
-    if values.is_some() && exact.is_some() {
-        return Err("choose either values or exact".into());
-    }
-    let known = KnownDifference {
-        case: field("case")?,
-        witness: fields
-            .get("witness")
-            .map(|_| field("witness"))
-            .transpose()?,
-        path: field("path")?,
-        pattern: field("pattern")?,
-        verdict: field("verdict")?,
-        evidence: field("evidence")?,
-        values,
-        exact,
-    };
-    if known.exact.is_some()
-        && (known.case.contains('*') || known.path.contains('*') || has_index(&known.path))
-    {
-        return Err("exact entries need a literal case and a path without array indices".into());
-    }
-    if let Some(witness) = &known.witness
-        && (!known.case.contains('*') || witness.contains('*') || !glob_match(&known.case, witness))
-    {
-        return Err("witness must be a literal case matched by the case glob".into());
-    }
-    if !VERDICTS.contains(&known.verdict.as_str()) {
-        return Err(format!(
-            "verdict '{}' is not one of {}",
-            known.verdict,
-            VERDICTS.join(", ")
-        ));
-    }
-    if let Some(extra) = fields.keys().find(|k| {
-        ![
-            "case", "witness", "path", "pattern", "verdict", "evidence", "values", "exact",
-        ]
-        .contains(&k.as_str())
-    }) {
-        return Err(format!("unknown field '{extra}'"));
-    }
-    Ok(known)
-}
-
-fn has_index(path: &str) -> bool {
-    let mut open = 0usize;
-    let mut start = 0;
-    for (i, byte) in path.bytes().enumerate() {
-        match byte {
-            b'[' => {
-                if open == 0 {
-                    start = i + 1;
-                }
-                open += 1;
-            }
-            b']' if open > 0 => {
-                open -= 1;
-                if open == 0 && path[start..i].parse::<usize>().is_ok() {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// The asserting check, called once by `area`'s own full oracle sweep: every difference must
-/// match an entry of `known_differences/<area>.json`, and every entry must match some
-/// difference (else it is stale), for selected corpus cases. Unselected history is retained
-/// for SPECIFY_CORPUS_ALL=1. Unknown and returning resolved differences always fail.
-/// Panics listing every unmatched difference and every stale
-/// entry; otherwise prints a tally of the differences by verdict.
-pub fn check_known(area: &str, differences: &[Difference]) {
-    let path = known_differences_file(area);
-    let entries = load_known(&path);
-    check_known_with(&path.display().to_string(), &entries, differences);
-}
-
-/// `check_known` against `entries` (named `source` in messages), for testing the harness.
-pub fn check_known_with(source: &str, entries: &[KnownDifference], differences: &[Difference]) {
-    if let Some(dir) = std::env::var_os("SPECIFY_DUMP")
-        && let Some(name) = Path::new(source).file_stem().and_then(|s| s.to_str())
-        && source.ends_with(".json")
-    {
-        dump_exact(name, &PathBuf::from(dir), differences);
-    }
-    check_known_with_stale(source, entries, differences, |entry| {
-        case_selected(&entry.case)
-    });
-}
-
-/// Keep the common matching order, but let a split sweep own the stale check for
-/// each entry in one group. Unknown and returning resolved differences are
-/// checked in every group.
-pub fn check_known_with_stale(
-    source: &str,
-    entries: &[KnownDifference],
-    differences: &[Difference],
-    check_stale: impl Fn(&KnownDifference) -> bool,
-) {
-    let mut used = vec![0usize; entries.len()];
-    let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut unmatched = Vec::new();
-    for difference in differences {
-        match entries
-            .iter()
-            .position(|e| e.verdict != "resolved" && e.matches(difference))
-        {
-            Some(i) => {
-                used[i] += 1;
-                *tally.entry(entries[i].verdict.as_str()).or_default() += 1;
-            }
-            None => unmatched.push(format!("  {difference}")),
-        }
-    }
-    // An exact assertion is checked even where an older verdict already matches
-    // the path. Stale checks on the historical entries retain their ordering.
-    for (i, entry) in entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.exact.is_some())
-    {
-        if used[i] == 0 && differences.iter().any(|d| entry.matches(d)) {
-            used[i] = 1;
-        }
-    }
-    let stale: Vec<String> = entries
-        .iter()
-        .zip(&used)
-        .filter(|(e, n)| e.verdict != "resolved" && **n == 0 && check_stale(e))
-        .map(|(e, _)| format!("  case {} path {} ({})", e.case, e.path, e.pattern))
-        .collect();
-    let mut problems = Vec::new();
-    // Preserve corrected entries as negative regression assertions, rather than deleting
-    // stale history. They never explain a departure and fail even if an active entry also
-    // covers the returning difference.
-    for entry in entries.iter().filter(|e| e.verdict == "resolved") {
-        if let Some(difference) = differences.iter().find(|d| entry.matches(d)) {
-            problems.push(format!(
-                "resolved difference returned in {source}: {difference}; {}",
-                entry.evidence
-            ));
-        }
-    }
-    if !unmatched.is_empty() {
-        problems.push(format!(
-            "{} difference(s) with no entry in {source}:\n{}",
-            unmatched.len(),
-            unmatched.join("\n")
-        ));
-    }
-    if !stale.is_empty() {
-        problems.push(format!(
-            "{} stale entr(ies) in {source}, matching no difference:\n{}",
-            stale.len(),
-            stale.join("\n")
-        ));
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
-    let counts: Vec<String> = tally.iter().map(|(v, n)| format!("{v} {n}")).collect();
-    println!(
-        "{source}: {} difference(s) explained ({})",
-        differences.len(),
-        if counts.is_empty() {
-            "none".to_owned()
-        } else {
-            counts.join(", ")
-        }
-    );
-}
-
-pub fn dump_exact(name: &str, dir: &Path, differences: &[Difference]) {
-    let mut observed = BTreeMap::new();
-    let mut rows = Vec::new();
-    for difference in differences {
-        let (path, values) = difference.exact();
-        let json = serde_json::json!(values.map(|side| side.into_iter().collect::<Vec<_>>()));
-        let key = (difference.case.as_str(), path);
-        let group = (key.clone(), json.to_string());
-        let next = observed.len();
-        let i = *observed.entry(group).or_insert(next);
-        if i == rows.len() {
-            rows.push(serde_json::json!({
-                "case": key.0, "path": key.1, "exact": json, "paths": []
-            }));
-        }
-        rows[i]["paths"]
-            .as_array_mut()
-            .unwrap()
-            .push(Value::String(difference.path.clone()));
-    }
-    let path = dir.join(format!("{name}.exact.json"));
-    std::fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
-}
-
-/// The non-asserting filter, for sweeps that cross areas: the differences no entry of the
-/// named areas' files matches. No stale check, no tally.
-pub fn explained(areas: &[&str], differences: &[Difference]) -> Vec<Difference> {
-    let entries: Vec<KnownDifference> = areas
-        .iter()
-        .flat_map(|area| load_known(&known_differences_file(area)))
-        .collect();
-    explained_with(&entries, differences)
-}
-
-/// `explained` against `entries`, for testing the harness.
-pub fn explained_with(entries: &[KnownDifference], differences: &[Difference]) -> Vec<Difference> {
-    differences
-        .iter()
-        .filter(|d| {
-            !entries
-                .iter()
-                .any(|e| e.verdict != "resolved" && e.matches(d))
-        })
-        .cloned()
-        .collect()
-}
-
-/// Whether `option` is a turned-diameter thread Python cannot offer (stream S3, issue #3): an
-/// ISO 261 fine pitch (`thread:M10x1.25`), or a coarse size beyond Python's coarse table
-/// (`thread:M30`).
-pub fn is_thread_beyond_python(option: &str) -> bool {
-    option.strip_prefix("thread:").is_some_and(|spec| {
-        spec.contains('x')
-            || specify_pmi::standards::lookup(&specify_pmi::standards::PITCH, spec).is_none()
-    })
-}
-
-/// `rust` without the threads that Rust's `diameter.fit` questions offer beyond Python's (see
-/// [`is_thread_beyond_python`]), from their `options` and `choices`, wherever such a question
-/// sits in the value. Applied to Rust's side before comparing with the oracle, so whatever
-/// else a diameter question offers must still equal Python's exactly.
-pub fn without_threads_beyond_python(rust: &Value) -> Value {
-    match rust {
-        Value::Array(items) => {
-            Value::Array(items.iter().map(without_threads_beyond_python).collect())
-        }
-        Value::Object(map) => {
-            let diameter = map
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id.starts_with("diameter.fit:"));
-            let mut out = Map::new();
-            for (key, v) in map {
-                let kept = match (diameter, key.as_str(), v) {
-                    (true, "options", Value::Array(options)) => Value::Array(
-                        options
-                            .iter()
-                            .filter(|o| !o.as_str().is_some_and(is_thread_beyond_python))
-                            .cloned()
-                            .collect(),
-                    ),
-                    (true, "choices", Value::Array(choices)) => Value::Array(
-                        choices
-                            .iter()
-                            .filter(|c| !c["value"].as_str().is_some_and(is_thread_beyond_python))
-                            .cloned()
-                            .collect(),
-                    ),
-                    _ => without_threads_beyond_python(v),
-                };
-                out.insert(key.clone(), kept);
-            }
-            Value::Object(out)
-        }
-        other => other.clone(),
-    }
 }
 
 pub mod upgrade;

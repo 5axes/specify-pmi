@@ -162,16 +162,13 @@ fn analyses_have_python_layout() {
             "unwritten input has no stored contracts"
         );
     }
-    let mut differences = Vec::new();
     for (stem, count) in [("stack", 3), ("assembly", 2)] {
         let file = specify_pmi::part::File::read(&part(stem)).unwrap();
         let rows = specify_pmi::bom::read(&file).unwrap();
         for (k, row) in rows.iter().enumerate().take(count) {
             let mut a = api::analyse_file(&part(stem), Some(k)).unwrap();
             let case = format!("parts/{stem}#{k}");
-            // Record the actual additive value, rather than silently allowing a key.
-            // Missing BOM rows leave stale ledger entries; any other layout change
-            // still fails the exact Python key-order assertion below.
+            // The BOM row is additive; any other layout change fails the key order below.
             if let Some(bom) = a.as_object_mut().unwrap().shift_remove("bom") {
                 assert_eq!(
                     bom,
@@ -188,13 +185,6 @@ fn analyses_have_python_layout() {
                     json!({"value":file.definitions()[k].placements.len(),"source":"file"})
                 );
                 assert_eq!(bom["item_number"], json!({"value":null,"source":"default"}));
-                differences.push(common::Difference {
-                    context: None,
-                    case: case.clone(),
-                    path: "bom".into(),
-                    python: None,
-                    rust: Some(bom),
-                });
             }
             let input: quiddity::dimensioning::Input =
                 serde_json::from_value(a["dimensioning"].clone()).unwrap();
@@ -222,7 +212,6 @@ fn analyses_have_python_layout() {
         }
         assert_eq!(rows.len(), count);
     }
-    common::check_known("analysis", &differences);
     // The stack's parts rest on one another: some face of the base has a contact.
     let base = api::analyse_file(&part("stack"), Some(0)).unwrap();
     let contacts: Vec<&Value> = base["faces"]

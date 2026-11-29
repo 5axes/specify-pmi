@@ -1,5 +1,5 @@
 //! Review, not interrogation: which questions need a person at all. specify-pmi's
-//! `tests/test_attention.py`, on the oracle's captured analyses of the plate, the corpus spool
+//! `tests/test_attention.py`, on the captured analyses of the plate, the corpus spool
 //! and NIST CTC-03.
 
 mod common;

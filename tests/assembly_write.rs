@@ -1,5 +1,5 @@
 //! An assembly written a part at a time and together: the write tests of specify-pmi's
-//! `tests/test_assembly.py`, on the oracle's analyses of `parts/assembly` (a plate and a pin
+//! `tests/test_assembly.py`, on the captured analyses of `parts/assembly` (a plate and a pin
 //! placed twice). The parts come from `part::load_all` and the jobs are built over references
 //! to them, as stage 4's API composes `write_parts`.
 

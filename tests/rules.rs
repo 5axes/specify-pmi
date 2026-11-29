@@ -1,6 +1,6 @@
 //! Questions, defaults and intent: specify-core's `tests/test_rules.py`.
 //!
-//! Where a Python test analyses a part, the oracle's captured Python analysis of it is used
+//! Where a Python test analyses a part, the captured Python analysis of it is used
 //! (`parts/plate`, the corpus spool), so the rules are checked independently of recognition.
 
 mod common;
@@ -246,4 +246,35 @@ fn hundreds_of_holes_take_seconds() {
     let elapsed = started.elapsed().as_secs_f64();
     println!("500 holes: {elapsed:.2} s");
     assert!(elapsed < 10.0, "{elapsed:.1} s");
+}
+
+/// The same inputs twice give the same outputs, byte for byte: every captured analysis's
+/// questions (unanswered and with every default), problems, preview and applied intent.
+#[test]
+fn rules_are_deterministic() {
+    use specify_pmi::problems::problems;
+    use specify_pmi::rules::{preview, with_all_defaults};
+    let outputs = |analysis: &Value| -> String {
+        let none = Map::new();
+        let defaults = with_all_defaults(analysis, &none).map(|d| {
+            questions(analysis, &d).map(|qs| qs.iter().map(Question::to_dict).collect::<Vec<_>>())
+        });
+        let listed = questions(analysis, &none)
+            .map(|qs| qs.iter().map(Question::to_dict).collect::<Vec<_>>());
+        let base = answers(json!({"part.material": "steel"}));
+        format!(
+            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+            listed,
+            defaults,
+            problems(analysis, &none),
+            preview(analysis, &none).map(|i| i.to_dict()),
+            apply_with_defaults(analysis, &base, true).map(|i| i.to_dict()),
+        )
+    };
+    for case in common::cases() {
+        let Some(analysis) = case.artifact("analysis").filter(|a| !common::is_error(a)) else {
+            continue;
+        };
+        assert_eq!(outputs(&analysis), outputs(&analysis), "{}", case.name);
+    }
 }
