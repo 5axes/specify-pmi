@@ -22,8 +22,9 @@ type IndexedScene = (Value, BTreeMap<String, (String, usize)>);
 type Bindings = BTreeMap<(String, usize), (String, Value, usize)>;
 
 /// A scene item's status is the feature table's state of the requirement it belongs to (ADR
-/// P11, D3): the file states it, it is planned for an open gap (a preview), or it was decided
-/// none. Who wrote an item, and whether a value was answered or suggested, is never shown.
+/// P11, D3): the file states it, it is planned (a preview: for an open gap, or a change of what
+/// the file states, [`Scene::changed`]), or it was decided none. Who wrote an item, and whether a
+/// value was answered or suggested, is never shown.
 const STATED: &str = "stated";
 const GAP: &str = "gap";
 const DECIDED_NONE: &str = "decided_none";
@@ -144,6 +145,15 @@ impl Scene {
     ) -> Result<Value, String> {
         let before = &self.read.parts[self.index];
         let foreign = self.plans_add();
+        if let Some(answers) = answers
+            && foreign
+            && prepared.is_none()
+            && !comparison
+            && !self.of_file
+            && let Some(scene) = self.changed(loaded, analysis, answers, suggested)?
+        {
+            return Ok(scene);
+        }
         if let Some(answers) = answers {
             let owned;
             let analysis = match analysis {
@@ -271,6 +281,115 @@ impl Scene {
             return Ok(result);
         }
         self.file(loaded, self.names(loaded, analysis)?, comparison)
+    }
+
+    /// The scene of `answers` that change rows the file states (an answer other than the file's
+    /// value), drawn as Save writes them (Paul, 2026-11-29): the changes applied in memory, as
+    /// Save applies them ([`writer::apply`]), and that file's scene drawn for the other answers.
+    /// Each requirement a change writes is planned, not yet stated (`gap`): unsaved; what it
+    /// replaces is not drawn, and what it keeps (a frame's basic dimensions) stays stated.
+    /// `None` when no answer changes a stated row, or Save would refuse the changes (the file's
+    /// own requirement is drawn, and the review names why).
+    fn changed(
+        &self,
+        loaded: &LoadedPart,
+        analysis: Option<&Value>,
+        answers: &Map<String, Value>,
+        suggested: &BTreeSet<String>,
+    ) -> Result<Option<Value>, String> {
+        let owned;
+        let analysis = match analysis {
+            Some(a) => a,
+            None => {
+                owned = api::analyse(loaded).map_err(|e| e.to_string())?;
+                &owned
+            }
+        };
+        let Ok(table) =
+            serde_json::from_value::<crate::feature_table::FeatureTable>(analysis["table"].clone())
+        else {
+            return Ok(None);
+        };
+        let mut list = crate::edits::EditList::default();
+        for row in &table.rows {
+            if row.state != crate::feature_table::State::Stated {
+                continue;
+            }
+            let Some(to) = answers.get(&row.id) else {
+                continue;
+            };
+            let stated = crate::edits::stated_value(row);
+            if *to != stated && Some(to) != row.value.as_ref() {
+                list.change.insert(
+                    row.id.clone(),
+                    crate::edits::Change {
+                        to: to.clone(),
+                        expect: stated,
+                    },
+                );
+            }
+        }
+        if list.change.is_empty() {
+            return Ok(None);
+        }
+        let Ok(applied) = writer::apply::apply(loaded, &list) else {
+            return Ok(None);
+        };
+        if applied.unchanged {
+            return Ok(None);
+        }
+        let part = loaded.binding.part;
+        let changed = crate::part::File::of_bytes(&loaded.path, applied.bytes)
+            .and_then(|f| f.load(Some(part)))
+            .map_err(|e| e.to_string())?;
+        let rest: Map<String, Value> = answers
+            .iter()
+            .filter(|(q, _)| !list.change.contains_key(*q))
+            .map(|(q, v)| (q.clone(), v.clone()))
+            .collect();
+        let after = api::analyse(&changed).map_err(|e| e.to_string())?;
+        let mut scene = Scene::new(&changed)?.scene_mode(
+            &changed,
+            Some(&after),
+            Some(&rest),
+            false,
+            None,
+            suggested,
+        )?;
+        let file = self.file(loaded, self.names(loaded, Some(analysis))?, false)?;
+        let rows = |scene: &Value| -> BTreeMap<String, Value> {
+            scene["pmi"]["pmi"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, rows)| rows.as_array())
+                .flatten()
+                .filter_map(|row| Some((row["id"].as_str()?.to_string(), row.clone())))
+                .collect()
+        };
+        // What a change wrote is each item of its row that the file did not state as it is now.
+        // An item's row is its question, else its number's row in the changed file's table.
+        let (was, now) = (rows(&file), rows(&scene));
+        let mut questions = Map::new();
+        table_questions(&mut questions, &after);
+        for (id, meta) in scene["specify"].as_object_mut().ok_or("invalid metadata")? {
+            if meta["status"] != STATED || !now.contains_key(id) || was.get(id) == now.get(id) {
+                continue;
+            }
+            let question = meta.get("question").cloned().or_else(|| {
+                let n = meta.get("number")?;
+                Some(questions.get(&n.to_string())?["question"].clone())
+            });
+            if let Some(question) = question
+                && question
+                    .as_str()
+                    .is_some_and(|q| list.change.contains_key(q))
+            {
+                meta["status"] = json!(GAP);
+                meta["question"] = question;
+            }
+        }
+        Ok(Some(scene))
     }
 
     /// The names of the file's requirements: each id and interview metadata as the plan names
