@@ -240,3 +240,142 @@ fn a_location_left_to_the_general_tolerance_is_decided() {
 fn state_of(loaded: &LoadedPart, id: &str) -> Value {
     state(loaded, id).0
 }
+
+fn open_general_rows(loaded: &LoadedPart) -> Vec<String> {
+    let table = api::analyse(loaded).unwrap()["table"].clone();
+    table["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| {
+            r["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("length:") || id.starts_with("location:"))
+        })
+        .filter(|r| r["state"] != "stated")
+        .map(|r| format!("{} {}", r["id"], r["state"]))
+        .collect()
+}
+
+/// "general" for a hole's location is that hole's location answer: its location dimensions are
+/// written under the general tolerance (docs/answers.md), the same as when they are accepted.
+#[test]
+fn a_location_left_general_writes_the_holes_general_dimensions() {
+    let part = load(
+        &common::fixtures().join("parts/general_locations_plate.step"),
+        None,
+    )
+    .unwrap();
+    let first = run(
+        &part,
+        r#"{"fill": {"part.material": "Aluminium 6061-T6", "part.general_tolerance": "ISO 2768-m", "part.locating": "± dimensions"}}"#,
+    )
+    .unwrap();
+    let located = load_bytes("a.step", first.bytes).unwrap();
+    let table = api::analyse(&located).unwrap()["table"].clone();
+    let rows = table["rows"].as_array().unwrap();
+    let locations: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .filter(|id| id.starts_with("hole.location:"))
+        .collect();
+    assert!(!locations.is_empty());
+    let accepting: Vec<&str> = rows
+        .iter()
+        .filter(|r| r["state"] != "stated" && r["state"] != "decided_none")
+        .filter_map(|r| r["id"].as_str())
+        .filter(|id| {
+            *id != "part.locating" && !id.starts_with("hole.location:") && !id.starts_with("bom.")
+        })
+        .collect();
+    let general: serde_json::Map<String, Value> = locations
+        .iter()
+        .map(|id| (id.to_string(), json!("general")))
+        .collect();
+    let list = json!({"fill": general, "accept_suggestions": accepting}).to_string();
+    let by_general = run(&located, &list).unwrap();
+    let by_general = load_bytes("b.step", by_general.bytes).unwrap();
+    // The reference: the same locations accepted by id.
+    let mut all = accepting.clone();
+    all.extend(&locations);
+    let by_accept = run(&located, &json!({"accept_suggestions": all}).to_string()).unwrap();
+    let by_accept = load_bytes("c.step", by_accept.bytes).unwrap();
+    let written = |loaded: &LoadedPart| {
+        api::analyse(loaded).unwrap()["existing"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let without = run(
+        &located,
+        &json!({"accept_suggestions": accepting}).to_string(),
+    )
+    .unwrap();
+    let without = load_bytes("d.step", without.bytes).unwrap();
+    assert!(
+        written(&by_general) > written(&without),
+        "the holes' general location dimensions are written"
+    );
+    assert_eq!(written(&by_general), written(&by_accept));
+    assert_eq!(
+        open_general_rows(&by_general),
+        open_general_rows(&by_accept),
+        "the general dimensions a hole's location owns are written"
+    );
+    for id in &locations {
+        let (state, open) = state(&by_general, id);
+        // Read back, the location is decided: its general dimensions stated, or none to write.
+        assert!(
+            state == "stated" || state == "decided_none",
+            "{id}: {state}"
+        );
+        assert!(!open, "{id}");
+    }
+}
+
+/// One list sets how holes are located and accepts the location rows that creates, and accepts a
+/// hole's function: every general dimension those answers own is written (a counterbore's
+/// diameter beside a bore that takes H11, a pattern's pitches), and nothing is left unreported.
+#[test]
+fn one_list_locates_holes_and_accepts_what_that_asks() {
+    let part = load(
+        &common::fixtures().join("parts/general_locations_plate.step"),
+        None,
+    )
+    .unwrap();
+    let list = json!({
+        "fill": {"part.material": "Aluminium 6061-T6", "part.general_tolerance": "ISO 2768-m",
+                 "part.locating": "± dimensions"},
+        "accept_suggestions": [
+            "hole.function:holes:13.25",
+            "hole.location:holes:13.25",
+            "hole.function:hole_patterns.rectangle:6.12.15.24",
+            "hole.location:hole_patterns.rectangle:6.12.15.24",
+            "hole.function:hole_patterns.set:7.14",
+            "hole.location:hole_patterns.set:7.14"
+        ]
+    })
+    .to_string();
+    let applied = run(&part, &list).unwrap();
+    let saved = load_bytes("a.step", applied.bytes).unwrap();
+    let analysis = api::analyse(&saved).unwrap();
+    let open: Vec<&str> = analysis["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["open"] == json!(true))
+        .filter_map(|r| r["id"].as_str())
+        .filter(|id| id.starts_with("hole."))
+        .collect();
+    assert!(open.is_empty(), "{open:?}");
+    let existing = analysis["existing"].clone();
+    let has = |value: f64| {
+        existing
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["value"].as_f64() == Some(value))
+    };
+    assert!(has(32.0), "the counterbore diameter");
+    assert!(has(96.0) && has(60.0), "the rectangle's pitches");
+}

@@ -6,6 +6,18 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A hole's function answer approves the other general sizes on its faces.** A counterbore's diameter
+  beside a bore that takes H11 was written only when the function was left "general"; any answered
+  `hole.function` (or fit) now approves it under the general tolerance, as accepting the whole intent did.
+- **An edit list can set how holes are located and accept the location rows that creates.** An
+  `accept_suggestions` entry for a row that exists only once `part.locating` is answered in the same
+  list (a hole's location, say) was silently dropped, so the hole stayed open. Such an entry is now
+  resolved against the questions the list's own answers ask.
+- **A hole's location left "general" in an edit list wrote none of its general dimensions.** Regression
+  from the waiting-answers change: `hole.location:<feature> = "general"` was decided but no longer
+  counted as that location's answer, so the location dimensions it owns (a hole's distances from the
+  datums, a shared offset, a pattern's pitches) stayed unapproved and were not written. The answer now
+  approves them, written under the general tolerance, and still writes no ± of its own.
 - **`useSpecifyHost` for a host that lists the general dimensions and shows a save's waiting answers**: the hook returns
   `externalAnswers` / `externalReview` (`null` until the feature table is read) and `ready`; `reviewProps.waiting` is the
   last save's waiting entries, and `SpecifyHost` keeps them held after the save (a `saveVia` returns its `report`);
