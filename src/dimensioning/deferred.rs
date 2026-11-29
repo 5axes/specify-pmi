@@ -1,5 +1,8 @@
-//! Legacy rows the planner does not own: rows with no faces, sizes off holes, rows on a part
-//! whose envelope is a later-slice owner's, and rows on faces quiddity defers.
+//! Rows the planner does not own, kept as they are rather than stated to it: rows with no
+//! faces, sizes off holes (a turned fit), locations on a part whose envelope is a later-slice
+//! owner's or without a plane the planner locates at each end (a draft face), and rows on
+//! faces quiddity defers. These are answered, stored and extra rows, and an old intent's
+//! General rows at the writer's upgrade.
 use quiddity::dimensioning::Input;
 use serde_json::{Map, Value};
 
@@ -21,35 +24,30 @@ pub(super) fn deferred(input: &Input, r: &Map<String, Value>) -> bool {
     if !input.cartesian_envelope {
         return true;
     }
-    // A plane row needs a recognised plane at both ends.
+    // A plane row needs a plane the planner locates at both ends: a principal plane, or an
+    // inclined one steeper than a draft face (`plan` defers those).
     let physical = |faces: &[usize]| {
         !faces.is_empty()
             && input
                 .planes
                 .iter()
                 .map(|p| &p.support)
-                .chain(input.inclined.iter().map(|p| &p.support))
+                .chain(
+                    input
+                        .inclined
+                        .iter()
+                        .filter(|p| {
+                            p.inclination_deg
+                                .is_none_or(|d| d > input.policy.draft_angle_max_deg)
+                        })
+                        .map(|p| &p.support),
+                )
                 .any(|s| faces.iter().all(|f| s.faces.contains(f)))
     };
     if r.get("kind").and_then(Value::as_str) == Some("location")
         && (!physical(&faces) || !physical(&ids(r, "reference")))
     {
         return true;
-    }
-    // Parallel inclined planes are located from one another along their normal (a line's
-    // origin plane is deferred only for its own position).
-    let inclined = |faces: &[usize]| {
-        input
-            .inclined
-            .iter()
-            .find(|p| faces.iter().all(|f| p.support.faces.contains(f)))
-            .map(|p| p.direction)
-    };
-    if r.get("kind").and_then(Value::as_str) == Some("location")
-        && inclined(&faces).is_some()
-        && inclined(&faces) == inclined(&ids(r, "reference"))
-    {
-        return false;
     }
     input.deferred.iter().any(|d| overlaps(&faces, &d.faces))
 }
