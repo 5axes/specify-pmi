@@ -2448,3 +2448,54 @@ fn a_change_to_what_the_row_states_changes_nothing() {
     assert!(same.unchanged);
     assert_eq!(same.bytes, *loaded.bytes);
 }
+
+/// `"none"` for the part's notes (the shape a host kept for "None needed") is the notes' none,
+/// an empty list: over a file stating notes, a change to it removes them and decides the notes
+/// none; over a file whose notes are decided none, it is unchanged; over a bare file, it
+/// decides them none.
+#[test]
+fn none_for_the_notes_is_no_notes() {
+    let written = applied(
+        &fixture("parts/plate.step"),
+        json!({"fill": {"part.notes": ["deburr", "break edges"]}}),
+    );
+    let file = reload(&written.bytes);
+    let stated = row(&table(&file), "part.notes");
+    assert_eq!(stated["state"], "stated");
+    let decided = |list: Value, on: &LoadedPart| {
+        let check = specify_pmi::writer::apply::check(on, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        let after = reload(&applied(on, list).bytes);
+        let notes = row(&table(&after), "part.notes");
+        assert_eq!(
+            (&notes["state"], &notes["value"]),
+            (&json!("decided_none"), &json!([]))
+        );
+        after
+    };
+    let none = decided(
+        json!({"change": {"part.notes": {"to": "none", "expect": stated["value"]}}}),
+        &file,
+    );
+    decided(
+        json!({"change": {"part.notes": {"to": [], "expect": stated["value"]}}}),
+        &file,
+    );
+    // Sent again over the file that has no notes: unchanged.
+    for (list, entry) in [
+        (
+            json!({"fill": {"part.notes": "none"}}),
+            r#"fill["part.notes"]"#,
+        ),
+        (json!({"none": ["part.notes"]}), r#"none["part.notes"]"#),
+    ] {
+        let check = specify_pmi::writer::apply::check(&none, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert_eq!(check.unchanged, [entry], "{list}");
+    }
+    // A bare file: "none" decides its notes none.
+    decided(
+        json!({"fill": {"part.notes": "none"}}),
+        &fixture("parts/plate.step"),
+    );
+}

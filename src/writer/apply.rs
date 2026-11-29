@@ -987,7 +987,8 @@ fn shared_by_other_feature(
 }
 
 /// An answer that records "none" for `id`: its suggestion when that is a "none", an empty list
-/// for a datum, else `"none"`.
+/// for a datum or the part's notes (a list: no notes), else `"none"`. So a `"none"` given for
+/// `part.notes` (the shape a host may have kept for "None needed") is stored as `[]`.
 fn none_answer(table: &FeatureTable, id: &str) -> Json {
     let row = table.row(id);
     if let Some(s) = row
@@ -997,7 +998,7 @@ fn none_answer(table: &FeatureTable, id: &str) -> Json {
     {
         return s;
     }
-    if id.strip_prefix("datum.").is_some_and(|l| !l.contains('.')) {
+    if id == "part.notes" || id.strip_prefix("datum.").is_some_and(|l| !l.contains('.')) {
         Json::Array(Vec::new())
     } else {
         Json::from("none")
