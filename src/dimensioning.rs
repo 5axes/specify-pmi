@@ -825,6 +825,8 @@ pub(crate) fn apply(
         .shoulders
         .retain(|p| !p.support.feature.starts_with("plane:"));
     let mut retained = BTreeSet::new();
+    // Rows kept whole although the shoulder sits on their reference, not their faces.
+    let mut kept = Vec::new();
     for r in &intent.general {
         if r.get("kind").and_then(Value::as_str) != Some("location")
             || r.get("feature").and_then(Value::as_str) != Some("")
@@ -832,20 +834,25 @@ pub(crate) fn apply(
         {
             continue;
         }
-        let faces = ids(r, "faces");
-        // Only the recognised step levels the planner locates as plane shoulders.
-        if !input
-            .steps
-            .shoulders
-            .iter()
-            .any(|p| p.support.feature.starts_with("plane:") && overlaps(&faces, &p.support.faces))
-        {
+        let (faces, reference) = (ids(r, "faces"), ids(r, "reference"));
+        // Only the recognised step levels the planner locates as plane shoulders. The row
+        // measures that station whichever of its ends lies on it; the planner's location
+        // then runs from the row's other end.
+        let on_level = |faces: &[usize]| {
+            input.steps.shoulders.iter().any(|p| {
+                p.support.feature.starts_with("plane:") && overlaps(faces, &p.support.faces)
+            })
+        };
+        let reversed = !on_level(&faces);
+        let (from, to) = if !reversed {
+            (reference, faces)
+        } else if on_level(&reference) {
+            (faces, reference)
+        } else {
             continue;
-        }
-        let (Some(from), Some(to)) = (
-            support(&input, &ids(r, "reference"), &[]),
-            support(&input, &faces, &[]),
-        ) else {
+        };
+        let (Some(from), Some(to)) = (support(&input, &from, &[]), support(&input, &to, &[]))
+        else {
             continue;
         };
         let Some(axis) = input
@@ -870,6 +877,9 @@ pub(crate) fn apply(
         s.covers = vec![to.feature];
         retained.insert(s.id.clone());
         input.specified.push(s);
+        if reversed {
+            kept.push(r.clone());
+        }
     }
     let (mut required, _) = shared::plan(&input);
     required.retain(|r| !retained.contains(&r.id));
@@ -1216,6 +1226,7 @@ pub(crate) fn apply(
         .collect();
     intent.general.retain(|r| {
         deferred(&input, r)
+            || kept.contains(r)
             || (feature_table
                 && r.get("kind").and_then(Value::as_str) == Some("size")
                 && !ids(r, "faces").iter().any(|f| diameter_faces.contains(f)))

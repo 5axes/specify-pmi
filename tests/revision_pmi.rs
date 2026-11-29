@@ -942,7 +942,8 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
     // files' PMI, paired by faces and kind, never two plans). They keep every addition, removal
     // and real renumbering rather than treating unrelated occupants of a number as edits.
     let cases = [
-        ("complex_counterbore", [5, 11, 3, 0]), // 0.5.5 adds a 7 mm step location; five more rows shift number.
+        // quiddity 0.7.0-rc.2 gives a counterbore floor no step location (its 3 mm depth measures it).
+        ("complex_counterbore", [5, 6, 2, 0]),
         ("complex_fillet_all", [0, 2, 2, 2]), // A pitch and a location now measured between other faces: removed and added.
         // 0.5.5 drops the location to supporting cap 17. Fresh numbers shift
         // six more rows and the old bore diameter and the new bolt-circle
@@ -1121,19 +1122,9 @@ fn counterbores_grow_the_existing_pattern_requirements_instead_of_replacing_them
         .iter()
         .filter(|item| item.class == "added")
         .collect();
-    // 0.5.5 also recognises the counterbore floor as a plate-axis step.
-    // Its 7 mm distance from the opposite face is distinct from the 3 mm depth.
-    assert_eq!(added.len(), 3, "{added:?}");
-    assert!(
-        added.iter().any(|item| item.new.as_deref() == Some("7")
-            && item
-                .faces
-                .new
-                .iter()
-                .map(|f| f.face)
-                .eq([3, 21, 22, 24, 25])),
-        "{added:?}"
-    );
+    // quiddity 0.7.0-rc.2 gives the counterbore floor no step location of its own (0.5.5's
+    // 7 mm from the opposite face): the counterbore's 3 mm depth already measures it.
+    assert_eq!(added.len(), 2, "{added:?}");
     for text in ["⌀12", "3"] {
         assert!(
             added.iter().any(|item| item.new.as_deref() == Some(text)),
