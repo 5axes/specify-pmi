@@ -3527,7 +3527,11 @@ fn part_pmi_observed(
         // does not mark (docs/pmi-provenance.md), so a resumed write would not keep its bytes.
         // The general tolerance still covers it.
         if under_general
-            && !req.contains_key("planner")
+            && (!req.contains_key("planner")
+                || req
+                    .get("feature")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|f| f.starts_with("turned_steps:")))
             && kind == "size"
             && intent.datums.iter().any(|d| {
                 face_ids(d.get("faces")).is_some()
