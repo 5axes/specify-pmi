@@ -230,41 +230,31 @@ fn rust_value(parts: &[LoadedPart], k: usize) -> Value {
     json!({"mates": mates(parts, k), "contacts": contacts(parts, k)})
 }
 
-/// Every captured part of a file of several parts: its contacts load (refusals are reported,
-/// not fatal) and its mates and contacts are the same twice.
-#[test]
-fn mates_and_contacts_of_every_captured_assembly_part_are_deterministic() {
-    let mut loaded: BTreeMap<PathBuf, Vec<LoadedPart>> = BTreeMap::new();
-    let mut checked = 0;
-    for case in cases() {
-        let Some(k) = case.part() else { continue };
-        let Some(input) = case.input() else { continue };
-        let parts = loaded
-            .entry(input.clone())
-            .or_insert_with(|| load_all(&input).expect("loads"));
-        if k >= parts.len() {
-            continue;
-        }
-        let (_, refused) = contacts_with_refusals(parts, k);
-        for why in refused {
-            println!("{}: contact refused: {why}", case.name);
-        }
-        assert_eq!(rust_value(parts, k), rust_value(parts, k), "{}", case.name);
-        checked += 1;
-    }
-    assert!(checked > 0);
-}
-
-/// Determinism across loads: loading the file again gives the same mates and contacts.
+/// Determinism across loads, on every captured file of several parts (the stack, the
+/// assembly, NIST's, the corpus's): loading the file again gives the same mates and contacts
+/// (contact refusals are reported, not fatal).
 #[test]
 fn mates_and_contacts_are_deterministic() {
-    for file in ["stack.step", "assembly.step"] {
-        let once = load_all(&fixture(file)).unwrap();
-        let twice = load_all(&fixture(file)).unwrap();
+    let mut files = std::collections::BTreeSet::new();
+    for case in cases() {
+        if case.part().is_none() {
+            continue;
+        }
+        let Some(input) = case.input() else { continue };
+        if !files.insert(input.clone()) {
+            continue;
+        }
+        let once = load_all(&input).unwrap();
+        let twice = load_all(&input).unwrap();
         for k in 0..once.len() {
+            let (_, refused) = contacts_with_refusals(&once, k);
+            for why in refused {
+                println!("{} part {k}: contact refused: {why}", case.name);
+            }
             let a = serde_json::to_string(&rust_value(&once, k)).unwrap();
             let b = serde_json::to_string(&rust_value(&twice, k)).unwrap();
-            assert_eq!(a, b, "{file} part {k}");
+            assert_eq!(a, b, "{} part {k}", case.name);
         }
     }
+    assert!(files.len() >= 2, "the stack and the assembly at least");
 }
