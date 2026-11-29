@@ -13,7 +13,7 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 |---|---:|---:|---:|---:|---:|---:|---:|
 | [analysis](#analysis) | 5 | 0 | 0 | 0 | 0 | 0 | 5 |
 | [anchors](#anchors) | 4 | 0 | 2 | 1 | 2 | 0 | 9 |
-| [cli](#cli) | 566 | 0 | 8 | 0 | 234 | 1 | 809 |
+| [cli](#cli) | 496 | 0 | 8 | 0 | 239 | 1 | 744 |
 | [cross_engine](#cross_engine) | 342 | 2 | 0 | 1 | 1 | 20 | 366 |
 | [cross_engine_written](#cross_engine_written) | 75 | 0 | 0 | 0 | 0 | 0 | 75 |
 | [existing](#existing) | 420 | 0 | 0 | 0 | 7 | 0 | 427 |
@@ -23,7 +23,7 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 | [mesh](#mesh) | 5 | 17 | 9 | 4 | 5 | 0 | 40 |
 | [rules](#rules) | 114 | 0 | 587 | 0 | 0 | 28 | 729 |
 | [writer](#writer) | 2267 | 0 | 0 | 0 | 15 | 13 | 2295 |
-| **all** | 8592 | 1274 | 1176 | 2468 | 1327 | 1941 | 16778 |
+| **all** | 8522 | 1274 | 1176 | 2468 | 1332 | 1941 | 16713 |
 
 ## analysis
 
@@ -77,7 +77,7 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
 ## cli
 
-### cli: rust-correct (566 entries)
+### cli: rust-correct (496 entries)
 
 - **Combined ISO 2768 class choices in CLI and serve** (36 entries, 3 case globs)
 
@@ -86,10 +86,6 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 - **Absolute slash bounds are accepted by CLI answers** (2 entries, 1 case glob)
 
   The frozen scenario gives extra.1 size limits 6.58/6.62 on the plate’s Ø6.6 face 6. This requested unsigned slash grammar is now valid: questions exits 0 without the former invalid-answer stderr. Apply accepts the dimension and instead reports the still-unanswered required part.material question. cli_datum_origins.json.gz pins these exact three command envelope changes; rule_defaults_oracle.json.gz pins the corresponding accepted intent and tests/limits_and_classes.rs verifies Limits STEP write/read/resume. The original refused scenario and Python result are retained.
-
-- **Shared planner report item in serve (#75)** (62 entries, 4 case globs)
-
-  The evidence is stated per entry (21 distinct; all in `cli.json`). The first, for `parts/assembly@serve` at `write.written[plate: location 15 basic to holes:6 from faces [1]]`: Shared planner, #75: fresh frozen-intent writer-oracle evidence. The exact human-readable report line changes with answered:dim:pattern[hole:10,hole:12,hole:6,hole:7,hole:8,hole:9]/pitch/0 = 30 mm, basic, [6] to [7]: pattern pitch (2 interval(s)), with aligned physical member witnesses; answered:dim:pattern[hole:10,hole:12,hole:6,hole:7,hole:8,hole:9]/pitch/1 = 30 mm, basic, [6] to [9]: pattern pitch (1 interval(s)), with aligned physical member witnesses; answered:dim:plane:0/to/pattern[hole:10,hole:12,hole:6,hole:7,hole:8,hole:9]/0 = 50 mm, basic, [0] to [6, 7, 8, 9, 10, 12]: pattern centre located once with its internal grammar. The report names the shared survivor rather than repeating each generated member. Its measured quantity, tolerance class and semantic face supports are checked by STEP readback. The oracle checks EXPRESS validity; the corpus check rejects duplicate face pairs, faceless location supports and independent plane chains. Only this exact item/report line is covered, with no location-family wildcard. The serve reply carries this same exact report item and occurrence count as writer-area case parts/assembly. The CLI composition check compares library and executable outputs exactly; cli_datum_origins.json.gz independently pins this item’s Python and Rust values in the serve envelope.
 
 - **measurement datum defaults in CLI and serve envelopes** (85 entries, 79 case globs)
 
@@ -143,15 +139,11 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
   Issue #150: beside same_as, a copy lists faces_of_first, for each of its faces in its own order the face of the first part it lands on (the pairing quiddity::correspondence::congruent proves), so an answer given for faces carries over to a copy that lists its faces in another order; null where same_as is null. Python's parts listing has no such key; every other key is still compared and equal. Every value here is null except in a_file_with_two_parts_must_say_which, whose second part, the same unit box moved (tools/make_parts.py), maps each face to the same index. tests/part_copies.rs checks moved copies (the identity) and a copy turned a quarter turn whose shell lists its faces in reverse.
 
-- **CLI and serve expose the corrected turned datums and blind-thread summaries** (18 entries, 9 case globs)
+- **CLI and serve expose the corrected turned datums and blind-thread summaries** (14 entries, 9 case globs)
 
   The CLI composition check independently requires byte-identical library and executable outputs. Corrected axis-first defaults change datum faces, axial position/runout frames, question ordering and dependent intent text on the pin/stack; blind tap summaries include computed full-thread depth. The full library before/after changes are exactly pinned in rule_defaults_oracle.json.gz; tests/turned_defaults.rs and tests/thread_depth_help.rs verify the intended geometry and displays. CLI Python-input checks inherit only exact matching reviewed rule changes via without_reviewed_rule_departures; these entries cover command/transcript envelopes and intent text. No composition differences are filtered.
 
-- **a perpendicular shoulder datum unused by an axial position is reported** (2 entries, 2 case globs)
-
-  The evidence is stated per entry (2 distinct; all in `cli.json`). The first, for `parts/assembly*` at `write.warnings[pin: datum B is in the file but no tolerance references it; OCCT-based readers (including Draftwright) will not see it]`: The turned pin now uses axis A for its coaxial hole position; shoulder B remains available for axial location but no default control cites it. The existing writer warning correctly reports that OCCT readers omit unreferenced datums. The intent still stores and verifies B. See docs/turned-defaults.md and the live thumbwheel write verification.
-
-- **Dominant round bosses use their main axis in CLI and serve** (5 entries, 2 case globs)
+- **Dominant round bosses use their main axis in CLI and serve** (3 entries, 1 case glob)
 
   The dominant cylindrical boss on a_hole_along_x_is_labelled_from_its_rim now supplies A on cylinder 0 and B on end plane 1. The axial hole keeps its rim anchor and position about A; B is available as an axial stop and is reported unused. The question transcript replaces A flatness with B perpendicularity, and the datum anchor groups change from face 1 to faces 0/1. tests/fixtures/rule_defaults_oracle.json.gz pins the complete library changes exactly, tests/turned_defaults.rs verifies dominant-boss axis selection, and the CLI composition sweep still compares library/executable bytes and every serve reply without filtering. These entries cover only this fixture's Python transcript/envelope differences.
 
@@ -209,7 +201,11 @@ Python's outputs are the oracle, not the specification. Each difference a compar
 
   The evidence is stated per entry (5 distinct; all in `cli.json`). The first, for `corpus/cadgenbench_inputs/cgb245` at `questions.defaults.questions.[21].faces[0]`: corpus/cadgenbench_inputs/cgb245 faces 80/79 have captured areas 3079.999999998903/3079.9999999988927 mm2; difference 1.04591890704e-11 \<= max(1e-6, 1e-6\*larger) = 0.00308 mm2. Their order is arbitrary within the requested tolerance; keep source-face order. This is a Specify datum-comparator change exposed by quiddity #61, not a claim that Python chose incorrect geometry. Dependent CLI question/measurement: questions.defaults.questions.[21].faces[0]. Exact observed departure: captured 147; current 80. The CLI/library composition check and cli_datum_origins.json.gz preserve these exact values.
 
-### cli: not-applicable (234 entries)
+### cli: not-applicable (239 entries)
+
+- **serve write takes an edit list; whole-intent write is refused (0.4.0, R7)** (5 entries, 2 case globs)
+
+  The evidence is stated per entry (5 distinct; all in `cli.json`). The first, for `parts/*@serve` at `serve[*].write*`: Deliberate breaking change for 0.4.0 (R7, pzfreo/specify-pmi#289): serve's write takes {step, edits, output[, part]}; the whole-intent form {analysis, answers[, parts]} that the Python oracle exercises is refused with code 'invalid' and a message naming the new form, so the Python write outcome (ok, result, or its incomplete/invalid diagnostics) has no counterpart. The edit-list write is covered by Rust tests, not by the frozen oracle.
 
 - **feature-id cascade (rule): the engines recognise features differently by design, so analyses are never compared feature by feature with Python's** (`cli/*` at `stdout.features*`)
 
