@@ -2660,9 +2660,9 @@ fn resolve_depth_kind(
         }
         for (end, at) in [from, to].into_iter().enumerate() {
             let feature = match &at.anchor {
-                End::Faces(faces) => Feature::Items(
-                    faces.iter().map(|&f| Anchor::Face(FaceIndex(f))).collect(),
-                ),
+                End::Faces(faces) => {
+                    Feature::Items(faces.iter().map(|&f| Anchor::Face(FaceIndex(f))).collect())
+                }
                 End::Edges(edges) => Feature::Items(
                     edges
                         .iter()
@@ -2687,7 +2687,6 @@ fn resolve_depth_kind(
                         .into_iter()
                         .map(|v| decimal(crate::rules::round(v, 9) / unit.millimetres() + 0.0))
                         .collect::<Result<Vec<_>, _>>()?;
-                    let g = pmi::GeometryId(pmi.geometry.len());
                     let mut item = pmi::GeometryItem::default();
                     item.leaves = vec![(
                         "CARTESIAN_POINT".into(),
@@ -2700,13 +2699,26 @@ fn resolve_depth_kind(
                     )];
                     let mut geometry = pmi::Geometry::new(item);
                     geometry.length_unit = Some(unit.clone());
-                    pmi.geometry.push(geometry);
+                    // Depths from one axis point (two far steps from one sloping far face)
+                    // share its derived aspect: haecceity writes equal points as one item,
+                    // which one usage identifies (UR1).
+                    let deriving_faces: Vec<_> = deriving.iter().copied().map(FaceIndex).collect();
+                    if let Some(shared) = features.0.iter().position(|f| {
+                        matches!(f, Feature::Derived { geometry: Some(dg), .. }
+                            if pmi.derived_geometry.get(dg.0).is_some_and(|d| matches!(
+                                d.supplemental.as_slice(), [g] if pmi.geometry[g.0] == geometry)))
+                    }) {
+                        ends[end].push(FeatureId(shared));
+                        continue;
+                    }
                     let base = features.intern(Feature::Items(
                         deriving
                             .iter()
                             .map(|&i| Anchor::Face(FaceIndex(i)))
                             .collect(),
                     ));
+                    let g = pmi::GeometryId(pmi.geometry.len());
+                    pmi.geometry.push(geometry);
                     let dg = pmi::DerivedGeometryId(pmi.derived_geometry.len());
                     let axis = haecceity::geom::unit(frame.z).expect("cylinder axis is nonzero");
                     // This descriptor validates the deriving cylinder axis. The
@@ -2721,8 +2733,7 @@ fn resolve_depth_kind(
                         ],
                         pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
                     );
-                    deriving_axis.deriving_faces =
-                        deriving.iter().copied().map(FaceIndex).collect();
+                    deriving_axis.deriving_faces = deriving_faces;
                     deriving_axis.radius = deriving
                         .iter()
                         .all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
@@ -2761,6 +2772,59 @@ fn resolve_depth_kind(
         directed: false,
         angle: None,
     })
+}
+
+/// A plan written before quiddity's `Hole::carriers` names a blind hole's planar floor among
+/// its support faces. Such a hole's sizes and locations are carried on quiddity's carriers for
+/// the same hole id (joint list 1.3); a current plan already names them, and needs no input.
+fn hole_carriers<'a>(
+    planned: &mut crate::dimensioning::Planned,
+    part: &haecceity::Part,
+    input: impl FnOnce() -> Result<&'a quiddity::dimensioning::Input, ()>,
+) {
+    use quiddity::dimensioning::Support;
+    let floored = |s: &Support| {
+        s.feature.starts_with("hole:")
+            && s.faces.iter().any(|&f| {
+                part.faces
+                    .get(f)
+                    .is_some_and(|f| matches!(f.surface, haecceity::geom::Surface::Plane { .. }))
+            })
+    };
+    let witnesses = planned.witnesses.iter().flatten();
+    let located = match &planned.required.kind {
+        quiddity::dimensioning::Kind::Location { from, to, .. } => vec![from, to],
+        _ => vec![],
+    };
+    if !planned
+        .supports
+        .iter()
+        .chain(located)
+        .chain(witnesses)
+        .any(floored)
+    {
+        return;
+    }
+    let Ok(input) = input() else {
+        return;
+    };
+    let carry = |s: &mut Support| {
+        if let Some(h) = input
+            .holes
+            .iter()
+            .find(|h| h.support.feature == s.feature && !h.carriers.is_empty())
+        {
+            s.faces = h.carriers.clone();
+        }
+    };
+    planned.supports.iter_mut().for_each(carry);
+    if let quiddity::dimensioning::Kind::Location { from, to, .. } = &mut planned.required.kind {
+        carry(from);
+        carry(to);
+    }
+    if let Some(pair) = &mut planned.witnesses {
+        pair.iter_mut().for_each(carry);
+    }
 }
 
 fn planned_kind(
@@ -3346,7 +3410,7 @@ fn part_pmi_observed(
         let Some(value) = row.get("planner") else {
             continue;
         };
-        let plan: crate::dimensioning::Planned = serde_json::from_value(value.clone())
+        let mut plan: crate::dimensioning::Planned = serde_json::from_value(value.clone())
             .map_err(|e| WriteError::Invalid(format!("planned dimension: {e}")))?;
         if !crate::dimensioning::is_straight_depth(&plan.required.kind)
             || !legacy_spans
@@ -3359,6 +3423,7 @@ fn part_pmi_observed(
         else {
             continue;
         };
+        hole_carriers(&mut plan, &loaded.part, || Ok(&*input));
         let mut scratch = Vec::new();
         let Ok(kind) = planned_depth_kind(
             &plan,
@@ -3551,6 +3616,12 @@ fn part_pmi_observed(
                 skip("the file's thread manufacturing data already states it");
                 continue;
             }
+            hole_carriers(&mut planned, &loaded.part, || {
+                depth_input
+                    .get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
+                    .as_ref()
+                    .map_err(|_| ())
+            });
             let dimension_kind = if crate::dimensioning::is_straight_depth(&planned.required.kind) {
                 let result = match depth_input
                     .get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
