@@ -2627,6 +2627,31 @@ fn a_change_to_another_value_than_the_row_states_is_written() {
             "{list}: {value}"
         );
     }
+    // A material other than the file's, filled over it, is refused, not taken as the file's.
+    let steel = reload(
+        &applied(
+            &fixture("parts/plate.step"),
+            json!({"fill": {"part.material": "steel", "datum.A": [2], "datum.B": [1]}}),
+        )
+        .bytes,
+    );
+    let check = specify_pmi::writer::apply::check(
+        &steel,
+        &json!({"fill": {"part.material": "aluminium"}}).to_string(),
+    );
+    assert!(!check.applicable && check.unchanged.is_empty(), "{check:?}");
+    // `general` over a stated fit takes the fit away: a change.
+    let fitted = reload(
+        &applied(
+            &fixture("parts/plate.step"),
+            json!({"fill": {"part.material": "steel", "hole.function:holes:9": "fit:H7"}}),
+        )
+        .bytes,
+    );
+    let list = json!({"change": {"hole.function:holes:9": {"to": "general", "expect": "⌀8 H7"}}});
+    let check = specify_pmi::writer::apply::check(&fitted, &list.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert!(check.unchanged.is_empty(), "{:?}", check.unchanged);
     // A general dimension Specify wrote at the general tolerance: approving it again is
     // unchanged; another tolerance is written.
     let id = "location:holes:10-7";
@@ -2648,4 +2673,54 @@ fn a_change_to_another_value_than_the_row_states_is_written() {
         row(&table(&reload(&written.bytes)), id)["state"],
         "decided_none"
     );
+}
+
+/// Answers a host re-applies over a file Specify wrote that restate it while planning nothing
+/// beside it (the UI's idempotence cases): a material fill differing only in case, `general`
+/// for a stated plain size and hole function, a full thread's depth against its thread note.
+#[test]
+fn restating_answers_that_plan_nothing_new_change_nothing() {
+    let mut wrong = Vec::new();
+    let mut unchanged = |loaded: &LoadedPart, list: Value, n: usize| {
+        let check = specify_pmi::writer::apply::check(loaded, &list.to_string());
+        if !check.applicable || check.unchanged.len() != n {
+            wrong.push(format!("{list}: {:?} {}", check.unchanged, check.message()));
+        }
+    };
+    // Written as a host writes it: Specify's defaults accepted.
+    let written = |loaded: LoadedPart| {
+        let analysis = api::analyse(&loaded).unwrap();
+        reload(
+            &applied(
+                &loaded,
+                common::approve_edits(&analysis, &Default::default()),
+            )
+            .bytes,
+        )
+    };
+    unchanged(
+        &fixture("resume_alpha7/cgb217.step.gz"),
+        json!({"fill": {"part.material": "Steel"}}),
+        1,
+    );
+    unchanged(
+        &written(fixture("spindle.step")),
+        json!({"change": {
+            "diameter.fit:turned_steps:2": {"to": "general", "expect": "⌀10"},
+            "hole.function:holes:7": {"to": "general", "expect": "⌀4"},
+        }}),
+        2,
+    );
+    let shaft = load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("ui/test/fixtures/gramil_shaft_before.step.gz"),
+        None,
+    )
+    .unwrap();
+    unchanged(
+        &written(shaft),
+        json!({"change": {"hole.full_thread:holes:14.15": {"to": "2", "expect": "M2×0.4-6H ↧ 2"}}}),
+        1,
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
