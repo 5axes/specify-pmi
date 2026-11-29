@@ -422,3 +422,19 @@ test('an answer the save reports as waiting stays held after the save, and the p
   assert.deepEqual(host.pendingEdits().values().map((e) => e.id), ['part.notes'], 'the written edit goes, the waiting one stays');
   assert.deepEqual(host.reviewProps().waiting, [{ part: 0, id: 'part.notes', waits_for: ['part.general_tolerance'], message: 'waits' }]);
 });
+
+// The editor's sequence: write with the part's choices, reopen the bytes, and compose a partial answer set with defaults accepted.
+test('composing a partial answer set over a file Specify wrote is no edit (the editor\'s sequence)', async () => {
+  const bytes = readFileSync(new URL('../../tests/fixtures/spindle-sample.step', import.meta.url));
+  const first = await hostOn(file('spindle.step', bytes), { answers: { 'part.locating': '± dimensions', 'part.material': '6082-T6', 'datum.A': [6] }, acceptDefaults: true });
+  const list = await first.compose();
+  assert.ok(Object.keys(list).length, 'the first write has edits');
+  const written = await client.edit(file('spindle.step', bytes), { edits: list });
+  assert.equal(written.written, true, written.message);
+  const again = await hostOn(file('spindle-written.step', written.bytes), { answers: { 'part.material': '6082-T6', 'datum.A': [6] }, acceptDefaults: true });
+  const accepted = await client.acceptDefaults(file('spindle-written.step', written.bytes), { 'part.material': '6082-T6', 'datum.A': [6] });
+  assert.equal(accepted['part.locating'], '± dimensions', "the file's stored choice is kept");
+  assert.deepEqual(accepted['datum.C'], [], 'the empty datum decision is accepted too');
+  assert.deepEqual(await again.compose(), {}, 'nothing to write');
+  assert.equal(await again.save(), null);
+});
