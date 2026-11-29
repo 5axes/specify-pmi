@@ -184,48 +184,51 @@ fn change(f: &Feature, class: &str) -> FeatureChange {
 }
 
 #[test]
-fn small_holes_on_a_large_part_only_fold_in_the_same_place() {
-    // Positions on a metre-scale part, 10 mm apart: the former box-scaled tolerance
-    // folded these Ø6 holes. Folding no longer receives the part's bounds at all.
+fn holes_fold_only_as_quiddity_replaces_them() {
+    // Whether the new hole is in the old one's place is quiddity's (`replacements`: the axes
+    // on one line, the distance along it free); fold only words the pair.
     let old = feature(
         "holes",
         "holes:1",
         json!({"diameter":6.,"depth":10.,"bottom":"through", "axis":[0.,0.,1.],"location":[520.,520.,0.]}),
         vec![1],
     );
-    let mut new = feature(
+    let new = feature(
         "holes",
         "holes:2",
-        json!({"diameter":6.,"depth":7.,"bottom":"through", "cbore":{"diameter":12.,"depth":3.}, "axis":[0.,0.,1.],"location":[530.,520.,3.]}),
+        json!({"diameter":6.,"depth":7.,"bottom":"through", "cbore":{"diameter":12.,"depth":3.}, "axis":[0.,0.,1.],"location":[520.2,520.,3.]}),
         vec![2],
     );
+    let none = BTreeSet::new();
     let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
     fold(
         &mut changes,
         std::slice::from_ref(&old),
         std::slice::from_ref(&new),
-        [&BTreeSet::new(), &BTreeSet::new()],
+        [&none, &none],
+        &BTreeMap::new(),
     );
     assert_eq!(
         changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
         ["orphaned", "new"]
     );
-    // The mouth can move along the bore axis; rounding by 0.2 mm across it still pairs.
-    new.record
-        .insert("location".into(), json!([520.2, 520., 3.]));
     let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
+    let what = changes[1].what.clone();
     fold(
         &mut changes,
         &[old],
         &[new],
-        [&BTreeSet::new(), &BTreeSet::new()],
+        [&none, &none],
+        &BTreeMap::from([("holes:1".to_string(), "holes:2".to_string())]),
     );
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].class, "replaced");
+    assert_eq!(changes[0].new.as_deref(), Some("holes:2"));
+    assert_eq!(changes[0].became, what);
 }
 
 #[test]
-fn distant_small_patterns_on_a_large_part_do_not_fold() {
+fn patterns_fold_only_as_quiddity_replaces_them() {
     let old = feature(
         "hole_patterns",
         "hole_patterns.bolt_circle:1.2",
@@ -235,19 +238,36 @@ fn distant_small_patterns_on_a_large_part_do_not_fold() {
     let new = feature(
         "hole_patterns",
         "hole_patterns.bolt_circle:3.4",
-        json!({"diameter":12.,"center":[530.,520.,0.]}),
+        json!({"diameter":16.,"center":[520.,520.,0.]}),
         vec![3, 4],
+    );
+    let none = BTreeSet::new();
+    let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
+    fold(
+        &mut changes,
+        std::slice::from_ref(&old),
+        std::slice::from_ref(&new),
+        [&none, &none],
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
+        ["orphaned", "new"]
     );
     let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
     fold(
         &mut changes,
         &[old],
         &[new],
-        [&BTreeSet::new(), &BTreeSet::new()],
+        [&none, &none],
+        &BTreeMap::from([(
+            "hole_patterns.bolt_circle:1.2".to_string(),
+            "hole_patterns.bolt_circle:3.4".to_string(),
+        )]),
     );
     assert_eq!(
         changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
-        ["orphaned", "new"]
+        ["replaced"]
     );
 }
 
@@ -545,13 +565,19 @@ fn pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor() {
     changes[0].what = "pocket".into();
     changes[1].what = "section recess".into();
     let unfolded = changes.clone();
-    fold(&mut changes, &fs, &fs, [&pairs, &pairs]);
+    fold(&mut changes, &fs, &fs, [&pairs, &pairs], &BTreeMap::new());
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].what, "section recess");
     assert_eq!(changes[0].old.as_deref(), Some(pocket.as_str()));
     assert_eq!(changes[0].new.as_deref(), Some(pocket.as_str()));
     // Twins in only one revision are two features changed, each said.
     let mut changes = unfolded;
-    fold(&mut changes, &fs, &fs, [&pairs, &BTreeSet::new()]);
+    fold(
+        &mut changes,
+        &fs,
+        &fs,
+        [&pairs, &BTreeSet::new()],
+        &BTreeMap::new(),
+    );
     assert_eq!(changes.len(), 2);
 }

@@ -784,62 +784,16 @@ fn twins(prints: &qc::Fingerprints, records: &BTreeMap<String, String>) -> BTree
 /// - a pattern laid out again (another count, circle or spacing) as one pattern become
 ///   another, its holes' own pairings folded into it;
 /// - a hole that became another kind of hole in its place (counterbored, blind) as that.
+///
+/// Which records are twins (*twins*, old and new) and which new hole or pattern is in an old
+/// one's place (*replacements*, old ID to new) are quiddity's findings; this only words them.
 fn fold(
     changes: &mut Vec<FeatureChange>,
     old: &[Feature],
     new: &[Feature],
     twins: [&BTreeSet<[String; 2]>; 2],
+    replacements: &BTreeMap<String, String>,
 ) {
-    // A tenth of the smaller feature's radius, with a 0.1 mm rounding floor.
-    // The part's box must not make two small, distant holes count as the same place.
-    let radius = |f: &Feature| {
-        if f.family == "hole_patterns" {
-            if f.id.contains("bolt_circle") {
-                return f
-                    .record
-                    .get("diameter")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-                    / 2.0;
-            }
-            if let (Some(center), Some(holes)) = (
-                position(&f.record),
-                f.record.get("holes").and_then(Value::as_array),
-            ) {
-                return holes
-                    .iter()
-                    .filter_map(Value::as_object)
-                    .filter_map(position)
-                    .map(|p| {
-                        (0..3)
-                            .map(|i| (p[i] - center[i]).powi(2))
-                            .sum::<f64>()
-                            .sqrt()
-                    })
-                    .fold(0.0, f64::max);
-            }
-        }
-        f.record
-            .get("diameter")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0)
-            / 2.0
-    };
-    let near = |a: &Feature, b: &Feature, across: Option<usize>| match (
-        position(&a.record),
-        position(&b.record),
-    ) {
-        (Some(p), Some(q)) => {
-            let tolerance = (radius(a).min(radius(b)) * 0.1).max(0.1);
-            (0..3)
-                .filter(|&i| Some(i) != across)
-                .map(|i| (p[i] - q[i]).powi(2))
-                .sum::<f64>()
-                .sqrt()
-                <= tolerance
-        }
-        _ => false,
-    };
     let find = |fs: &'_ [Feature], id: &str| fs.iter().find(|f| f.id == id).cloned();
 
     // The same faces recognised twice: the record with plain sizes, not a section's sides.
@@ -893,39 +847,24 @@ fn fold(
     // A pattern laid out again: the old one gone or unpaired, a new one in its place.
     let mut folded_old: BTreeSet<String> = BTreeSet::new();
     let mut folded_new: BTreeSet<String> = BTreeSet::new();
-    for i in 0..changes.len() {
-        let c = &changes[i];
+    for c in changes.iter_mut() {
         if c.family != "hole_patterns" || !matches!(c.class.as_str(), "orphaned" | "ambiguous") {
             continue;
         }
         let Some(was) = c.old.as_deref().and_then(|id| find(old, id)) else {
             continue;
         };
-        let candidate = c
-            .candidates
-            .iter()
-            .filter_map(|id| find(new, id))
-            .find(|f| f.family == "hole_patterns")
-            .or_else(|| {
-                changes
-                    .iter()
-                    // Where a pattern is along its holes' axis is where they start, not it.
-                    .filter(|n| {
-                        n.class == "new"
-                            && n.family == "hole_patterns"
-                            && n.new
-                                .as_deref()
-                                .and_then(|id| find(new, id))
-                                .is_some_and(|now| near(&was, &now, c.axis.or(n.axis)))
-                    })
-                    .find_map(|n| n.new.as_deref().and_then(|id| find(new, id)))
-            });
-        let Some(now) = candidate else { continue };
+        let Some(now) = replacements
+            .get(&was.id)
+            .and_then(|id| find(new, id))
+            .filter(|f| f.family == "hole_patterns")
+        else {
+            continue;
+        };
         folded_old.extend(was.members.iter().cloned());
         folded_new.extend(now.members.iter().cloned());
         folded_new.insert(now.id.clone());
         let (became, _) = describe(&now);
-        let c = &mut changes[i];
         c.class = "replaced".into();
         c.new = Some(now.id.clone());
         c.candidates.clear();
@@ -948,20 +887,14 @@ fn fold(
         if changes[i].family != "holes" || changes[i].class != "orphaned" {
             continue;
         }
-        let axis = changes[i].axis;
-        let Some(was) = changes[i].old.as_deref().and_then(|id| find(old, id)) else {
+        let Some(now) = changes[i].old.as_ref().and_then(|id| replacements.get(id)) else {
             continue;
         };
         let Some(j) = (0..changes.len()).find(|&j| {
             !taken.contains(&j)
                 && changes[j].class == "new"
                 && changes[j].family == "holes"
-                && changes[j].axis == axis
-                && changes[j]
-                    .new
-                    .as_deref()
-                    .and_then(|id| find(new, id))
-                    .is_some_and(|now| near(&was, &now, axis))
+                && changes[j].new.as_ref() == Some(now)
         }) else {
             continue;
         };
@@ -1559,6 +1492,18 @@ pub fn diff_with_options(
             &twins(&old_q.fingerprints, &old_records),
             &twins(&new_q.fingerprints, &new_records),
         ],
+        // A hole or pattern laid out again or made another kind in its place: quiddity's
+        // replacements, by specify-pmi's IDs.
+        &corr
+            .replacements
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    old_records.get(&r.old)?.clone(),
+                    new_records.get(&r.new)?.clone(),
+                ))
+            })
+            .collect(),
     );
 
     treatments::fold_end_chamfers(
