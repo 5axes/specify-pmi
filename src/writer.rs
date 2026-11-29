@@ -2208,6 +2208,20 @@ fn length(x: f64) -> Result<Length, WriteError> {
     Ok(Length::new(decimal(x)?, LengthUnit::Millimetre))
 }
 
+/// A derived axis's origin spelled as haecceity's reader spells it: the reader recomputes the
+/// point from the deriving cylinder and writes it as a plain decimal, never an exponent, so
+/// a coordinate of float noise (1.07e-14) must not be stated as `1.07E-14` or verification
+/// reads back a differently spelled, numerically equal, feature.
+fn read_back_length(x: f64) -> Result<Length, WriteError> {
+    let text = if x == 0. {
+        "0.".to_string()
+    } else {
+        x.to_string()
+    };
+    let value = Decimal::parse(&text).map_err(|e| WriteError::Invalid(e.0))?;
+    Ok(Length::new(value, LengthUnit::Millimetre))
+}
+
 fn decimal(x: f64) -> Result<Decimal, WriteError> {
     let text = p21::encode_real(x).map_err(|e| WriteError::Invalid(e.to_string()))?;
     Decimal::parse(&text).map_err(|e| WriteError::Invalid(e.0))
@@ -3006,9 +3020,9 @@ fn resolve_depth_kind(
                 let mut deriving_axis = pmi::DerivedGeometry::new(
                     pmi::DerivedGeometryKind::Axis,
                     [
-                        length(frame.origin[0])?,
-                        length(frame.origin[1])?,
-                        length(frame.origin[2])?,
+                        read_back_length(frame.origin[0])?,
+                        read_back_length(frame.origin[1])?,
+                        read_back_length(frame.origin[2])?,
                     ],
                     pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
                 );
