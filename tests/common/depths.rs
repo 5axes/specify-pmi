@@ -170,7 +170,10 @@ pub fn checked_depth_ends(
                         && (e.plane || norm(cross(sub(e.at, origin), direction)) < 1e-6)
                         && (e.edges.iter().any(|i| hole_edges.contains(i))
                             || e.faces.iter().any(|f| {
-                                h.support.faces.contains(f)
+                                // A depth starts on the surface the hole opens on, which a
+                                // chamfer or counterbore can keep off the bore's own edges.
+                                r.start.contains(f)
+                                    || h.support.faces.contains(f)
                                     || part.faces[*f]
                                         .loops
                                         .iter()

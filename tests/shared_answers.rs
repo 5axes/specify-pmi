@@ -85,10 +85,12 @@ fn answers_with_their_evidence_migrate_as_answers_stored_in_the_step_do() {
     // so the migrated answers still leave their newly measurable spans open too.
     // Quiddity 0.7.0 plans the step levels itself: the floors of the patterned holes' steps
     // (114.117.120.123, 131.133.135.137, 139.141.143.145) are measured by their step depths.
+    // rc.3 plans 24.31.97 as a step height on its exact station, ahead of the shoulders.
     let review = api::review(&analysis, &out.answers).unwrap();
     assert_eq!(
         review["open"],
         json!([
+            "length:planes:24.31.97-172",
             "length:planes:172-184.185",
             "length:planes:165-213",
             "length:planes:163-213",
@@ -115,7 +117,6 @@ fn answers_with_their_evidence_migrate_as_answers_stored_in_the_step_do() {
             "length:planes:164-172",
             "length:planes:20.22.207-172",
             "length:planes:172-210",
-            "length:planes:24.31.97-172",
             "length:planes:108.211-213",
             "length:planes:173-213",
             "length:planes:204-213",

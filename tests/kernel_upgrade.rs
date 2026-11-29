@@ -627,7 +627,8 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
                         item["type"] == "Location_LinearDistance"
                             && item["origin"] == "general_tolerance"
                             && item["value"] == 3.52
-                            && item["faces"] == json!([2])
+                            // rc.3: from the surface the hole opens on, with its coplanar face 26.
+                            && item["faces"] == json!([2, 26])
                             && item["faces2"] == json!([24])
                     })
                     .count();

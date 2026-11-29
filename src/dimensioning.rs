@@ -674,9 +674,20 @@ pub(crate) fn apply(
                 .iter()
                 .all(|h| covered_locations.contains(&(h.support.feature.clone(), plane.axis)))
     };
+    // A step level's shoulder (a `plane:` support the planner locates itself) does not defer
+    // a row on its plane: a stated location there joins its stations for the planner (rc.3
+    // conveys a planned interval a stated chain already joins, e.g. FTC-09's 0.14 in, 88 to 90).
+    let mut without_levels = input.clone();
+    without_levels
+        .steps
+        .shoulders
+        .retain(|p| !p.support.feature.starts_with("plane:"));
     for r in &intent.requirements {
         let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
-        if generation_covered(r) || !matches!(kind, "size" | "location") || deferred(&input, r) {
+        if generation_covered(r)
+            || !matches!(kind, "size" | "location")
+            || deferred(&without_levels, r)
+        {
             continue;
         }
         let faces = ids(r, "faces");
@@ -819,13 +830,8 @@ pub(crate) fn apply(
     // so specified-wins retires the generated location there; the row itself stays as it is,
     // keeping its reference faces and therefore its ID. A row is retained on its own
     // account, not merely because a step level's shoulder now sits on its station.
-    let mut without_levels = input.clone();
-    without_levels
-        .steps
-        .shoulders
-        .retain(|p| !p.support.feature.starts_with("plane:"));
     let mut retained = BTreeSet::new();
-    // Rows kept whole although the shoulder sits on their reference, not their faces.
+    // The retained rows, kept whole.
     let mut kept = Vec::new();
     for r in &intent.general {
         if r.get("kind").and_then(Value::as_str) != Some("location")
@@ -877,12 +883,17 @@ pub(crate) fn apply(
         s.covers = vec![to.feature];
         retained.insert(s.id.clone());
         input.specified.push(s);
-        if reversed {
-            kept.push(r.clone());
-        }
+        kept.push(r.clone());
     }
     let (mut required, _) = shared::plan(&input);
     required.retain(|r| !retained.contains(&r.id));
+    // A curved end's tangent station (quiddity's `end:` support, which replaced the bounding-box
+    // envelope in 0.7.0) cannot anchor semantic location PMI: on its cylinder, a location reads
+    // as one to the cylinder's axis. Like the envelope's, these locations are left to a drawing.
+    required.retain(|r| {
+        !matches!(&r.kind, Kind::Location { from, to, .. }
+            if from.feature.starts_with("end:") || to.feature.starts_with("end:"))
+    });
     // The thread callout already carries these atomic drilling requirements.
     // Keep enlargements (counterbores, spotfaces, countersinks) independent.
     required.retain(|r| {
@@ -1224,9 +1235,23 @@ pub(crate) fn apply(
         .filter_map(|id| input.holes.iter().find(|h| h.support.feature == *id))
         .flat_map(|h| h.support.faces.iter().copied())
         .collect();
+    // A plane row on a planned step level stays only when retained above or when the plan
+    // does not locate the plane it measures; otherwise the planner's own location replaces it, rather
+    // than a second baseline to the same station.
+    let planned_planes: BTreeSet<usize> = required
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Location { from, to, .. } => Some([from, to]),
+            _ => None,
+        })
+        .flatten()
+        .filter(|s| s.plane)
+        .flat_map(|s| s.faces.iter().copied())
+        .collect();
     intent.general.retain(|r| {
-        deferred(&input, r)
+        deferred(&without_levels, r)
             || kept.contains(r)
+            || (deferred(&input, r) && !ids(r, "faces").iter().any(|f| planned_planes.contains(f)))
             || (feature_table
                 && r.get("kind").and_then(Value::as_str) == Some("size")
                 && !ids(r, "faces").iter().any(|f| diameter_faces.contains(f)))

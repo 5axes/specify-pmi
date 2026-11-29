@@ -2889,6 +2889,46 @@ fn resolve_depth_kind(
         let Surface::Cylinder { frame, radius } = &part.faces[cylinders[0]].surface else {
             unreachable!()
         };
+        // quiddity names the faces a depth is measured from: the planar surface the hole
+        // opens on (with its coplanar faces). The depth starts where the hole's axis meets
+        // that plane: on the face itself when square to the axis, else a derived axis point.
+        let given = &planned.required.start;
+        let planar_start = if given.is_empty() {
+            None
+        } else {
+            let mut found: Option<([f64; 3], f64, bool)> = None;
+            for &f in given {
+                let Some(Surface::Plane { frame: plane }) = part.faces.get(f).map(|f| &f.surface)
+                else {
+                    return invalid(format!(
+                        "depth {id}/{role} starts on face {f}, which is not a plane"
+                    ));
+                };
+                let cos = dot(plane.z, direction);
+                if cos.abs() < 1e-9 {
+                    return invalid(format!(
+                        "depth {id}/{role} starts on face {f}, parallel to the hole's axis"
+                    ));
+                }
+                let travel = dot(sub(plane.origin, frame.origin), plane.z) / cos;
+                let point = std::array::from_fn(|k| frame.origin[k] + travel * direction[k]);
+                let station = dot(sub(point, origin), direction);
+                match found {
+                    Some((_, s, _)) if (s - station).abs() >= NEAR => {
+                        return invalid(format!(
+                            "depth {id}/{role} start faces {given:?} are not at one station"
+                        ));
+                    }
+                    Some(_) => {}
+                    None => found = Some((point, station, cos.abs() > PARALLEL)),
+                }
+            }
+            found
+        };
+        let start = planar_start.map_or(start, |(_, s, _)| s);
+        if let Some((_, s, _)) = planar_start {
+            stations.push(s);
+        }
         let axis_start = planar_depth_entry(
             part,
             &edges,
@@ -2938,24 +2978,39 @@ fn resolve_depth_kind(
                 .filter(|(_, s, _)| (s - actual).abs() < 1e-7)
                 .map(|(e, _, _)| *e)
                 .collect();
-            let planes: Vec<_> = part
-                .faces
-                .iter()
-                .enumerate()
-                .filter_map(|(i, face)| {
-                    let Surface::Plane { frame } = &face.surface else {
-                        return None;
-                    };
-                    (dot(frame.z, direction).abs() > PARALLEL
-                        && (dot(sub(frame.origin, origin), direction) - actual).abs() < 1e-7
-                        && face
-                            .loops
-                            .iter()
-                            .flat_map(|l| &l.edges)
-                            .any(|(e, _)| edges.contains(e)))
-                    .then_some(Anchor::Face(FaceIndex(i)))
-                })
-                .collect();
+            let start_end = end == 0 && planar_start.is_some();
+            let planes: Vec<_> = if start_end {
+                match planar_start {
+                    Some((_, _, true)) => {
+                        given.iter().map(|&f| Anchor::Face(FaceIndex(f))).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            } else {
+                part.faces
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, face)| {
+                        let Surface::Plane { frame } = &face.surface else {
+                            return None;
+                        };
+                        (dot(frame.z, direction).abs() > PARALLEL
+                            && (dot(sub(frame.origin, origin), direction) - actual).abs() < 1e-7
+                            && face
+                                .loops
+                                .iter()
+                                .flat_map(|l| &l.edges)
+                                .any(|(e, _)| edges.contains(e)))
+                        .then_some(Anchor::Face(FaceIndex(i)))
+                    })
+                    .collect()
+            };
+            let rims = if start_end { BTreeSet::new() } else { rims };
+            if end == 0 && given.is_empty() && !planes.is_empty() {
+                return invalid(format!(
+                    "depth {id}/{role} would start on a plane, but the plan names no start face"
+                ));
+            }
             if planes.is_empty() && rims.is_empty() {
                 // RP §5.1.4: a point on the hole axis is a derived shape aspect
                 // with explicit supplemental geometry. Its station comes from
@@ -2965,15 +3020,18 @@ fn resolve_depth_kind(
                 let Surface::Cylinder { frame, radius } = &part.faces[deriving[0]].surface else {
                     unreachable!()
                 };
-                let at = planar_depth_entry(
-                    part,
-                    &edges,
-                    frame.origin,
-                    *radius,
-                    origin,
-                    direction,
-                    actual,
-                );
+                let at = match planar_start {
+                    Some((point, station, false)) if start_end => Some((point, station)),
+                    _ => planar_depth_entry(
+                        part,
+                        &edges,
+                        frame.origin,
+                        *radius,
+                        origin,
+                        direction,
+                        actual,
+                    ),
+                };
                 let point: [f64; 3] = if let Some((point, station)) = at {
                     corrected = true;
                     resolved[end] = station;

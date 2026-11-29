@@ -343,6 +343,8 @@ fn drill_point_depth_ends_at_the_cylindrical_shoulder_not_the_cone_length() {
             quiddity::dimensioning::Tolerance::General,
         );
         required.covers = vec![hole.support.feature.clone()];
+        // The plan names the faces a depth starts from (quiddity 0.7.0-rc.3).
+        required.start = start_of(hole, &required);
         required
     };
     let mut planned = crate::dimensioning::Planned {
@@ -456,6 +458,8 @@ fn enlargement_depth_roles_measure_between_their_own_parallel_planes() {
                 quiddity::dimensioning::Tolerance::General,
             );
             required.covers = vec![hole.support.feature.clone()];
+            // The plan names the faces a depth starts from (quiddity 0.7.0-rc.3).
+            required.start = start_of(hole, &required);
             required
         };
         let planned = crate::dimensioning::Planned {
@@ -712,6 +716,8 @@ fn unresolved_pattern_depth_rolls_back_its_partial_endpoint_geometry() {
                 quiddity::dimensioning::Tolerance::General,
             );
             required.covers = vec![hole.support.feature.clone(), "missing hole".into()];
+            // The plan names the faces a depth starts from (quiddity 0.7.0-rc.3).
+            required.start = start_of(hole, &required);
             required
         },
         supports: vec![hole.support.clone()],
@@ -967,6 +973,17 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
                     Tolerance::General,
                 );
                 required.covers = vec![h.support.feature.clone()];
+                // These hand-made sizes carry no start: each depth opens on its end face.
+                required.start = part
+                    .faces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| {
+                        matches!(&f.surface, Surface::Plane { frame }
+                        if (frame.origin[2] - expected[i][0]).abs() < 1e-8)
+                    })
+                    .map(|(k, _)| k)
+                    .collect();
                 required
             },
             supports: vec![h.support.clone()],
@@ -1070,4 +1087,18 @@ fn an_approval_whose_own_kind_was_not_written_is_reported_beside_another_kind() 
         )
         .is_empty()
     );
+}
+
+/// The faces a planned depth on `hole` is measured from, as the plan gives them.
+fn start_of(
+    hole: &quiddity::dimensioning::Hole,
+    required: &quiddity::dimensioning::Required,
+) -> Vec<usize> {
+    let quiddity::dimensioning::Kind::Size { role, .. } = &required.kind else {
+        unreachable!()
+    };
+    hole.details
+        .iter()
+        .find(|d| &d.role == role)
+        .map_or_else(|| hole.start.clone(), |d| d.start.clone())
 }

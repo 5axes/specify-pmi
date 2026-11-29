@@ -6,6 +6,17 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A depth starts on the face quiddity names.** The writer anchors a planned depth's start on the
+  plan's `start` faces (the surface the hole opens on, with its coplanar faces): on those faces when
+  square to the axis, else at the axis point where the axis meets them. A depth that would start on a
+  plane the plan does not name is not written, with its reason; a rim or axis start is unchanged.
+- **A location to a curved end's tangent station (quiddity's `end:` supports) is not written**, as
+  the bounding-box envelope's were not: anchored on the cylinder it would read as one to the axis.
+- **Plane rows and the planned step levels:** a stated location on a step level's plane now reaches
+  the planner (which joins its stations, e.g. FTC-09's 0.14 in from 88 to 90), and a General plane
+  row on a step level is dropped where the plan itself locates that plane, so a station is not
+  baselined twice (CTC-01, CTC-05 and FTC-09 close no chains). A row whose reference, not its
+  faces, is the level is retained like one on its faces (gramil's 4.9 keeps face 10 as reference).
 - **quiddity's planner locates the step levels; Specify no longer adds them.** `dimensioning::step_levels`
   is deleted: quiddity 0.7.0's plan already gives each recognised step level on every frame axis its
   shoulder location. A station a retained General location already measures is stated to the planner

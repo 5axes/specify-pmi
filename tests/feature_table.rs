@@ -202,14 +202,18 @@ fn ctc03_reopen_does_not_ask_for_positions_the_file_locates() {
     let after = api::analyse(&reopened).unwrap();
     assert_no_open(&after["table"], "CTC-03");
     let table = &after["table"];
-    for (id, text) in [
-        ("location:holes:18.19-16.17-0", "⌖ ⌀0.05Ⓜ A BⓂ CⓂ"),
-        ("location:holes:16.17-11.12-1", "datum B"),
-    ] {
-        let row = row(table, id);
-        assert_eq!(row["state"], "stated", "{row}");
-        assert_eq!(row["value"], text, "{row}");
-    }
+    // quiddity 0.7.0-rc.3 takes the x pitch's second witness on the row (16.17, not the
+    // diagonal 11.12); the file's position on 16.17 then states it, so no row of its own.
+    assert!(
+        !table["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "location:holes:18.19-16.17-0")
+    );
+    let row = row(table, "location:holes:16.17-11.12-1");
+    assert_eq!(row["state"], "stated", "{row}");
+    assert_eq!(row["value"], "datum B", "{row}");
     std::fs::remove_dir_all(scratch).unwrap();
 }
 

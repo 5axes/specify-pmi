@@ -900,6 +900,7 @@
      "body": 0
     }
    ],
+   "ends": [],
    "steps": {
     "axis": 2,
     "heights": [],
@@ -1449,7 +1450,10 @@
      "depth": 8.0,
      "traversal": null,
      "bottom": "flat",
-     "details": []
+     "details": [],
+     "start": [
+      1
+     ]
     }
    ],
    "patterns": [],
@@ -1523,10 +1527,98 @@
      "body": 0
     }
    ],
+   "ends": [
+    {
+     "support": {
+      "feature": "end:0:axis:0:min",
+      "faces": [
+       0
+      ],
+      "body": 0,
+      "at": [
+       -5.0,
+       0.0,
+       0.0
+      ],
+      "plane": false
+     },
+     "axis": 0,
+     "body": 0
+    },
+    {
+     "support": {
+      "feature": "end:0:axis:0:max",
+      "faces": [
+       0
+      ],
+      "body": 0,
+      "at": [
+       5.0,
+       0.0,
+       0.0
+      ],
+      "plane": false
+     },
+     "axis": 0,
+     "body": 0
+    },
+    {
+     "support": {
+      "feature": "end:0:axis:1:min",
+      "faces": [
+       0
+      ],
+      "body": 0,
+      "at": [
+       0.0,
+       -5.0,
+       0.0
+      ],
+      "plane": false
+     },
+     "axis": 1,
+     "body": 0
+    },
+    {
+     "support": {
+      "feature": "end:0:axis:1:max",
+      "faces": [
+       0
+      ],
+      "body": 0,
+      "at": [
+       0.0,
+       5.0,
+       0.0
+      ],
+      "plane": false
+     },
+     "axis": 1,
+     "body": 0
+    }
+   ],
    "steps": {
     "axis": 2,
     "heights": [],
-    "shoulders": []
+    "shoulders": [
+     {
+      "support": {
+       "feature": "plane:2",
+       "faces": [
+        2
+       ],
+       "body": 0,
+       "at": [
+        0.0,
+        0.0,
+        -6.613214136052523
+       ],
+       "plane": true
+      },
+      "axis": 2,
+      "body": 0
+     }
+    ]
    },
    "cartesian_envelope": false,
    "deferred": [
