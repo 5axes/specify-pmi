@@ -52,14 +52,10 @@ fn check_saved(back: &part::LoadedPart) -> usize {
             panic!("length");
         };
         assert!((n.mm() - r.nominal).abs() < 1e-6, "{}: {}", r.id, n.mm());
-        let pmi::DimensionKind::Location {
-            from: f, to: t, ..
-        } = d.kind
-        else {
+        let pmi::DimensionKind::Location { from: f, to: t, .. } = d.kind else {
             panic!("{}: location", r.id);
         };
-        let supports: Vec<Support> =
-            serde_json::from_value(value["supports"].clone()).unwrap();
+        let supports: Vec<Support> = serde_json::from_value(value["supports"].clone()).unwrap();
         for (written, planned) in [(f, from), (t, to)] {
             let faces: BTreeSet<usize> = specify_pmi::existing::faces_of(p, &[written])
                 .into_iter()
@@ -96,4 +92,56 @@ fn a_location_to_a_curved_end_reads_back_at_the_tangent_point() {
     assert!(ends > 0, "GRM-02 must exercise a curved end");
     // Saved again, the file's own curved-end locations are neither lost nor repeated.
     assert_eq!(check_saved(&save(&back)), ends);
+}
+
+/// NIST CTC-02's curved ends are drafted cylinders (axis ~3° off), for which quiddity f7e7570a
+/// gives no tangent: their locations (#314's 680, 375, 185, 230) are reported not written, never
+/// written to the axis nor dropped silently. FLIPS when quiddity rc.4 gives drafted cylinders a
+/// tangent: then these rows must be written and read back as GRM-02's are.
+#[test]
+fn ctc02_curved_ends_without_a_tangent_are_reported_not_written() {
+    let Some(corpus) = common::corpus_dir() else {
+        return;
+    };
+    let loaded = part::load(&corpus.join("nist/nist_ctc_02_asme1_rc.stp"), None).unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let mut answers = json!({"part.material":"steel"})
+        .as_object()
+        .unwrap()
+        .clone();
+    // On this base some general-row defaults refuse themselves ("choose X or none", another
+    // lane's); answer those none: they are not curved-end rows.
+    let intent = loop {
+        match rules::apply_with_defaults(&analysis, &answers, true) {
+            Ok(intent) => break intent,
+            Err(e) => {
+                let msg = e.to_string();
+                let (id, _) = msg.split_once(": choose ").expect(&msg);
+                assert!(!answers.contains_key(id), "{msg}");
+                answers.insert(id.to_owned(), json!("none"));
+            }
+        }
+    };
+    let ends: BTreeSet<String> = intent
+        .requirements
+        .iter()
+        .chain(&intent.general)
+        .filter_map(|r| {
+            let id = r.get("planner")?["required"]["id"].as_str()?;
+            id.contains("end:").then(|| id.to_owned())
+        })
+        .collect();
+    assert!(!ends.is_empty(), "CTC-02 plans curved-end locations");
+    let (_, report) = writer::write_bytes(&loaded, &intent, None).unwrap();
+    for id in &ends {
+        assert!(
+            report
+                .not_written
+                .iter()
+                .any(|n| n.contains(id.as_str())
+                    && n.contains("curved end with no cylinder tangent")),
+            "{id}: {:?}",
+            report.not_written
+        );
+    }
 }
