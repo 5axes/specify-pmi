@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use super::datums::datum_of;
 use super::mates::suggestion;
 use super::py::{self, fmt, object, sentence};
-use super::records::{Ctx, Datums, Faces, Feature};
+use super::records::{Ctx, Datums, Feature};
 use super::{Characteristic, Error, GENERAL, NONE, Question, Result, invalid};
 use crate::choices;
 use crate::locations;
@@ -55,24 +55,52 @@ impl<'a> Target<'a> {
     }
 }
 
-/// `_bores`: the cylinder faces among `ids` at `diameter`: a hole's bore, not its drill point
-/// or counterbore.
-pub(crate) fn bores(ids: &[i64], diameter: f64, faces: &Faces) -> Result<Vec<i64>> {
+/// A hole's bore faces, as quiddity reports them (`HoleRecord.bore_faces`): its own cylinder
+/// faces, not its drill point, floor or counterbores. An analysis from before the field (the
+/// captured 0.2.x analyses the rules tests read) is decoded by [`legacy_bores`].
+pub(crate) fn bores_of(hole: &Feature<'_>, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
+    match hole.get("bore_faces")? {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| {
+                i.as_i64().ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "feature {}: 'bore_faces' are not face numbers",
+                        hole.id
+                    ))
+                })
+            })
+            .collect(),
+        Some(_) => invalid(format!("feature {}: 'bore_faces' is not a list", hole.id)),
+        None => legacy_bores(hole.faces()?, hole.number("diameter")?, ctx),
+    }
+}
+
+/// A target's bore faces: each of its holes' ([`bores_of`]), in member order.
+pub(crate) fn target_bores(target: &Target<'_>, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
+    let ids: &[&str] = if target.members.is_empty() {
+        std::slice::from_ref(&target.id)
+    } else {
+        &target.members
+    };
     let mut out = Vec::new();
-    for &i in ids {
-        let face = faces.at(i)?;
-        // face.get("radius", 0): a cylinder with no radius is no bore.
-        if face.is_cylinder() && (2.0 * face.radius.unwrap_or(0.0) - diameter).abs() < 1e-6 {
-            out.push(i);
-        }
+    for id in ids {
+        out.extend(bores_of(ctx.feature(id)?, ctx)?);
     }
     Ok(out)
 }
 
-/// Live analysis reports hole diameters to six significant digits. Recover a
-/// bore from that rounding only when the exact-radius test found no carrier.
-pub(crate) fn table_bores(ids: &[i64], diameter: f64, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
-    let exact = bores(ids, diameter, &ctx.faces)?;
+/// Decoder for hole records without `bore_faces`: the cylinder faces among `ids` at
+/// `diameter`; with the file's feature table, failing that, those whose diameter reads the
+/// same to six significant digits (how 0.2.x reported hole diameters).
+fn legacy_bores(ids: &[i64], diameter: f64, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
+    let mut exact = Vec::new();
+    for &i in ids {
+        let face = ctx.faces.at(i)?;
+        if face.is_cylinder() && (2.0 * face.radius.unwrap_or(0.0) - diameter).abs() < 1e-6 {
+            exact.push(i);
+        }
+    }
     if !exact.is_empty() || !ctx.has_table() {
         return Ok(exact);
     }
@@ -88,11 +116,6 @@ pub(crate) fn table_bores(ids: &[i64], diameter: f64, ctx: &Ctx<'_>) -> Result<V
             })
         })
         .collect())
-}
-
-/// `_bores_of`: a hole feature's bore faces.
-pub(crate) fn bores_of(hole: &Feature<'_>, faces: &Faces) -> Result<Vec<i64>> {
-    bores(hole.faces()?, hole.number("diameter")?, faces)
 }
 
 /// One part of `_hole_key`: a hole's record rounded, so equal holes compare equal.
@@ -122,10 +145,10 @@ pub(crate) fn hole_key<'a>(
     target: &Target<'a>,
     hole: &Feature<'a>,
     frames: &[String],
-    faces: &Faces,
+    ctx: &Ctx<'_>,
     datums: &Datums,
 ) -> Result<HoleKey<'a>> {
-    if datum_of(&bores_of(hole, faces)?, datums).is_some() {
+    if datum_of(&bores_of(hole, ctx)?, datums).is_some() {
         return Ok(HoleKey::Datum(target.id));
     }
     let rounded = |key: &str| -> Result<Option<f64>> {
@@ -168,7 +191,7 @@ pub(crate) fn hole_questions(
     process: &str,
 ) -> Result<Vec<Question>> {
     let diameter = hole.number("diameter")?;
-    let bores = table_bores(&target.faces, diameter, ctx)?;
+    let bores = target_bores(target, ctx)?;
     let count = target.members.len().max(1);
     let mut label = if count > 1 {
         format!("{count}× Ø{} holes", fmt(diameter)?)

@@ -56,19 +56,14 @@ export function expand(index: AnalysisIndex, face: number, mode: PickMode): numb
 }
 
 // The smallest recognised feature on the face. A hole gives its bore -- the
-// cylinders at its diameter, not its chamfer or drill point -- because that is
-// what a datum or a size refers to.
+// bore faces quiddity reports, not its chamfer or drill point -- because that
+// is what a datum or a size refers to.
 function featureFaces(index: AnalysisIndex, face: number): number[] {
   const feature = (index.featuresOf.get(face) ?? []).find((f) => f.family !== 'hole_patterns');
   if (!feature) return [face];
-  if (feature.family !== 'holes') return [...feature.faces].sort((a, b) => a - b);
-  const diameter = feature.record['diameter'];
-  const radius = typeof diameter === 'number' ? diameter / 2 : NaN;
-  const bores = feature.faces.filter((id) => {
-    const f = index.faces.get(id);
-    return f?.kind === 'cylinder' && f.radius !== undefined && Math.abs(f.radius - radius) < 1e-6;
-  });
-  return (bores.length ? bores : [...feature.faces]).sort((a, b) => a - b);
+  const bores = feature.family === 'holes' ? feature.record['bore_faces'] : undefined;
+  const faces = Array.isArray(bores) && bores.length ? (bores as number[]) : feature.faces;
+  return [...faces].sort((a, b) => a - b);
 }
 
 // Every plane facing the same way in the same plane: a datum made of two

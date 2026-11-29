@@ -34,7 +34,7 @@ pub use datums::{Control, datum_control, datum_kind, default_datums};
 pub use records::{Datum, DatumKind, Datums, Face, Faces};
 pub use turned::RUNOUTS;
 
-pub(crate) use holes::{bores_of, table_bores};
+pub(crate) use holes::bores_of;
 pub(crate) use py::{float_of, int_of, iter_of, object, repr, round, str_of, truthy};
 pub(crate) use records::{Ctx, Feature};
 
@@ -826,7 +826,7 @@ fn every_question(
         Vec::new()
     };
     let located = |hole: &Feature<'_>| -> Result<Vec<String>> {
-        let bores = bores_of(hole, &ctx.faces)?;
+        let bores = bores_of(hole, ctx)?;
         if !by_position || (!ctx.has_table() && bores.iter().any(|i| ctx.positioned.contains(i))) {
             return Ok(Vec::new());
         }
@@ -858,7 +858,7 @@ fn every_question(
     for feature in &ctx.features {
         match feature.family {
             "holes" if !pattern_members.contains(feature.id) => {
-                if covered(&bores_of(feature, &ctx.faces)?) {
+                if covered(&bores_of(feature, ctx)?) {
                     continue;
                 }
                 holes.push((holes::Target::of(feature)?, feature, located(feature)?));
@@ -873,7 +873,7 @@ fn every_question(
                 // its "4X Ø25" to one hole.
                 let mut any_covered = false;
                 for m in &members {
-                    if covered(&bores_of(m, &ctx.faces)?) {
+                    if covered(&bores_of(m, ctx)?) {
                         any_covered = true;
                         break;
                     }
@@ -884,7 +884,7 @@ fn every_question(
                 // A member chosen as a datum leaves its set and is asked about on its own.
                 let mut rest = Vec::new();
                 for &m in &members {
-                    if datums::datum_of(&bores_of(m, &ctx.faces)?, &datums).is_some() {
+                    if datums::datum_of(&bores_of(m, ctx)?, &datums).is_some() {
                         holes.push((holes::Target::of(m)?, m, located(m)?));
                     } else {
                         rest.push(m);
@@ -905,9 +905,7 @@ fn every_question(
                 let mut positions = false;
                 for m in &rest {
                     if !ctx.has_table()
-                        && bores_of(m, &ctx.faces)?
-                            .iter()
-                            .any(|i| ctx.positioned.contains(i))
+                        && bores_of(m, ctx)?.iter().any(|i| ctx.positioned.contains(i))
                     {
                         positions = true;
                         break;
@@ -927,14 +925,13 @@ fn every_question(
 
     let mut keys = Vec::with_capacity(holes.len());
     for (target, hole, frames) in &holes {
-        keys.push(holes::hole_key(target, hole, frames, &ctx.faces, &datums)?);
+        keys.push(holes::hole_key(target, hole, frames, ctx, &datums)?);
     }
     for group in same(&holes, &keys) {
         // same() creates groups with one item and only appends, so every group is nonempty.
         let (target, hole, located_frames) = group[0];
         let mut target = target.clone();
         if group.len() > 1 {
-            let diameter = hole.number("diameter")?;
             let mut faces = Vec::new();
             let mut members = Vec::new();
             let mut parts = Vec::new();
@@ -945,10 +942,7 @@ fn every_question(
                 } else {
                     members.extend_from_slice(&t.members);
                 }
-                parts.push((
-                    t.id.to_string(),
-                    holes::table_bores(&t.faces, diameter, ctx)?,
-                ));
+                parts.push((t.id.to_string(), holes::target_bores(t, ctx)?));
             }
             target = holes::Target {
                 faces,
@@ -2146,7 +2140,7 @@ pub(crate) fn members<'a>(
     };
     holes
         .into_iter()
-        .map(|h| Ok((h.id.to_string(), h.clone(), bores_of(h, &ctx.faces)?)))
+        .map(|h| Ok((h.id.to_string(), h.clone(), bores_of(h, ctx)?)))
         .collect()
 }
 

@@ -27,7 +27,6 @@ use crate::locations;
 use crate::pyfmt;
 use crate::rules::{
     Ctx, DatumKind, Datums, Error, Face, Faces, Result, bores_of, int_of, invalid, round,
-    table_bores,
 };
 
 /// ISO 2768-1 permissible deviations (±mm) for linear dimensions, by class, for nominal sizes
@@ -317,7 +316,7 @@ pub fn dimensions(
         let d = holes[0].number("diameter")?;
         let mut on = Vec::new();
         for h in &holes {
-            on.extend(table_bores(h.faces()?, d, ctx)?);
+            on.extend(bores_of(h, ctx)?);
         }
         if !on.is_empty() && !on.iter().any(|i| sized.contains(i)) {
             toleranced(size(feature.id, on, d), d)?;
@@ -373,7 +372,7 @@ pub fn dimensions(
         let member = (
             feature.id.to_string(),
             feature.clone(),
-            bores_of(feature, faces)?,
+            bores_of(feature, ctx)?,
         );
         for mut req in locations::dimensions(&[member], &references, faces, None)? {
             req.shift_remove("basic");
