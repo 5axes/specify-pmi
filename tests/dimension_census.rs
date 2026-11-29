@@ -28,9 +28,8 @@ const PARTS: [&str; 9] = [
 const ORIGIN: &str = "the axis origin is quiddity's (a datum plane on the axis, else its minimum \
     bound), not general.rs's lowest level along the first plane's normal: the same planes are \
     located from the other end";
-const CURVED_END: &str = "quiddity's origin on this axis is a curved end (an end: support); \
-    Specify drops end-anchored locations (filters::drop_curved_ends) until it writes tangent \
-    anchors (#314)";
+const CURVED_END: &str = "quiddity's origin on this axis is the curved end (an end: \
+    support, written at its tangent since #314); general.rs measured from a plane level";
 const DRAFT: &str = "a plane within Policy.draft_angle_max_deg (5 deg) of a principal direction is \
     a draft face: quiddity defers it as an inclined plane, where general.rs located it by centroid";
 const INCLINED_ORIGIN: &str = "located along the inclined line's normal from quiddity's line \
@@ -43,8 +42,6 @@ const DEPTH_PATH: &str = "the counterbore floor is conveyed by the counterbore d
     which the plan locates from datum A";
 const CHAMFER: &str = "a chamfer face is deferred to the chamfer family (a later slice); general.rs \
     located it by centroid";
-const REFUSED: &str = "general.rs and the plan disagreed on this length's reference face, so its \
-    default approval was refused; with general.rs gone the plan's row is approved";
 const SPLIT: &str = "the plan states the coplanar step and plane as two supports, both 43.75 from \
     381 (already in the census)";
 const ENVELOPE: &str = "the turned envelope's overall length (quiddity stage 2)";
@@ -300,54 +297,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         DRAFT,
     ),
     (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "refused approval: length:planes:202-310: choose 527.896 ±0.8 from face 310 or none",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "refused approval: length:planes:213-312: choose 528.338 ±0.8 from face 213 or none",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "refused approval: length:planes:330-573: choose 40 ±0.3 from face 330 or none",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "refused approval: length:planes:439-461: choose 8 ±0.2 from face 461 or none",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "added",
-        "location [202] from [310] = 527.8962 [general  0.8 -0.8]",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "added",
-        "location [312] from [213] = 528.3378 [general  0.8 -0.8]",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "added",
-        "location [439] from [461] = 8.0000 [general  0.2 -0.2]",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "added",
-        "location [573] from [330] = 40.0000 [general  0.3 -0.3]",
-        REFUSED,
-    ),
-    (
         "corpus:nist/nist_ctc_04_asme1_rd.stp",
         "lost",
         "location [148, 149] from [234] = 155.0000 [general  0.5 -0.5]",
@@ -408,30 +357,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         CHAMFER,
     ),
     (
-        "corpus:nist/nist_ctc_04_asme1_rd.stp",
-        "lost",
-        "refused approval: length:planes:239-347: choose 70.967 ±0.3 from face 239 or none",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_04_asme1_rd.stp",
-        "lost",
-        "refused approval: length:planes:436-460: choose 220.701 ±0.5 from face 436 or none",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_04_asme1_rd.stp",
-        "added",
-        "location [347] from [239] = 70.9670 [general  0.3 -0.3]",
-        REFUSED,
-    ),
-    (
-        "corpus:nist/nist_ctc_04_asme1_rd.stp",
-        "added",
-        "location [460] from [436] = 220.7013 [general  0.5 -0.5]",
-        REFUSED,
-    ),
-    (
         "corpus:nist/nist_ctc_05_asme1_rd.stp",
         "lost",
         "location [137, 160, 166] from [12, 13] = 38.1000 [general  0.3 -0.3]",
@@ -465,12 +390,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         "corpus:nist/nist_ctc_05_asme1_rd.stp",
         "lost",
         "location [164] from [12, 13] = 29.0771 [general  0.2 -0.2]",
-        CURVED_END,
-    ),
-    (
-        "corpus:nist/nist_ctc_05_asme1_rd.stp",
-        "lost",
-        "location [177, 178] from [12, 13] = 139.7000 [general  0.5 -0.5]",
         CURVED_END,
     ),
     (
