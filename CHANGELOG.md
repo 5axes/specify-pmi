@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **`@draftwright/specify-ui`: `PmiExisting.provenance` and `waitingOf` are public.** An existing item's
+  `provenance` (the STEP authorship token, `specify-core:written:v1` when Specify wrote it) is now in the
+  `PmiExisting` type, as the engine already sent it; `waitingOf(report, part)` and `WaitingAnswer` are exported from the
+  package root and `/host`, so a host reads a write's waiting answers for any part of a `several` save.
 - **General-dimension answers follow a moved datum**: a `location:holes:…` or `length:planes:…` answer is keyed by the
   faces it is measured between, so moving datum B from face 1 to face 3 re-planned `location:holes:1-9` as
   `location:holes:3-9`: the old answer was reported "not asked of this part given the other answers" and the new row

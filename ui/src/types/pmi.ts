@@ -62,6 +62,9 @@ export interface PmiExisting {
   readonly pitch?: number;
   readonly class?: string;
   readonly hand?: string;
+  /** The STEP authorship token on this requirement (`specify-core:written:v1` when Specify wrote it); absent for
+   * unmarked input PMI. */
+  readonly provenance?: string;
 }
 
 export interface PmiAnalysis {
