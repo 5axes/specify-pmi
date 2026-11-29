@@ -28,8 +28,8 @@ The UI browser suite and the packed-host suite run in parallel. All three packed
 the same tarball with different Three.js versions. The app browser and agent jobs share one bundled
 command. `tools/verify.sh` runs the same checks against this checkout's builds.
 
-A change that alters a recorded expectation (fixtures, oracle departures, known differences)
-says why for each change. Don't weaken a test to make it pass.
+A change that alters a recorded expectation (a fixture, a functional test, a corpus rule or a
+known issue it lists) says why for each change. Don't weaken a test to make it pass.
 
 ## Cutting a pre-release
 

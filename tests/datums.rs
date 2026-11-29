@@ -4,7 +4,7 @@
 //! CTC-03 is answered as NIST's drawing specifies it (nist_ctc_03_asme1_rc.pdf): A is two
 //! coplanar flange faces, B and C are holes, D is the web, and the switch-mounting holes are
 //! located from D|B|C. Values are NIST's in inches; sizes use H11. Python's analyses of CTC-03,
-//! the plate, the spool and the slotted block are the oracle's captured ones.
+//! the plate, the spool and the slotted block are the captured ones.
 //!
 //! Not here: `test_nist_datum_scheme_round_trips` writes the file and reads it back (stage 3,
 //! the writer); its rules side, the tolerances the intent asks for, is

@@ -1,5 +1,5 @@
 //! Location dimensions, basic or ± from the selected datum planes:
-//! specify-core's `tests/test_locations.py`, on the oracle's captured analysis of the plate.
+//! specify-core's `tests/test_locations.py`, on the captured analysis of the plate.
 //!
 //! Each test's write and read-back is the writer's (stage 3); the intent each asserts is here.
 //! `test_only_untoleranced_locations_are_marked_basic` is not ported: it tests `mark_basic`, an

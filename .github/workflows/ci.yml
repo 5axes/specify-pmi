@@ -59,7 +59,7 @@ jobs:
                 rust=true; ui=true ;;
               # Packaging and the WASM API acknowledgement read the README and changelog.
               # Rust checks these docs or exercises the contracts they describe.
-              README.md|CHANGELOG.md|docs/answers.md|docs/design.md|docs/face-names.md|docs/ids.md|docs/known-differences.md|docs/mcp.md|docs/process.md|docs/rule-sources.md)
+              README.md|CHANGELOG.md|docs/answers.md|docs/design.md|docs/face-names.md|docs/ids.md|docs/mcp.md|docs/process.md|docs/rule-sources.md)
                 rust=true ;;
               docs/*|proposals/*) ;;
               */*) rust=true ;;

@@ -1,5 +1,5 @@
 //! Clearance holes positioned at MMC, the part's notes, and surface finish: the rules side of
-//! specify-core's `tests/test_mmc_finish_notes.py`, on the oracle's captured analysis of the
+//! specify-core's `tests/test_mmc_finish_notes.py`, on the captured analysis of the
 //! plate. What each test asserts of the written file and its read-back is the writer's
 //! (stage 3) and the existing-PMI reader's; the intent it asserts is here.
 

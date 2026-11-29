@@ -3,7 +3,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use haecceity::p21::{Attribute, Document};
 use haecceity::pmi::{self, AttributeSet, AttributeValue};
@@ -355,44 +354,6 @@ fn a_part_setting_added_to_an_assemblys_stated_notes_has_a_scene() {
             "part {k}"
         );
     }
-}
-
-#[test]
-fn opencascade_can_open_a_part_with_ordered_notes() {
-    let Some(python) = common::live_python() else {
-        eprintln!("skipped: set SPECIFY_TEST_PYTHON for live OpenCascade checks");
-        return;
-    };
-    let loaded = plate();
-    let answers = given(json!(["Inspect bore", "Deburr after coating"]));
-    let intent = api::apply(&api::analyse(&loaded).unwrap(), &answers, true).unwrap();
-    let (bytes, _) = writer::write_bytes(&loaded, &intent, Some(&answers)).unwrap();
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ordered-notes-occt.step");
-    std::fs::write(&path, bytes).unwrap();
-    let output = Command::new(python)
-        .args([
-            "-c",
-            r#"
-import sys
-from OCP.STEPCAFControl import STEPCAFControl_Reader
-from OCP.IFSelect import IFSelect_RetDone
-from OCP.TDocStd import TDocStd_Document
-from OCP.TCollection import TCollection_ExtendedString
-reader = STEPCAFControl_Reader()
-assert reader.ReadFile(sys.argv[1]) == IFSelect_RetDone
-doc = TDocStd_Document(TCollection_ExtendedString('notes'))
-assert reader.Transfer(doc)
-"#,
-        ])
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[test]

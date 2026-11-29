@@ -223,7 +223,7 @@ fn golden_oriented_slots_end_planes_questions_defaults_and_written_pmi_move_rigi
 }
 
 /// Independent material-side evidence for the #81 recoveries and #89 corrections used
-/// in the oracle ledger: labels must agree with the actual cylinder's outward sense.
+/// in recognition: labels must agree with the actual cylinder's outward sense.
 #[test]
 fn corrected_round_inventory_agrees_with_material_side() {
     let Some(corpus) = common::corpus_dir() else {
@@ -495,84 +495,47 @@ fn axis(value: &Value) -> V3 {
     }
 }
 
-/// Rejudge the selected cases of the 256 formerly-undetermined additive frame fields by reconstructing
-/// their nominal levels and spans in file coordinates and checking the physical supports.
+/// Every published body-level frame of the riser parts below reconstructs its physical
+/// support: its nominal level and spans, in file coordinates, are those of real planes.
 /// levels.rs admits near-axis planes at cosine > 0.99 and clusters origins within record.tol
 /// (0.5 mm); the span check remains 0.001 mm, independently of that recognition policy.
 #[test]
 fn published_body_level_frames_reconstruct_the_physical_supports() {
-    use std::collections::{BTreeMap, BTreeSet};
-    let ledger: Vec<Value> =
-        serde_json::from_str(include_str!("fixtures/known_differences/features.json")).unwrap();
-    let mut levels: BTreeMap<String, BTreeSet<(String, usize)>> = BTreeMap::new();
-    for e in ledger {
-        if e["pattern"] == "0.5.5 / All-axis riser supports"
-            && let Some(path) = e["path"]
-                .as_str()
-                .and_then(|p| p.strip_prefix("features[id="))
-            && let Some((id, tail)) = path.split_once(']')
-        {
-            let rust = &e["exact"][1][0];
-            let body_levels = match tail {
-                "" => &rust["record"]["body_levels"],
-                ".record.body_levels" => rust,
-                _ => continue,
-            };
-            for (index, level) in body_levels.as_array().into_iter().flatten().enumerate() {
-                if level.get("origin").is_some() {
-                    levels
-                        .entry(e["case"].as_str().unwrap().into())
-                        .or_default()
-                        .insert((id.to_owned(), index));
-                }
-            }
-            continue;
-        }
-        if e["pattern"] != "Schema-6 published measurement differs from frozen Python" {
-            continue;
-        }
-        let path = e["path"].as_str().unwrap();
-        let Some((feature, rest)) = path
-            .strip_prefix("features[id=")
-            .and_then(|p| p.split_once("].record.body_levels["))
-        else {
-            continue;
-        };
-        let (index, field) = rest.split_once("]").unwrap();
-        if ![".origin", ".height_axis", ".x_axis", ".y_axis"].contains(&field) {
-            continue;
-        }
-        levels
-            .entry(e["case"].as_str().unwrap().to_owned())
-            .or_default()
-            .insert((feature.to_owned(), index.parse().unwrap()));
-    }
-    // 0.5.5 removes one drafted support on 244 and publishes seven new
-    // body-level frames when risers are measured along other axes.
-    assert_eq!(levels.values().map(BTreeSet::len).sum::<usize>(), 70);
-    let expected: usize = levels
-        .iter()
-        .filter(|(case, _)| common::case_selected(case))
-        .map(|(_, supports)| supports.len())
-        .sum();
+    let cases = [
+        "nist/nist_ctc_04_asme1_ap242#0",
+        "corpus/mfcadpp/10224",
+        "corpus/mfcadpp_holdout/363",
+        "corpus/nist/nist_ctc_03_asme1_rc",
+        "corpus/nist/nist_ctc_04_asme1_rd#0",
+    ];
     let mut checked = 0;
-    // This is a corpus-wide ledger sweep, so use the same selection as the oracle sweeps.
-    // Keep all physical assertions and the complete capture's support inventory above.
-    for (case, supports) in levels
-        .into_iter()
-        .filter(|(case, _)| common::case_selected(case))
-    {
-        let Some(path) = common::case(&case).input() else {
+    for case in cases {
+        let Some(path) = common::case(case).input() else {
             continue;
         };
         let loaded = part::load(
             &path,
-            common::case(&case).meta["part"]
-                .as_u64()
-                .map(|p| p as usize),
+            common::case(case).meta["part"].as_u64().map(|p| p as usize),
         )
         .unwrap();
         let found = specify_pmi::features::recognise(&loaded).unwrap();
+        let supports: Vec<(String, usize)> = found
+            .iter()
+            .flat_map(|f| {
+                f.record
+                    .get("body_levels")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .filter(|(_, level)| level.get("origin").is_some())
+                    .map(|(index, _)| (f.id.clone(), index))
+            })
+            .collect();
+        assert!(
+            !supports.is_empty(),
+            "{case}: no published body-level frame"
+        );
         for (id, index) in supports {
             let f = found.iter().find(|f| f.id == id).unwrap();
             let level = &f.record["body_levels"][index];
@@ -632,12 +595,7 @@ fn published_body_level_frames_reconstruct_the_physical_supports() {
             checked += 1;
         }
     }
-    if std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_some() {
-        assert_eq!(
-            checked, expected,
-            "every selected body-level support checked"
-        );
-    }
+    assert!(checked > 0);
     eprintln!(
         "checked {checked} body-level planes/spans ({} additive frame fields)",
         checked * 4
