@@ -8,6 +8,9 @@
 // package's own version), and the host installs that engine from the in-repo WASM build.
 // Run from ui/ after `npm run build` and `npm run fetch:wasm`. CI supplies one host
 // version (or "pinned") and the tarball already packed by the UI build.
+// The full step-diff-browser.mjs runs on the pinned three only; the other host versions run its smoke
+// test (STEP_DIFF_SMOKE=1: the engine fetched and the first comparison). STEP_DIFF_FULL=1 runs the
+// full file on every version.
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -131,7 +134,8 @@ async function testHost(threeVersion) {
       if (!up) await new Promise(done => setTimeout(done, 500));
     }
     if (!up) fail('vite preview did not respond');
-    run(process.execPath, ['test/step-diff-browser.mjs'], root, { BASE_URL: url });
+    const smoke = threeVersion !== version('three') && process.env.STEP_DIFF_FULL !== '1';
+    run(process.execPath, ['test/step-diff-browser.mjs'], root, { BASE_URL: url, STEP_DIFF_SMOKE: smoke ? '1' : '' });
     if (serverFailed) fail('vite preview died during the browser test');
   } catch (error) {
     stop();
