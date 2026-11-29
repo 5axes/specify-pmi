@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 
 use crate::rules::Intent;
 
-use super::witnesses::pitch_witnesses;
 use super::{Planned, ids};
 
 pub(super) fn supports_and_groups(
@@ -105,19 +104,6 @@ pub(super) fn lower(
         if general.is_none() && !authorities.contains_key(&required.id) {
             continue;
         }
-        let witnesses = match pitch_witnesses(input, &required) {
-            Ok(w) => w,
-            Err(why) => {
-                unresolved.push(
-                    json!({"kind":"location","faces":[],"feature":required.covers.join(","),
-                    "not_written_reason":format!("shared planner {}: {why}",required.id)})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-                );
-                continue;
-            }
-        };
         let mut row = authorities.get(&required.id).cloned().unwrap_or_default();
         let (kind, feature, faces, reference) = match &required.kind {
             Kind::Size { feature, .. } => {
@@ -149,11 +135,6 @@ pub(super) fn lower(
                 continue;
             }
         };
-        let (faces, reference) = witnesses
-            .as_ref()
-            .map_or((faces.clone(), reference.clone()), |[from, to]| {
-                (to.faces.clone(), from.faces.clone())
-            });
         // Keep Specify's recognised feature spelling for origin/source and question consumers.
         let named = old
             .iter()
@@ -264,10 +245,6 @@ pub(super) fn lower(
             .filter(|(id, _)| used.contains(*id))
             .map(|(id, members)| (id.clone(), members.clone()))
             .collect();
-        if let Some([from, to]) = &witnesses {
-            used.insert(from.feature.clone());
-            used.insert(to.feature.clone());
-        }
         let used_supports = supports
             .iter()
             .filter(|s| used.contains(&s.feature))
@@ -280,7 +257,7 @@ pub(super) fn lower(
                 supports: used_supports,
                 groups: used_groups,
                 frame: input.frame,
-                witnesses,
+                witnesses: None,
             })
             .map_err(|e| e.to_string())?,
         );

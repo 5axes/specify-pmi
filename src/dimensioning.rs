@@ -17,7 +17,6 @@ mod specified;
 mod stated;
 mod supporting;
 mod upgrade;
-mod witnesses;
 
 pub(crate) use stated::stated;
 pub(crate) use supporting::general_plane_rows;
@@ -186,6 +185,8 @@ pub(crate) struct Planned {
     pub supports: Vec<Support>,
     pub groups: BTreeMap<String, Vec<String>>,
     pub frame: quiddity::frames::PartFrame,
+    /// Aligned pitch witnesses Specify chose before quiddity aligned them itself (joint list
+    /// 1.2); never set now, read from older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub witnesses: Option<[Support; 2]>,
 }
