@@ -6,6 +6,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Thread depths are checked against the depth from the opening face** (#316). A blind hole's
+  full-thread limit, its default full thread, its thread drill depth and the depth a question
+  quotes now use the depth the plan states and the writer writes (from the surface the hole opens
+  on, outside any entry chamfer), not the recognised record's depth below the chamfer: the spindle
+  sample's ⌀4.2 hole is 10 deep, so an M5 thread of up to 7.6 mm is accepted (was refused above 6.8).
+
 - **Equal holes are asked about as one set whatever their length**, as the drawing's callout groups
   them: hole sets are quiddity's (`hole_sets`), so equal through holes of different lengths are
   one question (cgb207's six ⌀10 holes; one more set of two on cgb217 and cgb243).

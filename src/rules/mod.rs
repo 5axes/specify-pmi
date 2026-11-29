@@ -1656,10 +1656,13 @@ fn raw_intent(
                     };
                     ctx.feature(first)?
                 };
-                for mut req in holes::hole_requirements(value, bores, feature, hole, process)? {
+                let blind_depth = ctx.hole_depth(hole)?;
+                for mut req in
+                    holes::hole_requirements(value, bores, feature, hole, blind_depth, process)?
+                {
                     if req.get("kind").and_then(Value::as_str) == Some("thread")
                         && !py::is_str(hole.get("bottom")?, "through")
-                        && let Some(drill) = hole.optional_number("depth")?
+                        && let Some(drill) = blind_depth
                     {
                         let id = format!("hole.full_thread:{}", q.feature.as_deref().unwrap_or(""));
                         if let Some(text) = answers.get(&id).and_then(Value::as_str) {

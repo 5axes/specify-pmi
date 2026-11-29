@@ -604,6 +604,32 @@ impl<'a> Ctx<'a> {
             .and_then(|r| r["value"].as_str())
     }
 
+    /// A blind hole's depth as a drawing states it: from the surface the hole opens on,
+    /// outside any mouth chamfer or countersink (quiddity's planned `Hole::depth`, the depth
+    /// the writer writes). A thread or step depth answer is checked against it (#316). The
+    /// record's own depth (below a mouth chamfer) only where the plan has no such hole.
+    pub fn hole_depth(&self, hole: &Feature<'_>) -> Result<Option<f64>> {
+        let faces = hole.faces().unwrap_or(&[]);
+        let planned = self
+            .analysis
+            .get("dimensioning")
+            .and_then(|d| d.get("holes"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|h| {
+                h["support"]["faces"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|f| f.as_i64().is_some_and(|f| faces.contains(&f))))
+            })
+            .and_then(|h| h.get("depth"))
+            .and_then(Value::as_f64);
+        match planned {
+            Some(depth) => Ok(Some(depth)),
+            None => hole.optional_number("depth"),
+        }
+    }
+
     /// The feature `id`; the analysis is expected to have it (a pattern's member).
     pub fn feature(&self, id: &str) -> Result<&Feature<'a>> {
         self.by_id

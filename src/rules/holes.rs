@@ -288,7 +288,7 @@ pub(crate) fn hole_questions(
     let depth = if py::is_str(hole.get("bottom")?, "through") {
         None
     } else {
-        hole.optional_number("depth")?
+        ctx.hole_depth(hole)?
     };
     let mut described =
         choices::describe(&qid, &options, Some(diameter)).map_err(Error::Invalid)?;
@@ -650,6 +650,7 @@ pub(crate) fn hole_requirements(
     bores: &[i64],
     feature: &Feature<'_>,
     hole: &Feature<'_>,
+    blind_depth: Option<f64>,
     process: &str,
 ) -> Result<Vec<Map<String, Value>>> {
     if py::is_str(Some(value), GENERAL) {
@@ -692,10 +693,15 @@ pub(crate) fn hole_requirements(
     if kind == "tapped" {
         let pitch = standards::lookup(&PITCH, spec)
             .ok_or_else(|| Error::Invalid(crate::pyfmt::repr_str(spec)))?;
-        let depth = hole.get("depth")?;
         let through = py::is_str(hole.get("bottom")?, "through");
-        let full_thread = match depth {
-            _ if through => depth.cloned().unwrap_or(Value::Null),
+        // A blind drill depth is from the surface the hole opens on (#316), as its bore depth.
+        let depth = if through {
+            hole.get("depth")?.cloned()
+        } else {
+            blind_depth.map(Value::from)
+        };
+        let full_thread = match &depth {
+            _ if through => depth.clone().unwrap_or(Value::Null),
             None => Value::Null,
             Some(depth) => match full.filter(|&f| f != 0.0) {
                 Some(full) => Value::from(full),
@@ -724,7 +730,7 @@ pub(crate) fn hole_requirements(
                 Value::from(py::is_str(hole.get("bottom")?, "drill_point")),
             ),
             ("drill_diameter", Value::from(d)),
-            ("drill_depth", depth.cloned().unwrap_or(Value::Null)),
+            ("drill_depth", depth.unwrap_or(Value::Null)),
             ("full_thread", full_thread),
         ] {
             req.insert(key.into(), v);
