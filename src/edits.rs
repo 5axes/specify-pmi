@@ -297,7 +297,14 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     a == b || matches!((text(a), text(b)), (Some(x), Some(y)) if x == y)
 }
 
-fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+/// [`same_value`] as row `id` reads it: a general tolerance by its class, and a part setting
+/// given as a list (`part.notes` `["deburr", "break edges"]`) by the text the row states for it
+/// (`"deburr; break edges"`).
+pub(crate) fn same_for(id: &str, a: &Value, b: &Value) -> bool {
+    if id.starts_with("part.") && (a.is_array() || b.is_array()) {
+        let text = |v: &Value| crate::feature_table::setting_text(v).trim().to_owned();
+        return text(a) == text(b);
+    }
     if id == "part.general_tolerance"
         && let (Some(a), Some(b)) = (a.as_str(), b.as_str())
     {

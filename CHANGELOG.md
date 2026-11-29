@@ -17,7 +17,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   already shows open (a gap, or decided none) or of a characteristic number the file's history retired, and a `clear`
   of a row nothing is stored for, as unchanged and takes it out of the list, as it does a `fill` or `change` restating
   a row; it refused them ("the file states nothing for part.material, so there is nothing to remove"), taking the
-  whole list down. An id or number the file never had is still refused. `SpecifyHost`'s save and `compose()` drop
+  whole list down. An id or number the file never had is still refused. A part setting answered as a list
+  (`part.notes` `["deburr", "break edges"]`) is compared with the text the row states for it (`"deburr; break edges"`),
+  so the same notes sent again, as a `fill` or a `change`, are unchanged too. `SpecifyHost`'s save and `compose()` drop
   every entry the check reports unchanged (removals, `clear`, `none` as well as `fill` and `change`).
 - **`useSpecifyHost` for a host that lists the general dimensions and shows a save's waiting answers**: the hook returns
   `externalAnswers` / `externalReview` (`null` until the feature table is read) and `ready`; `reviewProps.waiting` is the

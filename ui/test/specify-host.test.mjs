@@ -500,17 +500,18 @@ test('a review the engine refuses sets the host\'s error with its message; the n
 });
 
 // Re-saving a removal: held edits restored onto the file that removal wrote are sent again; the engine reports the removal
-// (and a clear of nothing stored) unchanged, so the list sent is the rest of it, and nothing at all when that is all.
+// (and a clear of nothing stored, and notes answered as a list) unchanged, so the list sent is the rest of it, and nothing at all when that is all.
 test('a removal or clear the file already shows done is dropped from the list Save sends', async () => {
   const saved = await client.edit(file('plate.step', plate), { edits: { fill: { 'part.material': 'Aluminium 6061' } } });
-  const first = await hostOn(file('stated.step', saved.bytes), {});
+  const first = await hostOn(file('stated.step', saved.bytes), { answers: { 'part.notes': ['deburr', 'break edges'] } });
   first.reviewProps().stated.onRemove('part.material');
   const list = await first.compose();
   assert.ok(list.items.remove.length, 'the bin is a removal');
   const removed = await client.edit(file('stated.step', saved.bytes), { edits: list });
   assert.equal(removed.written, true, removed.message);
-  const again = await hostOn(file('removed.step', removed.bytes), { held: JSON.parse(JSON.stringify(first.heldEdits())) });
-  assert.deepEqual(await again.compose(), {}, 'the removal sent again is no edit');
+  const again = await hostOn(file('removed.step', removed.bytes), { answers: { 'part.notes': ['deburr', 'break edges'] }, held: JSON.parse(JSON.stringify(first.heldEdits())) });
+  assert.ok(list.fill?.['part.notes'], 'the notes are written with the removal');
+  assert.deepEqual(await again.compose(), {}, 'the removal and the notes (a list, stated as one text) sent again are no edit');
   const unchanged = await client.request('check-edits', { ...file('removed.step', removed.bytes), edits: { ...list, clear: ['part.coating'] } });
   assert.equal(unchanged.applicable, true, unchanged.message);
   assert.ok(unchanged.unchanged.includes('clear["part.coating"]'), JSON.stringify(unchanged.unchanged));

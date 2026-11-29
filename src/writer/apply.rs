@@ -443,7 +443,7 @@ fn same_as_stated(
     let mut stated: Vec<(&'static str, String, Json)> = list
         .fill
         .iter()
-        .filter(|(id, value)| shown_of(id).is_some_and(|shown| !edits::same_value(&shown, value)))
+        .filter(|(id, value)| shown_of(id).is_some_and(|shown| !edits::same_for(id, &shown, value)))
         .map(|(id, value)| ("fill", id.clone(), value.clone()))
         .collect();
     // A change to a value (not field by field) on a stated row.
@@ -473,7 +473,7 @@ fn same_as_stated(
     let mut out = Vec::new();
     for (section, id, value) in stated {
         let own = section == "change"
-            && shown_of(&id).is_some_and(|shown| edits::same_value(&shown, &value));
+            && shown_of(&id).is_some_and(|shown| edits::same_for(&id, &shown, &value));
         let same = own || approves_general_dimension(analysis, table, &id, &value) || {
             // A change to a none or a setting is one; a datum is `own` above.
             let changes =

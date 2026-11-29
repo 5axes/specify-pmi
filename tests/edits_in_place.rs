@@ -1885,6 +1885,40 @@ fn a_removal_sent_again_changes_nothing() {
     );
 }
 
+/// Notes answered as a list are stated as one text ("deburr; break edges"): the same list sent
+/// again, as a fill or as a change against the stated text, is unchanged and nothing is written.
+#[test]
+fn notes_given_as_a_list_sent_again_change_nothing() {
+    let notes = json!(["deburr", "break edges"]);
+    let written = applied(
+        &fixture("parts/plate.step"),
+        json!({"fill": {"part.notes": notes}}),
+    );
+    let file = reload(&written.bytes);
+    let stated = row(&table(&file), "part.notes");
+    assert_eq!(stated["value"], "deburr; break edges");
+    for (list, entry) in [
+        (
+            json!({"fill": {"part.notes": notes}}),
+            r#"fill["part.notes"]"#,
+        ),
+        (
+            json!({"change": {"part.notes": {"to": notes, "expect": stated["value"]}}}),
+            r#"change["part.notes"]"#,
+        ),
+    ] {
+        let check = specify_pmi::writer::apply::check(&file, &list.to_string());
+        assert!(check.applicable, "{list}: {}", check.message());
+        assert_eq!(check.unchanged, [entry], "{list}");
+        let again = applied(&file, list);
+        assert!(again.unchanged);
+        assert_eq!(again.bytes, written.bytes, "nothing written");
+    }
+    // Other notes are a change.
+    let other = json!({"change": {"part.notes": {"to": ["deburr"], "expect": stated["value"]}}});
+    assert!(!applied(&file, other).unchanged);
+}
+
 #[test]
 fn a_tolerance_change_keeps_its_zone_and_modifiers() {
     let part = spindle();
