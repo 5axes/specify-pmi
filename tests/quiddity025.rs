@@ -89,11 +89,11 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         let unchanged = revision::diff(&loaded, &loaded).unwrap();
         assert!(unchanged.pmi.items.is_empty(), "{:?}", unchanged.pmi.items);
         assert!(unchanged.check.is_empty());
+        let review = api::review(&a, answers).unwrap();
         assert!(
-            api::review(&a, answers).unwrap()["open"]
-                .as_array()
-                .unwrap()
-                .is_empty()
+            review["open"].as_array().unwrap().is_empty(),
+            "{name}: open {}",
+            review["open"]
         );
         assert_eq!(
             json!(existing::read_existing(&loaded).unwrap()),
