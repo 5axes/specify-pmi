@@ -347,8 +347,6 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
 /// quiddity >= 0.4.7); an `interior_voids` chamber the air-sampling grid found behind an
 /// opening (`six_axis_grid`, non-empty `openings`) is not sealed and is not stated.
 fn interior_voids(analysis: &Value) -> Vec<Value> {
-    let faces = analysis["faces"].as_array().map_or(&[][..], Vec::as_slice);
-    let face = |id: i64| faces.iter().find(|f| f["id"].as_i64() == Some(id));
     let mut out = Vec::new();
     for feature in analysis["features"].as_array().into_iter().flatten() {
         if feature["family"] != "interior_voids"
@@ -357,7 +355,7 @@ fn interior_voids(analysis: &Value) -> Vec<Value> {
             continue;
         }
         let ids = face_ids(feature.get("faces"));
-        let size = cylinder_size(&ids, face);
+        let size = cylinder_size(&feature["record"]);
         let what = match size {
             Some((diameter, length)) => format!(" ⌀{} × {} long", g(diameter), g(length)),
             None => String::new(),
@@ -396,40 +394,15 @@ fn interior_voids(analysis: &Value) -> Vec<Value> {
     out
 }
 
-/// A void's diameter and length when its faces are one cylinder (possibly split into
-/// coaxial pieces of one radius) and planar caps square to its axis.
-fn cylinder_size<'a>(ids: &[i64], face: impl Fn(i64) -> Option<&'a Value>) -> Option<(f64, f64)> {
-    let vec3 =
-        |v: &Value| -> Option<[f64; 3]> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) };
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let (mut axis, mut radius, mut caps) = (None::<[f64; 3]>, None::<f64>, Vec::new());
-    for &id in ids {
-        let f = face(id)?;
-        let direction = vec3(&f["direction"])?;
-        match f["kind"].as_str()? {
-            "cylinder" => {
-                let r = f["radius"].as_f64()?;
-                if let (Some(a), Some(r0)) = (axis, radius)
-                    && (dot(a, direction).abs() < 1.0 - 1e-9 || (r - r0).abs() > 1e-6)
-                {
-                    return None;
-                }
-                axis = Some(direction);
-                radius = Some(r);
-            }
-            "plane" => caps.push((direction, vec3(&f["centroid"])?)),
-            _ => return None,
-        }
-    }
-    let (axis, radius) = (axis?, radius?);
-    if caps.len() < 2 || caps.iter().any(|(n, _)| dot(*n, axis).abs() < 1.0 - 1e-9) {
-        return None;
-    }
-    let along: Vec<f64> = caps.iter().map(|(_, c)| dot(*c, axis)).collect();
-    let length = along.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-        - along.iter().copied().fold(f64::INFINITY, f64::min);
+/// A void's diameter and length as quiddity reports them (`InteriorVoid.cylinder`: one
+/// cylinder closed by planar caps square to its axis), to the micron.
+fn cylinder_size(record: &Value) -> Option<(f64, f64)> {
+    let cylinder = &record["cylinder"];
     let micron = |x: f64| (x * 1e6).round() / 1e6;
-    (length > 1e-9).then_some((micron(2.0 * radius), micron(length)))
+    Some((
+        micron(cylinder["diameter"].as_f64()?),
+        micron(cylinder["length"].as_f64()?),
+    ))
 }
 
 /// `x` to `digits` significant figures.
