@@ -5,7 +5,6 @@
 //! Analyses carry the typed recognition input so rules can plan without reopening geometry.
 //! Older snapshots are upgraded at the writer boundary using the loaded part. Legacy rows
 //! survive only for explicitly deferred owners (including round Cartesian envelopes).
-mod bores;
 mod contracts;
 mod deferred;
 mod filters;
