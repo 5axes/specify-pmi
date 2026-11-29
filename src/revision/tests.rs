@@ -204,8 +204,7 @@ fn small_holes_on_a_large_part_only_fold_in_the_same_place() {
         &mut changes,
         std::slice::from_ref(&old),
         std::slice::from_ref(&new),
-        &Part::new(vec![], vec![], vec![]),
-        &Part::new(vec![], vec![], vec![]),
+        [&BTreeSet::new(), &BTreeSet::new()],
     );
     assert_eq!(
         changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
@@ -219,8 +218,7 @@ fn small_holes_on_a_large_part_only_fold_in_the_same_place() {
         &mut changes,
         &[old],
         &[new],
-        &Part::new(vec![], vec![], vec![]),
-        &Part::new(vec![], vec![], vec![]),
+        [&BTreeSet::new(), &BTreeSet::new()],
     );
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].class, "replaced");
@@ -245,8 +243,7 @@ fn distant_small_patterns_on_a_large_part_do_not_fold() {
         &mut changes,
         &[old],
         &[new],
-        &Part::new(vec![], vec![], vec![]),
-        &Part::new(vec![], vec![], vec![]),
+        [&BTreeSet::new(), &BTreeSet::new()],
     );
     assert_eq!(
         changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
@@ -517,72 +514,25 @@ fn profile_surfaces_are_not_located_as_rounds_on_a_boss() {
 
 #[test]
 fn pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor() {
+    // Whether a pocket and a section recess are one feature is quiddity's (`Fingerprints::twins`:
+    // the recess's faces are the pocket's walls, the pocket's one face more a planar floor
+    // meeting every wall); the report says such a pair once.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/revisions/complex_many.old.step.gz");
     let loaded = crate::part::load(&path, None).unwrap();
     let features = crate::features::recognise(&loaded).unwrap();
-    let mut pocket = features
+    let prints = &loaded.recognition().fingerprints;
+    let pairs = twins(prints, &records(&features, prints));
+    let [pocket, section] = pairs
         .iter()
-        .find(|f| f.family == "pockets")
-        .unwrap()
+        .next()
+        .expect("a pocket and its section")
         .clone();
-    // Model both pre- and post-#216 supports without depending on the kernel pin.
-    let walls: Vec<_> = pocket
-        .faces
+    let fs: Vec<Feature> = [&pocket, &section]
         .iter()
-        .copied()
-        .filter(|f| {
-            loaded
-                .part
-                .neighbours(*f)
-                .iter()
-                .filter(|n| pocket.faces.contains(n))
-                .count()
-                < pocket.faces.len() - 1
-        })
+        .map(|id| features.iter().find(|f| &&f.id == id).unwrap().clone())
         .collect();
-    let walls = if walls.is_empty() {
-        pocket.faces.clone()
-    } else {
-        walls
-    };
-    let floor = (0..loaded.part.faces.len())
-        .find(|f| {
-            !walls.contains(f)
-                && matches!(
-                    loaded.part.faces[*f].surface,
-                    haecceity::geom::Surface::Plane { .. }
-                )
-                && walls.iter().all(|w| loaded.part.neighbours(*f).contains(w))
-        })
-        .unwrap();
-    pocket.faces = walls.clone();
-    pocket.faces.push(floor);
-    let mut section = pocket.clone();
-    section.family = "section_recesses".into();
-    section.faces = walls;
-    assert!(pocket_section_twins(&pocket, &section, &loaded.part));
-    assert!(pocket_section_twins(&section, &pocket, &loaded.part));
-    pocket.faces.sort_unstable();
-    pocket.id = format!(
-        "pockets:{}",
-        pocket
-            .faces
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    );
-    section.id = format!(
-        "section_recesses:{}",
-        section
-            .faces
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    );
-    let fs = [pocket.clone(), section.clone()];
+    assert_eq!(fs[1].family, "section_recesses");
     let mut changes: Vec<_> = fs
         .iter()
         .map(|f| {
@@ -594,19 +544,14 @@ fn pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor() {
         .collect();
     changes[0].what = "pocket".into();
     changes[1].what = "section recess".into();
-    fold(&mut changes, &fs, &fs, &loaded.part, &loaded.part);
+    let unfolded = changes.clone();
+    fold(&mut changes, &fs, &fs, [&pairs, &pairs]);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].what, "section recess");
-    assert_eq!(changes[0].old.as_deref(), Some(pocket.id.as_str()));
-    assert_eq!(changes[0].new.as_deref(), Some(pocket.id.as_str()));
-
-    let mut other = section.clone();
-    other.family = "slots".into();
-    assert!(!pocket_section_twins(&pocket, &other, &loaded.part));
-    other = section.clone();
-    other.faces.pop();
-    assert!(!pocket_section_twins(&pocket, &other, &loaded.part));
-    other = section.clone();
-    other.faces.push(floor);
-    assert!(!pocket_section_twins(&pocket, &other, &loaded.part));
+    assert_eq!(changes[0].old.as_deref(), Some(pocket.as_str()));
+    assert_eq!(changes[0].new.as_deref(), Some(pocket.as_str()));
+    // Twins in only one revision are two features changed, each said.
+    let mut changes = unfolded;
+    fold(&mut changes, &fs, &fs, [&pairs, &BTreeSet::new()]);
+    assert_eq!(changes.len(), 2);
 }
