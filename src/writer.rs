@@ -765,19 +765,19 @@ fn unwritten_approvals(
         return BTreeSet::new();
     }
     // What the file states and what the plan made, as the feature table reads PMI.
-    let mut stated: Vec<Json> = crate::existing::read(loaded)
+    let recognition = loaded.recognition();
+    let (mut stated, mut located) = crate::existing::read(loaded)
         .ok()
-        .and_then(|reading| reading.existing_all(loaded).ok())
-        .and_then(|items| serde_json::to_value(items).ok())
-        .and_then(|v| v.as_array().cloned())
+        .and_then(|reading| reading.existing_located(loaded, recognition).ok())
         .unwrap_or_default();
-    stated.extend(crate::existing::items_of(planned));
-    let geometry: Vec<Json> = crate::features::describe_faces(loaded)
-        .ok()
-        .and_then(|faces| serde_json::to_value(faces).ok())
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
+    let (items, facts) = crate::existing::items_of(planned, loaded, recognition);
+    stated.extend(items);
+    located.extend(facts);
     let features = crate::features::recognise(loaded).unwrap_or_default();
+    let described: Vec<Json> = serde_json::to_value(&features)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     candidates
         .into_iter()
         .filter(|id| {
@@ -788,7 +788,9 @@ fn unwritten_approvals(
                     .iter()
                     .find(|r| r.get("question").and_then(Json::as_str) == Some(id.as_str()))
                     .is_some_and(|row| {
-                        !crate::feature_table::requirement_stated(row, &stated, &geometry)
+                        !crate::feature_table::requirement_stated(
+                            row, &stated, &located, &described,
+                        )
                     });
             }
             let (_, feature) = crate::feature_table::kind_and_feature(id);
@@ -798,7 +800,7 @@ fn unwritten_approvals(
             let mut req = Map::new();
             req.insert("question".into(), Json::from(id.as_str()));
             req.insert("faces".into(), Json::from(f.faces.clone()));
-            !crate::feature_table::requirement_stated(&req, &stated, &geometry)
+            !crate::feature_table::requirement_stated(&req, &stated, &located, &described)
         })
         .cloned()
         .collect()
@@ -834,17 +836,26 @@ fn part_pmi_added(
             .map(|((collection, i), key)| ((collection.to_string(), i), key))
             .collect();
     // The feature table's matching of each requirement to the file's PMI.
-    let existing: Vec<Json> = crate::existing::read(loaded)
+    let (existing, located): (Vec<Json>, Vec<Json>) = crate::existing::read(loaded)
         .ok()
-        .and_then(|reading| reading.existing_all(loaded).ok())
-        .and_then(|items| serde_json::to_value(items).ok())
+        .and_then(|reading| reading.existing_located(loaded, loaded.recognition()).ok())
+        .unwrap_or_default();
+    let features: Vec<Json> = crate::features::recognise(loaded)
+        .ok()
+        .and_then(|features| serde_json::to_value(features).ok())
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
-    let geometry: Vec<Json> = crate::features::describe_faces(loaded)
-        .ok()
-        .and_then(|faces| serde_json::to_value(faces).ok())
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
+    // The direction each planned location measures along, from its semantic geometry.
+    let directions: std::collections::BTreeMap<usize, [f64; 3]> =
+        quiddity::dimensioning::located(&loaded.part, loaded.recognition(), &planned)
+            .into_iter()
+            .flat_map(|fact| {
+                fact.by.into_iter().filter_map(move |by| match by {
+                    quiddity::dimensioning::LocatedBy::Dimension(i) => Some((i, fact.direction?)),
+                    _ => None,
+                })
+            })
+            .collect();
     for (at, req) in &sources {
         // A location the planner shares across several features (one dimension from face 9
         // to holes 37, 51, 53, 54 and 56) is stated only when the file already locates every
@@ -860,12 +871,17 @@ fn part_pmi_added(
                 };
                 whole.insert("faces".into(), faces(to));
                 whole.insert("reference".into(), faces(from));
+                if let Some(direction) = directions.get(&at.1) {
+                    whole.insert("direction".into(), Json::from(direction.to_vec()));
+                }
                 shared = whole;
                 &shared
             }
             _ => req,
         };
-        if at.0 != "datums" && crate::feature_table::requirement_stated(req, &existing, &geometry) {
+        if at.0 != "datums"
+            && crate::feature_table::requirement_stated(req, &existing, &located, &features)
+        {
             restated
                 .entry(at.clone())
                 .or_insert_with(|| format!("{} {}", at.0, at.1));

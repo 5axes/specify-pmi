@@ -206,8 +206,13 @@ impl FeatureTable {
             .into_iter()
             .flatten()
             .collect();
-        let geometry = analysis["faces"].as_array().map_or(&[][..], Vec::as_slice);
-        let located = Located::new(&existing, geometry);
+        let features = analysis["features"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let facts = analysis["located"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let located = Located::new(&existing, facts, features);
         let plans: BTreeMap<_, _> = plans
             .iter()
             .map(|plan| (plan.question.id.as_str(), &plan.dimension))
@@ -475,12 +480,12 @@ fn states(kind: &str, faces: &BTreeSet<usize>, item: &Value) -> bool {
     }
 }
 
-/// The measuring axes, by index.
-const AXES: [&str; 3] = ["x", "y", "z"];
-/// Coordinates (mm) closer than this are on the same line.
-const ON_LINE: f64 = 1e-3;
 /// A dimension's value and a distance measured on the part (mm) closer than this agree.
 const SAME_VALUE: f64 = 1e-2;
+/// Unit directions whose dot product is within this of 0 are perpendicular (quiddity's).
+const PERPENDICULAR: f64 = 1e-6;
+/// Unit directions whose dot product is within this of ±1 are the same direction.
+const PARALLEL: f64 = 1e-9;
 
 /// Whether a question's kind is a hole's location (`hole.position`, `hole.frame`,
 /// `hole.location`, or a direct intent's `requirement.location`), matched per direction.
@@ -492,230 +497,278 @@ fn is_location_kind(kind: &str) -> bool {
         )
 }
 
-fn vector(face: &Value, key: &str) -> Option<[f64; 3]> {
-    match face.get(key)?.as_array()?.as_slice() {
+/// A unit vector in file coordinates.
+type Direction = [f64; 3];
+
+fn vector(value: &Value, key: &str) -> Option<[f64; 3]> {
+    triple(value.get(key)?)
+}
+
+fn triple(value: &Value) -> Option<[f64; 3]> {
+    match value.as_array()?.as_slice() {
         [x, y, z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
         _ => None,
     }
 }
 
-fn measured(face: &Value) -> bool {
-    face.get("unmeasured") != Some(&Value::Bool(true))
+fn dot(a: Direction, b: Direction) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// A point and a direction.
-type Line = ([f64; 3], [f64; 3]);
+fn cross(a: Direction, b: Direction) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
 
-/// A surface of revolution's axis line (a hole's bore): a point on it and its direction.
-fn axis_line(face: &Value) -> Option<Line> {
-    if !measured(face) || !matches!(face["kind"].as_str()?, "cylinder" | "cone" | "torus") {
-        return None;
+fn unit(v: [f64; 3]) -> Option<Direction> {
+    let n = dot(v, v).sqrt();
+    (n.is_finite() && n > 0.).then(|| v.map(|x| x / n))
+}
+
+/// `v` pointing to a positive first non-zero component, as quiddity reports directions.
+fn canonical(v: Direction) -> Direction {
+    if v.iter().find(|x| x.abs() > 1e-9).is_some_and(|x| *x < 0.) {
+        v.map(|x| -x)
+    } else {
+        v
     }
-    Some((vector(face, "origin")?, vector(face, "direction")?))
 }
 
-/// A measured plane's centroid and normal.
-fn plane(face: &Value) -> Option<Line> {
-    if !measured(face) || face["kind"] != "plane" {
-        return None;
+fn parallel(a: Direction, b: Direction) -> bool {
+    dot(a, b).abs() > 1. - PARALLEL
+}
+
+fn principal(k: usize) -> Direction {
+    quiddity::dimensioning::axis_direction(k)
+}
+
+/// A direction as the table words it: `x`, `y` or `z` along a principal axis, else its
+/// components.
+fn direction_name(d: Direction) -> String {
+    match (0..3).find(|&k| parallel(d, principal(k))) {
+        Some(k) => ["x", "y", "z"][k].to_string(),
+        None => format!(
+            "({})",
+            d.map(|c| number((c * 1e3).round() / 1e3 + 0.)).join(", ")
+        ),
     }
-    Some((vector(face, "centroid")?, vector(face, "direction")?))
 }
 
-/// Where the file locates the part's holes, direction by direction (D8, Paul 2026-11-21). A
-/// location dimension locates, along its measuring axis (its reference face's normal, by
-/// [`crate::pmi_origin::axis_of`]), every hole on its located side (`faces2`, the "to"), and
-/// every other hole whose axis lies on the same line from the same reference; its reference
-/// side (`faces`, the "from") locates nothing. A datum hole is the origin the part is measured
-/// from in the directions no other datum plane measures: it is not asked its location there.
-pub(crate) struct Located<'a> {
-    faces: &'a [Value],
-    /// (face, axis) → the `existing` items that locate that face along that axis.
-    by: BTreeMap<(usize, usize), BTreeSet<usize>>,
+/// The two directions across `axis` a hole's location is asked in: the principal axes across
+/// it, or (an inclined hole) the principal axis across it, if any, and the direction across
+/// both.
+fn frame(axis: Direction) -> [Direction; 2] {
+    let across: Vec<Direction> = (0..3)
+        .map(principal)
+        .filter(|&e| dot(e, axis).abs() < PERPENDICULAR)
+        .collect();
+    let first = match across.as_slice() {
+        [a, b, ..] => return [*a, *b],
+        [a] => *a,
+        [] => {
+            let m = (0..3)
+                .max_by(|&i, &j| axis[i].abs().total_cmp(&axis[j].abs()))
+                .unwrap_or(2);
+            canonical(unit(cross(axis, principal(m))).unwrap_or(principal(0)))
+        }
+    };
+    let second = canonical(unit(cross(axis, first)).unwrap_or(first));
+    [first, second]
+}
+
+/// The planned measuring direction of a requirement or suggested row: its own `direction`, or
+/// its planner row's (a pre-0.7.0 row's principal `axis` read as that axis's direction).
+fn planned_direction(req: &Map<String, Value>) -> Option<Direction> {
+    if let Some(d) = req.get("direction").and_then(triple) {
+        return Some(d);
+    }
+    let location = &req.get("planner")?["required"]["kind"]["location"];
+    vector(location, "direction").or_else(|| {
+        location["axis"]
+            .as_u64()
+            .filter(|&k| k < 3)
+            .map(|k| principal(k as usize))
+    })
+}
+
+/// A recognised hole (the analysis's `holes` features): its faces and its axis.
+struct Hole {
+    faces: BTreeSet<usize>,
+    axis: Direction,
+}
+
+/// An `existing` item that locates a hole along a direction (none: every direction across it).
+struct Cover {
+    hole: usize,
+    direction: Option<Direction>,
+    item: usize,
+}
+
+/// Where the file locates the part's holes, direction by direction (D8, Paul 2026-11-21), as
+/// quiddity finds it ([`located_facts`]). A location
+/// dimension locates, along its measured direction, the holes on its located side and on the
+/// same line; a datum hole is the origin the part is measured from in the directions no other
+/// datum plane measures. Which directions a hole is asked in, and how they are worded, is the
+/// table's.
+pub(crate) struct Located {
+    holes: Vec<Hole>,
+    covers: Vec<Cover>,
 }
 
 /// How the file locates one feature's holes.
 pub(crate) struct Location {
-    /// The axes some hole of the feature needs and nothing locates it in.
-    pub missing: BTreeSet<usize>,
-    /// The axes some hole of the feature needs.
-    pub needed: BTreeSet<usize>,
+    /// The directions (`x`, `y`, `z`, or components) some hole of the feature needs and
+    /// nothing locates it in.
+    pub missing: BTreeSet<String>,
+    /// The directions some hole of the feature needs.
+    pub needed: BTreeSet<String>,
     /// The `existing` items that locate it in the others.
     pub items: BTreeSet<usize>,
 }
 
-impl<'a> Located<'a> {
-    /// The holes `existing` locates, on the part whose faces (the analysis's) are `faces`.
-    pub(crate) fn new(existing: &[&Value], faces: &'a [Value]) -> Located<'a> {
-        let mut located = Located {
-            faces,
-            by: BTreeMap::new(),
+/// Where quiddity finds `items` (JSON `existing` items, `refs[i]` the dimension or datum of
+/// `pmi` item `i` lists) locate the part's recognised holes: one fact per item and hole, the
+/// item named by its kind, type and faces (so it is found in any list of the same items), the
+/// hole by its faces, and the direction a unit vector, or null for every direction across it.
+pub(crate) fn located_facts(
+    loaded: &crate::part::LoadedPart,
+    recognition: &quiddity::correspondence::Recognition,
+    pmi: &haecceity::pmi::PartPmi,
+    items: &[Value],
+    refs: &[Option<crate::existing::PmiRef>],
+) -> Vec<Value> {
+    use crate::existing::PmiRef;
+    use quiddity::dimensioning::LocatedBy;
+    let mut facts = Vec::new();
+    for fact in quiddity::dimensioning::located(&loaded.part, recognition, pmi) {
+        // The planner's hole id: `hole:<faces>`.
+        let Some(hole) = fact.feature.strip_prefix("hole:").and_then(|faces| {
+            faces
+                .split('.')
+                .map(str::parse::<usize>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        }) else {
+            continue;
         };
-        for (i, item) in existing.iter().enumerate() {
-            let r#type = item["type"].as_str().unwrap_or_default();
-            match item["kind"].as_str() {
-                Some("dimension") if r#type.starts_with("Location_") => {
-                    located.dimension(i, item);
-                }
-                Some("datum") => located.origin(i, item, existing),
-                _ => {}
-            }
-        }
-        located
-    }
-
-    fn face(&self, i: usize) -> Option<&Value> {
-        self.faces.get(i)
-    }
-
-    fn cover(&mut self, face: usize, axis: usize, item: usize) {
-        self.by.entry((face, axis)).or_default().insert(item);
-    }
-
-    fn dimension(&mut self, i: usize, item: &Value) {
-        let (reference, located) = match faces_of(item, "faces2") {
-            to if to.is_empty() => (Vec::new(), faces_of(item, "faces")),
-            to => (faces_of(item, "faces"), to),
-        };
-        let value = item["value"].as_f64();
-        let axis = if item["type"] == "Location_Angular" {
-            None
-        } else {
-            self.measuring_axis(&reference, &located, value)
-        };
-        match axis {
-            // A direction the part cannot tell (an angle, a diagonal): it locates what it is
-            // on in every direction.
-            None => {
-                for &f in &located {
-                    (0..3).for_each(|a| self.cover(f, a, i));
-                }
-            }
-            Some(a) => {
-                for &f in &located {
-                    self.cover(f, a, i);
-                }
-                self.on_the_line(i, a, &reference, &located, value);
+        for by in &fact.by {
+            let by = match *by {
+                LocatedBy::Dimension(i) => PmiRef::Dimension(i),
+                LocatedBy::Datum(i) => PmiRef::Datum(i),
+                _ => continue,
+            };
+            for (item, _) in items.iter().zip(refs).filter(|(_, r)| **r == Some(by)) {
+                facts.push(serde_json::json!({
+                    "item": item_key(item),
+                    "hole": hole,
+                    "direction": fact.direction,
+                }));
             }
         }
     }
+    facts
+}
 
-    /// The axis a location from `reference` to `located` measures along: the reference
-    /// plane's normal's (or the located plane's); between two holes, the axis across both
-    /// whose offset is the value.
-    pub(crate) fn measuring_axis(
-        &self,
-        reference: &[usize],
-        located: &[usize],
-        value: Option<f64>,
-    ) -> Option<usize> {
-        let first = |faces: &[usize], f: fn(&Value) -> Option<Line>| {
-            faces.iter().find_map(|&i| self.face(i).and_then(f))
-        };
-        if let Some((_, normal)) = first(reference, plane).or_else(|| first(located, plane)) {
-            return Some(crate::pmi_origin::axis_of(normal));
-        }
-        let (from, from_axis) = first(reference, axis_line)?;
-        let (to, to_axis) = first(located, axis_line)?;
-        let skip = [
-            crate::pmi_origin::axis_of(from_axis),
-            crate::pmi_origin::axis_of(to_axis),
-        ];
-        let offset = |a: usize| (to[a] - from[a]).abs();
-        let across = (0..3).filter(|a| !skip.contains(a));
-        let mut fitting: Vec<usize> = match value {
-            Some(v) => across
-                .filter(|&a| (offset(a) - v).abs() < SAME_VALUE)
-                .collect(),
-            None => across.filter(|&a| offset(a) > ON_LINE).collect(),
-        };
-        (fitting.len() == 1).then(|| fitting.remove(0))
-    }
+/// What names an `existing` item in [`located_facts`]: its kind, type and faces.
+fn item_key(item: &Value) -> Value {
+    serde_json::json!([
+        item["kind"],
+        item["type"],
+        faces_of(item, "faces"),
+        faces_of(item, "faces2")
+    ])
+}
 
-    /// Every other hole whose axis lies, along `axis`, on the line the dimension `i` locates.
-    fn on_the_line(
-        &mut self,
-        i: usize,
-        axis: usize,
-        reference: &[usize],
-        located: &[usize],
-        value: Option<f64>,
-    ) {
-        let from = reference.iter().find_map(|&f| {
-            let face = self.face(f)?;
-            plane(face)
-                .or_else(|| axis_line(face))
-                .map(|(p, _)| p[axis])
-        });
-        let across = |(p, d): Line| (crate::pmi_origin::axis_of(d) != axis).then_some(p[axis]);
-        let lines: Vec<f64> = located
+impl Located {
+    /// The holes `existing` locates by `facts` ([`located_facts`]), among the part's recognised
+    /// `features` (the analysis's).
+    pub(crate) fn new(existing: &[&Value], facts: &[Value], features: &[Value]) -> Located {
+        let holes: Vec<Hole> = features
             .iter()
-            .filter_map(|&f| self.face(f).and_then(axis_line).and_then(across))
-            .collect();
-        // The line the value measures to, when it tells (a pattern's centre line among its
-        // members' lines).
-        let measured: Vec<f64> = match (from, value) {
-            (Some(from), Some(v)) => lines
-                .iter()
-                .copied()
-                .filter(|c| ((c - from).abs() - v).abs() < SAME_VALUE)
-                .collect(),
-            _ => Vec::new(),
-        };
-        let lines = if measured.is_empty() { lines } else { measured };
-        let on: Vec<usize> = (0..self.faces.len())
-            .filter(|g| !located.contains(g) && !reference.contains(g))
-            .filter(|&g| {
-                self.face(g)
-                    .and_then(axis_line)
-                    .and_then(across)
-                    .is_some_and(|c| lines.iter().any(|l| (c - l).abs() < ON_LINE))
+            .filter(|f| f["family"] == "holes")
+            .filter_map(|f| {
+                Some(Hole {
+                    faces: faces_of(f, "faces").into_iter().collect(),
+                    axis: unit(vector(&f["record"], "axis")?)?,
+                })
             })
             .collect();
-        for g in on {
-            self.cover(g, axis, i);
-        }
-    }
-
-    /// A datum on a hole: the origin of the directions across its axis that no other datum
-    /// plane measures.
-    fn origin(&mut self, i: usize, item: &Value, existing: &[&Value]) {
-        let measured_from: BTreeSet<usize> = existing
-            .iter()
-            .enumerate()
-            .filter(|(j, e)| *j != i && e["kind"] == "datum")
-            .flat_map(|(_, e)| faces_of(e, "faces"))
-            .filter_map(|f| self.face(f).and_then(plane))
-            .map(|(_, normal)| crate::pmi_origin::axis_of(normal))
-            .collect();
-        for f in faces_of(item, "faces") {
-            if let Some((_, direction)) = self.face(f).and_then(axis_line) {
-                let along = crate::pmi_origin::axis_of(direction);
-                for a in (0..3).filter(|a| *a != along && !measured_from.contains(a)) {
-                    self.cover(f, a, i);
+        let keys: Vec<Value> = existing.iter().map(|item| item_key(item)).collect();
+        let mut covers = Vec::new();
+        for fact in facts {
+            let on = faces_of(fact, "hole");
+            let direction = vector(fact, "direction").and_then(unit);
+            for item in (0..keys.len()).filter(|&i| keys[i] == fact["item"]) {
+                for (hole, h) in holes.iter().enumerate() {
+                    if on.iter().any(|f| h.faces.contains(f)) {
+                        covers.push(Cover {
+                            hole,
+                            direction,
+                            item,
+                        });
+                    }
                 }
             }
         }
+        Located { holes, covers }
     }
 
-    /// The holes among `faces`, coaxial faces (a counterbore and its drill) as one: (the axis
-    /// each runs along, its faces).
-    fn holes(&self, faces: &BTreeSet<usize>) -> Vec<(usize, Vec<usize>)> {
-        let mut holes: Vec<([f64; 3], usize, Vec<usize>)> = Vec::new();
-        for &f in faces {
-            let Some((point, direction)) = self.face(f).and_then(axis_line) else {
-                continue;
-            };
-            let along = crate::pmi_origin::axis_of(direction);
-            let same = holes.iter_mut().find(|(p, a, _)| {
-                *a == along && (0..3).all(|k| k == along || (p[k] - point[k]).abs() < ON_LINE)
-            });
-            match same {
-                Some((_, _, members)) => members.push(f),
-                None => holes.push((point, along, vec![f])),
+    /// The recognised holes among `faces`.
+    fn holes(&self, faces: &BTreeSet<usize>) -> Vec<usize> {
+        (0..self.holes.len())
+            .filter(|&h| !self.holes[h].faces.is_disjoint(faces))
+            .collect()
+    }
+
+    /// What locates hole `h` across its axis: along `direction` when given (none: in every
+    /// direction), or in some direction across it.
+    fn covers(&self, h: usize, direction: Option<Direction>) -> impl Iterator<Item = &Cover> {
+        let axis = self.holes[h].axis;
+        self.covers.iter().filter(move |c| {
+            c.hole == h
+                && match (c.direction, direction) {
+                    (None, _) => true,
+                    (Some(d), Some(along)) => parallel(d, along),
+                    (Some(d), None) => dot(d, axis).abs() < PERPENDICULAR,
+                }
+        })
+    }
+
+    /// Hole `h`'s location: the directions it needs and those nothing locates it in, and the
+    /// items that locate it.
+    fn hole_location(&self, h: usize) -> Location {
+        let axis = self.holes[h].axis;
+        let covers: Vec<&Cover> = self.covers(h, None).collect();
+        let items = covers.iter().map(|c| c.item).collect();
+        let mut directions: Vec<Direction> = Vec::new();
+        for d in covers.iter().filter_map(|c| c.direction) {
+            if !directions.iter().any(|&e| parallel(d, e)) {
+                directions.push(d);
             }
         }
-        holes.into_iter().map(|(_, a, f)| (a, f)).collect()
+        let frame = frame(axis);
+        let names = |ds: &[Direction]| ds.iter().map(|&d| direction_name(d)).collect();
+        let everywhere = covers.iter().any(|c| c.direction.is_none()) || directions.len() > 1;
+        let (needed, missing) = match directions.as_slice() {
+            _ if everywhere => (names(&frame), BTreeSet::new()),
+            [] => (names(&frame), names(&frame)),
+            [d] => match frame.iter().position(|&f| parallel(f, *d)) {
+                Some(i) => (names(&frame), names(&[frame[1 - i]])),
+                None => {
+                    let other = canonical(unit(cross(axis, *d)).unwrap_or(*d));
+                    (names(&[*d, other]), names(&[other]))
+                }
+            },
+            _ => unreachable!("two directions locate a hole everywhere"),
+        };
+        Location {
+            missing,
+            needed,
+            items,
+        }
     }
 
     /// How the file locates the holes among `faces`, in every direction across their axes;
@@ -730,39 +783,33 @@ impl<'a> Located<'a> {
             needed: BTreeSet::new(),
             items: BTreeSet::new(),
         };
-        for (along, members) in holes {
-            for a in (0..3).filter(|a| *a != along) {
-                location.needed.insert(a);
-                let by: BTreeSet<usize> = members
-                    .iter()
-                    .filter_map(|&f| self.by.get(&(f, a)))
-                    .flatten()
-                    .copied()
-                    .collect();
-                if by.is_empty() {
-                    location.missing.insert(a);
-                }
-                location.items.extend(by);
-            }
+        for h in holes {
+            let one = self.hole_location(h);
+            location.missing.extend(one.missing);
+            location.needed.extend(one.needed);
+            location.items.extend(one.items);
         }
         Some(location)
     }
 
-    /// Whether every hole among `faces` is located along `axis` (every direction it needs,
-    /// when the axis is not known); none when `faces` has no hole.
-    pub(crate) fn locates(&self, faces: &BTreeSet<usize>, axis: Option<usize>) -> Option<bool> {
+    /// Whether every hole among `faces` is located along `direction` (in every direction it
+    /// needs, when the direction is not known); none when `faces` has no hole.
+    pub(crate) fn locates(
+        &self,
+        faces: &BTreeSet<usize>,
+        direction: Option<Direction>,
+    ) -> Option<bool> {
         let holes = self.holes(faces);
         if holes.is_empty() {
             return None;
         }
-        Some(holes.iter().all(|(along, members)| {
-            let needed: Vec<usize> = match axis {
-                Some(a) => vec![a],
-                None => (0..3).filter(|a| a != along).collect(),
-            };
-            needed
-                .iter()
-                .all(|&a| members.iter().any(|&f| self.by.contains_key(&(f, a))))
+        Some(holes.iter().all(|&h| match direction {
+            None => self.hole_location(h).missing.is_empty(),
+            Some(d) => {
+                self.covers(h, Some(d)).next().is_some()
+                    || (dot(d, self.holes[h].axis).abs() < PERPENDICULAR
+                        && self.hole_location(h).missing.is_empty())
+            }
         }))
     }
 }
@@ -770,13 +817,15 @@ impl<'a> Located<'a> {
 /// Whether the file's `existing` PMI states the feature-and-kind a writer's requirement
 /// (`intent.requirements` or `intent.general`) fills: the table's matching, by the faces it
 /// sits on and its kind (the question it answers, or its own kind for a direct intent).
-/// `geometry` is the part's faces as the analysis lists them. A location dimension is stated
-/// when the file already locates every hole it measures along its axis (D8: never a second
+/// `located` is what quiddity finds `existing` locates ([`located_facts`]) and `features` is
+/// the part's recognised features as the analysis lists them. A location dimension is stated when the file
+/// already locates every hole it measures along its planned direction (D8: never a second
 /// location in a direction); a hole's position when the file locates it in every direction.
 pub(crate) fn requirement_stated(
     req: &serde_json::Map<String, Value>,
     existing: &[Value],
-    geometry: &[Value],
+    located: &[Value],
+    features: &[Value],
 ) -> bool {
     let ids = |key: &str| -> Vec<usize> {
         req.get(key)
@@ -788,7 +837,7 @@ pub(crate) fn requirement_stated(
             .collect()
     };
     let items: Vec<&Value> = existing.iter().collect();
-    let located = Located::new(&items, geometry);
+    let located = Located::new(&items, located, features);
     if req
         .get("question")
         .and_then(Value::as_str)
@@ -798,12 +847,7 @@ pub(crate) fn requirement_stated(
     }
     if req.get("kind").and_then(Value::as_str) == Some("location") {
         let on = ids("faces");
-        let axis = located.measuring_axis(
-            &ids("reference"),
-            &on,
-            req.get("distance").and_then(Value::as_f64),
-        );
-        if let Some(stated) = located.locates(&on.into_iter().collect(), axis) {
+        if let Some(stated) = located.locates(&on.into_iter().collect(), planned_direction(req)) {
             return stated;
         }
     }
@@ -850,7 +894,7 @@ pub(crate) fn requirement_stated(
 fn general_matches(
     req: &Map<String, Value>,
     existing: &[&Value],
-    located: &Located<'_>,
+    located: &Located,
 ) -> BTreeSet<usize> {
     let row = |key| {
         req.get(key).map_or_else(Vec::new, |v| {
@@ -893,12 +937,16 @@ fn general_matches(
         if !exact_support.is_empty() {
             return exact_support;
         }
-        let axis = located.measuring_axis(&from, &to, nominal);
+        let direction = planned_direction(req);
         let holes = located.holes(&faces);
         if !holes.is_empty() {
             let mut matches = BTreeSet::new();
-            for (along, members) in holes {
-                let members: BTreeSet<_> = members.into_iter().collect();
+            for h in holes {
+                let members: BTreeSet<_> = located.holes[h]
+                    .faces
+                    .intersection(&faces)
+                    .copied()
+                    .collect();
                 let positions: BTreeSet<_> = existing
                     .iter()
                     .enumerate()
@@ -909,15 +957,13 @@ fn general_matches(
                     matches.extend(positions);
                     continue;
                 }
-                let Some(axis) = axis.filter(|&a| a != along) else {
+                let axis = located.holes[h].axis;
+                let Some(direction) = direction.filter(|&d| dot(d, axis).abs() < PERPENDICULAR)
+                else {
                     return BTreeSet::new();
                 };
-                let covered: BTreeSet<_> = members
-                    .iter()
-                    .filter_map(|&f| located.by.get(&(f, axis)))
-                    .flatten()
-                    .copied()
-                    .collect();
+                let covered: BTreeSet<_> =
+                    located.covers(h, Some(direction)).map(|c| c.item).collect();
                 if covered.is_empty() {
                     return BTreeSet::new();
                 }
@@ -1097,7 +1143,13 @@ pub(crate) fn build_with_depths(
     })?;
 
     let geometry: Vec<Value> = analysis["faces"].as_array().cloned().unwrap_or_default();
-    let located = Located::new(&existing, &geometry);
+    let features = analysis["features"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let facts = analysis["located"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let located = Located::new(&existing, facts, features);
     // Re-plan with the file's PMI in place for the remaining gaps. The bare plan also
     // supplies the measurements that disappeared from planning because the file states them.
     let mut dimensions = BTreeMap::new();
@@ -1249,15 +1301,11 @@ pub(crate) fn build_with_depths(
                                         })))
                     })
                 {
-                    missing = unresolved
-                        .missing
-                        .iter()
-                        .map(|&a| AXES[a].to_string())
-                        .collect();
+                    missing = unresolved.missing.iter().cloned().collect();
                     located_in = unresolved
                         .needed
                         .difference(&unresolved.missing)
-                        .map(|&a| AXES[a].to_string())
+                        .cloned()
                         .collect();
                 }
             } else {

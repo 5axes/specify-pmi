@@ -1421,15 +1421,19 @@ pub fn preview(analysis: &Value, answers: &Map<String, Value>) -> Result<Intent>
     if let Some(Value::Array(existing)) = ctx.analysis.get("existing")
         && !existing.is_empty()
     {
-        let geometry: Vec<Value> = ctx
+        let located = ctx
             .analysis
-            .get("faces")
+            .get("located")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
+        let features = ctx
+            .analysis
+            .get("features")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
         intent
             .general
-            .retain(|g| !crate::feature_table::requirement_stated(g, existing, &geometry));
+            .retain(|g| !crate::feature_table::requirement_stated(g, existing, located, features));
     }
     Ok(intent)
 }

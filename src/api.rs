@@ -438,16 +438,19 @@ fn analyse_with(
     warnings.extend(unresolved_datums(&reading));
     // ADR P11: the file's PMI is the only copy, whoever wrote it. Every requirement is the
     // file's, including the dimensions Specify wrote under the general tolerance.
-    let existing = reading.existing_all(loaded).map_err(|e| refused(&e))?;
+    let (existing, located) = reading
+        .existing_located(loaded, recognition.unwrap_or_else(|| loaded.recognition()))
+        .map_err(|e| refused(&e))?;
     let settings = reading.settings(loaded);
     let stated = crate::dimensioning::stated(reading.model());
     if !stated.is_empty() {
         analysis.insert("dimensioning_stated".into(), json!(stated));
     }
-    analysis.insert(
-        "existing".into(),
-        serde_json::to_value(existing).map_err(|e| refused(&e))?,
-    );
+    analysis.insert("existing".into(), Value::Array(existing));
+    // Where quiddity finds the file's PMI locates the part's holes, for the feature table.
+    if !located.is_empty() {
+        analysis.insert("located".into(), Value::Array(located));
+    }
     analysis.insert("part".into(), Value::Object(settings));
     crate::process::stated_entries(reading.process().or(process), None, &mut analysis);
     // Stored answers that leave no PMI behind (decided none, and choices that are not
