@@ -12,10 +12,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   left open (`apply` incomplete), and a row that kept its id (`length:planes:1-3`) refused its answer for naming the old
   datum ("choose 60 ±0.3 from face 1 or none"). A saved answer whose row is gone now follows the one offered row that
   measures the same feature or far plane along the same line, from the new reference (matched by faces; a reference
-  plane grown by a coplanar face, `17` to `5.17`, is the same plane), and is written in that row's terms; the question
-  names it (`follows`). An approval that names the old reference on an unchanged id is re-expressed. An answer more than
-  one row could take, or one row could take from more than one answer, is not guessed: the rows stay open and the old
-  answer is reported with why. The same holds in an edit list that moves the datum and approves the table's row.
+  plane grown by a coplanar face, `17` to `5.17`, is the same plane), and is written in that row's terms. The engine
+  re-keys it: `review` reviews it under the new id and reports the move (`followed`), a file's stored answers are resumed
+  under the new id (`resume.followed`), and `useSpecifyHost`'s `externalAnswers` and the worker's review take the move, so
+  SpecifyReview shows the new row answered with nothing from the host. An approval that names the old reference on an
+  unchanged id is re-expressed. An answer more than one row could take, or one row could take from more than one answer,
+  is not guessed: the rows stay open and the old answer is reported with why. The same holds in an edit list that moves
+  the datum and approves the table's row.
 - **A datum moved to another face, a hole function changed to another kind, or another material is written**: on a
   file Specify wrote, a `change` of `datum.A` (or B, C) to another face, or of a tapped hole's `hole.function` to a fit,
   was taken out of the edit list as unchanged, so Save wrote nothing and said nothing; so was a `fill` of a material (any
@@ -202,6 +205,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ### WASM API
 
+- **`review` gains optional `followed: {from, to, value}[]`**, and an analysis's `resume` optional `followed: [old, new][]`
+  (as `migrated`): a general dimension's answer taken under its row's new id after its reference moved. The package's
+  `IntentReview.followed` (`PmiFollowed`) and `followedAnswers(answers, review)` apply it. No signature changes.
 - **`WriteReport` gains optional `waiting: WaitingAnswer[]`** (new `WaitingAnswer { entry, id, waits_for, message }`).
   An answer that only waits on another answer (a hole's position or frame before its datums exist, a hole's
   location before the part states a general tolerance) no longer refuses `edit`/`write`: it is skipped, stays

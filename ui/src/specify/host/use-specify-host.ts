@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { IntentReview, PmiAnswers } from '../../types/pmi.ts';
-import { statedRows, type StatedRows } from '../edits/adapter.ts';
+import { followedAnswers, statedRows, type StatedRows } from '../edits/adapter.ts';
 import type { EditOutcome } from '../../engine/save.ts';
 import type { PendingEdits } from '../edits/pending.ts';
 import type { EditList, SaveEdits } from '../edits/types.ts';
@@ -16,7 +16,8 @@ export interface UseSpecifyHost {
   /** The current file's stated rows (with the general dimensions when ``generalDimensions``), for ``forEngine(answers, stated, { keep })``: null until the table is read. */
   stated: StatedRows | null;
   /** ``SpecifyReview``'s ``externalAnswers``: the file's stated values with the host's answers over them (as the local app
-   * shows them), null until the file's feature table has been read. */
+   * shows them), null until the file's feature table has been read. A general dimension's answer the review moved to its
+   * row's new id (its reference moved) is under that id (``followedAnswers``). */
   externalAnswers: PmiAnswers | null;
   /** The engine's whole review of the file under those answers (``SpecifyHost.review``: questions and open as the screens
    * show them, the intent with its general dimensions, numbers and anchors, problems), to pass straight to
@@ -92,9 +93,10 @@ export function useSpecifyHost(options: SpecifyHostOptions): UseSpecifyHost {
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read, stated, options.client, options.acceptDefaults, answersKey]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const externalAnswers = useMemo(() => stated ? { ...stated.values, ...options.answers } : null, [stated, answersKey]);
   const externalReview = read && reviewed?.read === read ? reviewed.review : null;
+  // An answer the review moved to its row's new id (a datum moved) reads as answered there.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const externalAnswers = useMemo(() => stated ? followedAnswers({ ...stated.values, ...options.answers }, externalReview) : null, [stated, answersKey, externalReview]);
   // The 3D view's scene, rebuilt when its state (the answers, the held edits, the review's open questions) changes.
   const partPending = host.pendingEdits();
   const sceneKey = useMemo(() => options.scene && read && externalReview ? JSON.stringify(host.sceneState(read, externalReview)) : null,

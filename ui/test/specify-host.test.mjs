@@ -16,7 +16,8 @@ import { composeEditList } from '../src/specify/host/compose.ts';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { useSpecifyHost } from '../src/specify/host/use-specify-host.ts';
-import { forEngine, forScreens, statedRows } from '../src/specify/edits/adapter.ts';
+import { followedAnswers, forEngine, forScreens, statedRows } from '../src/specify/edits/adapter.ts';
+import { groupQuestions, needs, rowState } from '../src/specify/review.ts';
 import { PendingEdits } from '../src/specify/edits/pending.ts';
 
 const { modulePath, wasmPath } = requireEngine();
@@ -581,4 +582,43 @@ test('part.notes \'none\' composes to no notes: a change over stated notes, noth
   // The review takes it too (the engine's answers take the notes as a list).
   const read = bare.currentRead();
   assert.ok(await bare.review(read, read.stated), bare.getSnapshot().error ?? '');
+});
+
+// A general dimension's answer is keyed by the faces it is measured between. When datum B moves (face 1 to face 3), the
+// engine re-plans the hole's location as location:holes:3-9 and moves the answer given to location:holes:1-9 there: the
+// review reports the move, the host's answers read as answered under the new id, and Save writes the location from B.
+test('a general dimension\'s answer follows a moved datum: the review shows the new row answered and Save writes it', async () => {
+  const f = file('plate.step', plate);
+  const all = await client.acceptDefaults(f, { 'part.material': '6082-T6' });
+  assert.equal(all['location:holes:1-9'], '30 ±0.2 from B');
+  const answers = { ...all, 'datum.B': [3] };
+  for (const acceptDefaults of [false, true]) {
+    const host = await hostOn(f, { answers, acceptDefaults, generalDimensions: true });
+    const read = host.currentRead();
+    const review = await host.review(read, read.stated);
+    assert.deepEqual(review.followed, [{ from: 'location:holes:1-9', to: 'location:holes:3-9', value: '30 ±0.2 from B' }]);
+    assert.ok(!review.open.includes('location:holes:3-9'), `open: ${review.open}`);
+    // What the hook passes as externalAnswers: the new row answered, as the review lists it.
+    const shown = followedAnswers({ ...read.stated.values, ...answers }, review);
+    assert.equal(shown['location:holes:3-9'], '30 ±0.2 from B');
+    assert.equal('location:holes:1-9' in shown, false);
+    const q = review.questions.find((x) => x.id === 'location:holes:3-9');
+    assert.ok(q, 'the review asks the new row');
+    assert.equal(needs(q, shown), null);
+    const row = groupQuestions(review.questions).find((g) => g.questions.includes(q));
+    assert.equal(rowState(row, shown), 'set', 'the row reads as answered');
+    // The intent's row is the person's answer, not a suggestion.
+    const planned = review.intent.general.find((r) => r.question === 'location:holes:3-9');
+    assert.ok(planned && planned.default !== true, JSON.stringify(planned));
+  }
+  // Save composes the answers as given (the table's row for the hole, and B's new face) and the engine writes the
+  // location from B's face.
+  const host = await hostOn(f, { answers });
+  const edits = await host.compose();
+  assert.equal(edits.fill['location:holes:1-9'], '30 ±0.2 from B');
+  assert.deepEqual(edits.fill['datum.B'], [3]);
+  const saved = await host.save();
+  assert.equal(saved.written, true, saved.message);
+  const rows = rowsOf(host.currentRead().file.bytes);
+  assert.equal(rows['location:holes:3-9']?.state, 'stated');
 });

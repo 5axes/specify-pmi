@@ -83,6 +83,8 @@ export interface PmiAnalysis {
     readonly unverified?: string;
     /** 0.3.0 (D11): stored answers left out on reopening, reported once, and not stored again. */
     readonly dropped_answers?: readonly { readonly id: string; readonly value: unknown; readonly reason: string }[];
+    /** Stored general-dimension answers resumed under their row's new id, the reference they were measured from having moved: ``[old, new]``. */
+    readonly followed?: readonly (readonly [string, string])[];
   };
   /** Set when stored answers in the STEP file did not match this part and were not reused. */
   readonly resume_warning?: string;
@@ -300,11 +302,20 @@ export interface PmiLabEngine {
   close(sessionId: string): Promise<void>;
 }
 
+/** A general dimension's answer the engine moved to the row's new id (its reference moved: datum B to another face), with its value there. */
+export interface PmiFollowed {
+  readonly from: string;
+  readonly to: string;
+  readonly value: unknown;
+}
+
 export interface IntentReview {
   questions: PmiQuestion[];
   open: string[];
   intent: PmiIntent;
   problems: PmiProblem[];
+  /** The answers the review took under another id than given (``followedAnswers`` applies them). */
+  followed?: PmiFollowed[];
 }
 
 /** One distinct part of an assembly, as Specify's ``parts`` lists it: where each instance is (a 3×4

@@ -12,6 +12,7 @@ import type { IntentReview, PmiAnalysis, PmiAnswers, PmiQuestion } from '../../t
 import { describeFaces } from '../datums.ts';
 import type { CalledOut } from '../SpecifyReview.tsx';
 import { labelStated } from '../units.ts';
+export { followedAnswers } from '../../engine/followed.ts';
 
 /** A general dimension's question (one per dimension under the general tolerance): not shown as a row. */
 export const isDimensionQuestion = (id: string) => id.startsWith('length:') || id.startsWith('location:');

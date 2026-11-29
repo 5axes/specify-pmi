@@ -232,7 +232,8 @@ pub struct Question {
     pub mate: String,
     /// A general dimension re-planned from a reference that moved: the id of the saved answer
     /// to the row as it was, which this question takes, in its own terms (`location:holes:1-9`
-    /// for `location:holes:3-9` once datum B moves from face 1 to face 3).
+    /// for `location:holes:3-9` once datum B moves from face 1 to face 3). Not serialised: the
+    /// review and the resumed answers re-key the answer ([`followed_answers`]).
     pub follows: Option<String>,
 }
 
@@ -403,9 +404,6 @@ impl Question {
         }
         if !self.basis.is_empty() {
             out.insert("basis".into(), Value::from(self.basis.as_str()));
-        }
-        if let Some(follows) = &self.follows {
-            out.insert("follows".into(), Value::from(follows.as_str()));
         }
         Value::Object(out)
     }
@@ -629,6 +627,70 @@ fn planned_dimensions(
     suggestions.retain(|s| !stated.contains(s.question.id.as_str()));
     let unfollowed = general_rows::follow(ctx, &intent.general, &mut suggestions, defaults);
     (suggestions, unfollowed)
+}
+
+/// A saved general-row answer moved to the row that now measures what it measured
+/// ([`Question::follows`]): `from` its old id `to` the new one.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Followed {
+    pub from: String,
+    pub to: String,
+}
+
+/// `answers` with each general-row answer re-keyed to the row that measures what it measured
+/// once its reference moved (a datum given to another face, a reference plane grown by a
+/// coplanar face), in that row's terms: an approval is the row's own text ("30 ±0.2 from B"),
+/// a "none" stays none. An approval on an unchanged id that names the reference as it was
+/// called before ("60 ±0.3 from B" once B is elsewhere) is re-expressed too. Every other answer,
+/// and one that could not follow (reported as `unasked`), is as given, in its place. With the
+/// moves made, so a caller keeps the new ids (a host's answers, a file's stored ones).
+pub fn followed_answers(
+    analysis: &Value,
+    answers: &Map<String, Value>,
+) -> Result<(Map<String, Value>, Vec<Followed>)> {
+    if !answers.keys().any(|id| general_rows::is_id(id)) {
+        return Ok((answers.clone(), Vec::new()));
+    }
+    let ctx = Ctx::new(analysis)?;
+    let mut moved: BTreeMap<String, (String, Value)> = BTreeMap::new();
+    let mut restated: BTreeMap<String, Value> = BTreeMap::new();
+    for s in dimension_suggestions(&ctx, answers) {
+        let q = s.question;
+        let Some(default) = q.default else { continue };
+        if let Some(old) = q.follows.filter(|_| !answers.contains_key(&q.id))
+            && let Some(value) = answers.get(&old)
+        {
+            let value = if crate::feature_table::is_none_value(value) {
+                value.clone()
+            } else if general_rows::measure_text(value).is_some() {
+                default
+            } else {
+                continue;
+            };
+            moved.insert(old, (q.id, value));
+        } else if let Some(value) = answers.get(&q.id)
+            && *value != default
+            && general_rows::measure_text(value).is_some()
+            && general_rows::measure_text(value) == general_rows::measure_text(&default)
+        {
+            restated.insert(q.id, default);
+        }
+    }
+    let mut out = Map::new();
+    let mut followed = Vec::new();
+    for (id, value) in answers {
+        if let Some((to, value)) = moved.remove(id) {
+            followed.push(Followed {
+                from: id.clone(),
+                to: to.clone(),
+            });
+            out.insert(to, value);
+        } else {
+            let value = restated.remove(id).unwrap_or_else(|| value.clone());
+            out.insert(id.clone(), value);
+        }
+    }
+    Ok((out, followed))
 }
 
 /// The answer given to `q`: its own, or the saved answer it follows.

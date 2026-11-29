@@ -87,7 +87,6 @@ fn plate_answers_follow_datums_b_and_a_to_their_new_faces() {
     // The hole is now located from face 3: the row is new, the measurement the same.
     let moved = question(&analysis, &answers, "location:holes:3-9");
     assert_eq!(moved.follows.as_deref(), Some("location:holes:1-9"));
-    assert_eq!(moved.to_dict()["follows"], "location:holes:1-9");
     let qs = api::questions(&analysis, &answers).unwrap();
     let open: Vec<_> = rules::open_questions(&qs, &answers)
         .into_iter()
@@ -275,4 +274,61 @@ fn an_edit_list_moving_datum_b_writes_the_hole_location_from_it() {
         "{row:?}; report {:?}",
         output.report
     );
+}
+
+#[test]
+fn the_review_reviews_the_answer_under_its_new_id_and_reports_the_move() {
+    let analysis = analysis("plate");
+    let mut answers = accepted(&analysis);
+    answers.insert("datum.B".into(), json!([3]));
+    let review = api::review(&analysis, &answers).unwrap();
+    assert_eq!(
+        review["followed"],
+        json!([{"from": "location:holes:1-9", "to": "location:holes:3-9", "value": "30 ±0.2 from B"}])
+    );
+    assert!(
+        !review["open"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("location:holes:3-9"))
+    );
+    let (rekeyed, _) = rules::followed_answers(&analysis, &answers).unwrap();
+    assert_eq!(rekeyed["location:holes:3-9"], "30 ±0.2 from B");
+    assert_eq!(rekeyed["length:planes:1-3"], "60 ±0.3 from face 1");
+    assert!(!rekeyed.contains_key("location:holes:1-9"));
+    // Nothing moved: no `followed`.
+    let review = api::review(&analysis, &accepted(&analysis)).unwrap();
+    assert!(review.get("followed").is_none());
+}
+
+#[test]
+fn a_stored_answer_is_resumed_under_its_rows_new_id() {
+    let path = common::fixtures().join("parts/general_locations_plate.step");
+    let analysis = analysis("general_locations_plate");
+    let mut answers = accepted(&analysis);
+    answers.insert("datum.B".into(), json!([3]));
+    answers.insert("length:planes:1-21".into(), json!("none"));
+    let intent = rules::apply(&analysis, &answers).unwrap();
+    // Stored as given then: under the row's old id.
+    let (bytes, _) = common::whole_intent::write_bytes(
+        std::fs::read(&path).unwrap(),
+        &[(intent, Some(answers.clone()))],
+    )
+    .unwrap();
+    let back = api::analyse(&load_bytes("plate.step", bytes).unwrap()).unwrap();
+    let resume = &back["resume"];
+    assert_eq!(
+        resume["followed"],
+        json!([["length:planes:1-21", "length:planes:3-21"]]),
+        "{resume:#}"
+    );
+    assert_eq!(resume["answers"]["length:planes:3-21"], "none");
+    assert!(resume["answers"].get("length:planes:1-21").is_none());
+    let row = back["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "length:planes:3-21")
+        .cloned();
+    assert_eq!(row.map(|r| r["state"].clone()), Some(json!("decided_none")));
 }
