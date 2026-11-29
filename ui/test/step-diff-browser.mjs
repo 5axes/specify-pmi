@@ -9,7 +9,12 @@ import init, { diff, IntentEngine } from '../public/wasm/intent/specify_pmi_wasm
 // compared, the report and the part linked both ways, through src/specify/cad-view.ts. An upgrade
 // of the package that changes what it relies on fails here. Run `npm run fetch:wasm` first;
 // `npm run test:browser` builds the harness and runs this.
+//   STEP_DIFF_SMOKE=1  a smoke test: which engine the page fetched and the first comparison only, then
+//                      stop (CI runs it where the full file runs elsewhere). Unset, the whole file.
 const check = expect.configure({ timeout: 90000 });
+const smoke = process.env.STEP_DIFF_SMOKE === '1';
+const timer = `step-diff-browser ${smoke ? 'smoke' : 'full'}${process.env.WASM_URL ? ' (wasmUrl)' : ''}`;
+console.time(timer);
 const base = process.env.BASE_URL ?? 'http://127.0.0.1:4291';
 // With WASM_URL, the page passes it as wasmUrl: the engine the host serves itself (public/wasm/intent),
 // not the dependency's, which the host's bundler builds in.
@@ -45,6 +50,14 @@ try {
   else assert.ok(fetched.length === 1 && !fetched[0].startsWith('/wasm/intent/'), `the engine is the dependency's, built in by the host (${fetched})`);
   // The tree is the report: a node per line, named by its feature.
   for (const name of ['4× R1 fillets', '2× Ø10 × 11 through holes', '4× freeform surfaces', 'Unchanged']) await check(page.locator('.diff-stage .tv-node-label', { hasText: new RegExp(`^${name}`) }).first()).toBeVisible();
+  if (smoke) {
+    assert.deepEqual(problems, []);
+    console.log(`<StepDiff> smoke: compared on the expected engine (${fetched}).`);
+    console.timeEnd(timer);
+    await browser.close();
+    server?.kill();
+    process.exit(0);
+  }
 
   const canvas = page.locator('.diff-stage canvas').first();
   // Where the part shows a colour, near enough, right of the viewer's tree (and without the
@@ -551,6 +564,7 @@ try {
   assert.deepEqual((await held()).others, []);
   await hosted.close();
   assert.deepEqual(problems, []);
+  console.timeEnd(timer);
   console.log('<StepDiff> on three-cad-viewer: compared, linked both ways, every Before shown, PMI changes listed as the engine reports them and drawn by change from the scenes the diff compared (one diff, no scene read again; a removed callout ghosted, the old callout of a changed one beside it, by its old id too), a thread the new file no longer states reported removed once, a row turning to its callout and a callout finding its row, an assembly listed and its parts opened, onPart and onEvent heard; on a host\'s view, callouts handed over to draw and clicked back, an assembly coloured and opened.');
 } finally {
   await browser.close();

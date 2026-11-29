@@ -271,7 +271,8 @@ and `sceneSemantic` (SpecifyReview's props of those names, also in `reviewProps`
 edits change (the last one stays while the next is built; `null` until the review is made). The scene shows the host's
 answers and held edits, Specify's defaults for the questions left open as "Suggested by Specify" (numbered by nothing:
 every number drawn is one Save writes), and what the file states as the file draws it; a held change to a stated row is
-drawn from the file and marked unsaved by the review, its new value shown in the bar. Without `scene` the host passes its
+drawn as Save will write it (the file's ⌀0.2 changed to ⌀0.17 draws ⌀0.17, not ⌀0.2), its new requirement planned (status
+`gap`) and so in the unsaved colour with the colour key, and after Save the file's, stated. Without `scene` the host passes its
 own `drawn`. A host that is not React calls `SpecifyHost.drawnScene(read, review)` (and `sceneState(read, review)`).
 
 Options: `saveVia(edits, file)` sends the edits (a list, or a list per part when `several`) through the host's own

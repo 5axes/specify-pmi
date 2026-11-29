@@ -22,7 +22,8 @@ export const NO_SEMANTIC: ReadonlyMap<string, SceneSemanticLabel> = new Map();
  * length/location defaults out of stacking so before-Save and after-Save layouts match. The
  * defaults shown are suggestions Save does not write (`suggested`): the engine numbers none of
  * them, so every number shown is the one Save writes. ``answers``: the engine's (``forEngine``);
- * ``questions``: the review's, as the screens show them; ``pending``: the part's held edits. */
+ * ``questions``: the review's, as the screens show them; ``pending``: the part's held edits, a change of a
+ * stated row among them: the engine draws its new value in place of the file's, as planned (``gap``). */
 export function sceneStateFor(
   answers: PmiAnswers,
   questions: readonly PmiQuestion[],
@@ -34,7 +35,12 @@ export function sceneStateFor(
   const given: Record<string, unknown> = { ...answers };
   if (pending) {
     for (const edit of pending.values()) {
-      if (statedIds.has(edit.id)) continue;
+      // A change of a stated row is drawn as Save writes it, its new requirement unsaved (the engine's `gap`); the rest of a stated
+      // row's edits (a removal) are the review's to show.
+      if (statedIds.has(edit.id)) {
+        if (edit.kind === 'change') given[edit.id] = edit.value;
+        continue;
+      }
       if (edit.kind === 'fill') given[edit.id] = edit.value;
       else if (edit.kind === 'none') given[edit.id] = 'none';
       else if (edit.kind === 'clear') delete given[edit.id];

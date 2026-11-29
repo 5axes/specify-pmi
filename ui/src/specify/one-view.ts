@@ -262,7 +262,9 @@ export function oneViewFile(
   // with a review row (or with an existing link). Keep every independently selectable callout.
   const rank = (id: string) => (rowsById.has(rowOf(id) ?? '') ? 2 : review[id]?.existing !== undefined ? 1 : 0);
   entries.sort(([a], [b]) => rank(b) - rank(a));
-  const removedInk = new Set(entries.flatMap(([id, graphics]) => (hidden(rowOf(id))
+  // The engine draws a held change's new value as planned (`gap`): that is the change's ink, never hidden.
+  const replacedBy = (id: string) => cleaned.links[id]?.status !== 'gap' && hidden(rowOf(id));
+  const removedInk = new Set(entries.flatMap(([id, graphics]) => (replacedBy(id)
     ? graphics.flatMap((g) => (g.id ? [g.id] : [])) : [])));
   const items: Record<string, readonly DrawnGraphic[]> = {};
   const links: Record<string, DrawnLink> = {};
@@ -270,7 +272,7 @@ export function oneViewFile(
   const add = (id: string, graphics: readonly DrawnGraphic[]) => {
     const link = cleaned.links[id];
     const rowId = rowOf(id);
-    if (hidden(rowId)) return;
+    if (replacedBy(id)) return;
     const row = rowId ? rowsById.get(rowId) : undefined;
     const question = row?.id ?? (rowId && isOwnQuestion(rowId) ? rowId : `drawing:${id}`);
     const shown = graphics.filter((g) => {

@@ -100,7 +100,8 @@ export interface Presentation {
 
 /**
  * A scene item's status (ADR P11, D3): the feature table's state of the requirement it belongs
- * to. The file states it, it is planned for an open gap (a preview), or it was decided none.
+ * to. The file states it, it is planned (a preview: for an open gap, or a held change of what the file states, drawn as Save
+ * will write it), or it was decided none.
  * Who wrote an item is never shown.
  */
 export type DrawnStatus = 'stated' | 'gap' | 'decided_none';

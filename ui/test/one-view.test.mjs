@@ -407,6 +407,12 @@ test('spindle_pmi_after: strips file General notes via withoutNotesBlock, links 
     const pending = new Map([['hole.function:holes:14', { kind: 'change', id: 'hole.function:holes:14', value: 'fit:H7', text: 'H7' }]]);
     const replaced = oneViewFile(drawn, analysis, rows, pending);
     assert.equal([...replaced.labels.values()].some((l) => l.question === 'hole.function:holes:14'), false);
+    // The change's own ink, which the engine draws as planned (`gap`), stands, marked unsaved (the review's colour key follows).
+    const bore = [...file.labels.values()].find((l) => l.question === 'hole.function:holes:14').sceneItem;
+    const planned = { ...drawn, links: { ...drawn.links, [bore]: { ...drawn.links[bore], status: 'gap' } } };
+    const changed = oneViewFile(planned, analysis, rows, pending);
+    assert.ok(changed.labels.has(bore), 'the change is drawn');
+    assert.ok(scenePendingState(changed, pending).unsavedItems.has(bore), 'and marked unsaved');
     const { unsavedItems } = scenePendingState(file, new Map([['datum.A', { kind: 'fill', id: 'datum.A', value: [0] }]]));
     assert.ok(unsavedItems.size > 0, 'scenePendingState flags pending scene items for unsaved ink and diagram key');
   } finally {

@@ -519,7 +519,7 @@ test('a removal or clear the file already shows done is dropped from the list Sa
 });
 
 // The 3D view's PMI the hook builds (`scene`): the code the local app draws it with (host/scene.ts), on the engine's exact scene.
-test('the drawn scene: an answer shows its value, an unanswered default is drawn as suggested, a held change marks the file\'s callout', async () => {
+test('the drawn scene: an answer shows its value, an unanswered default is drawn as suggested, a held change draws its new value', async () => {
   const fill = { 'datum.A': [2], 'datum.B': [1], 'datum.C': [0], 'hole.function:holes:12': 'tapped:M5', 'hole.position:holes:12': '0.1' };
   const saved = await client.edit(file('plate.step', plate), { edits: { fill } });
   const f = file('stated.step', saved.bytes);
@@ -548,11 +548,11 @@ test('the drawn scene: an answer shows its value, an unanswered default is drawn
   assert.ok(!answered.items(grid).some((i) => /⌀0\.6/.test(i.text)));
   assert.equal(answered.state.suggested.includes(grid), false);
   assert.ok(answered.state.suggested.includes(gridFit) && answered.items(gridFit).length > 0, 'the unanswered fit is still suggested');
-  // A held change to a stated row: the file's callout is drawn from the file (the engine draws what the file states), linked to its
-  // row, which the review marks unsaved; the change's value is the bar's.
+  // A held change to a stated row: its new value is drawn, planned (unsaved), in place of the file's.
   const changed = await drawnOf({}, ['hole.position:holes:12', '0.2']);
   assert.equal(changed.host.pendingEdits().get('hole.position:holes:12')?.kind, 'change');
-  assert.ok(changed.items('hole.position:holes:12').some((i) => /⌀0\.1/.test(i.text) && i.status === 'stated'));
+  assert.ok(changed.items('hole.position:holes:12').some((i) => /⌀0\.2/.test(i.text) && i.status === 'gap'));
+  assert.ok(!changed.items('hole.position:holes:12').some((i) => /⌀0\.1/.test(i.text)));
   // The hook returns no drawn view without `scene`; with it, the props carry the slot until the scene is built (after render).
   let seen;
   const Probe = ({ scene }) => { seen = useSpecifyHost({ client, file: f, read: plain.read, answers: {}, scene }); return null; };
@@ -563,6 +563,40 @@ test('the drawn scene: an answer shows its value, an unanswered default is drawn
   assert.equal(seen.drawn, null, 'built after render, once the review is made');
   assert.equal(seen.reviewProps.drawn, null);
   assert.ok(seen.reviewProps.sceneSemantic instanceof Map);
+});
+
+// Paul, 2026-11-29: a requirement the file states, changed and not saved, is drawn as the change (⌀0.17), marked unsaved, not the
+// file's ⌀0.2; after Save it is the file's ⌀0.17, unmarked. The review's colour key follows the unsaved items (one-view).
+test('the drawn scene: a held change of a stated tolerance draws the new value unsaved; after Save it is stated', async () => {
+  const position = 'hole.position:holes:12';
+  const fill = { 'datum.A': [2], 'datum.B': [1], 'datum.C': [0], 'hole.function:holes:12': 'tapped:M5', [position]: '0.2' };
+  const written = await client.edit(file('plate.step', plate), { edits: { fill } });
+  const host = await hostOn(file('stated.step', written.bytes));
+  const drawnNow = async () => {
+    const read = host.currentRead();
+    const review = await host.review(read, read.stated);
+    const { drawn } = await host.drawnScene(read, review);
+    return { read, review, items: Object.entries(drawn.links).filter(([, l]) => l.question === position)
+      .map(([item, l]) => ({ status: l.status, number: l.number, text: (drawn.presentation.items[item] ?? []).flatMap((g) => g.text).join(' ') })) };
+  };
+  const before = await drawnNow();
+  const frame = (items) => items.filter((i) => /⌀0\.\d/.test(i.text));
+  assert.deepEqual(frame(before.items).map((i) => [i.status, /⌀0\.2\b/.test(i.text)]), [['stated', true]], JSON.stringify(before.items));
+  host.answered(0, position, '0.17', { read: before.read, review: before.review });
+  assert.equal(host.pendingEdits().get(position)?.kind, 'change');
+  const held = await drawnNow();
+  const shown = frame(held.items);
+  assert.equal(shown.length, 1, JSON.stringify(held.items));
+  assert.match(shown[0].text, /⌀0\.17/);
+  assert.equal(shown[0].status, 'gap', 'planned: unsaved');
+  assert.equal(shown[0].number, frame(before.items)[0].number, 'the number Save keeps for it');
+  const done = await host.save();
+  assert.equal(done.written, true, done.message);
+  assert.equal(host.pendingEdits().size, 0);
+  const after = frame((await drawnNow()).items);
+  assert.equal(after.length, 1, JSON.stringify(after));
+  assert.match(after[0].text, /⌀0\.17/);
+  assert.equal(after[0].status, 'stated');
 });
 
 // A "None needed" kept as 'none' for the part's notes (the old answer shape) is no notes: over a file stating notes, the change

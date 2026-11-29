@@ -229,7 +229,18 @@ jobs:
       - &playwright_install
         run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: npm run test:browser
+      # `npm run test:browser` without its full harness runs of step-diff-browser.mjs: the
+      # ui-package (pinned) leg runs that file in full against the packed tarball. Here, a smoke
+      # test that the host's own engine (wasmUrl) is the one fetched, and specify-browser.mjs.
+      - run: npx vite build --config vite.harness.config.ts
+        working-directory: ui
+      - name: StepDiff on the host's engine (smoke; unset STEP_DIFF_SMOKE for the full file)
+        env:
+          STEP_DIFF_SMOKE: '1'
+          WASM_URL: /wasm/intent/specify_pmi_wasm.js
+        run: node test/step-diff-browser.mjs
+        working-directory: ui
+      - run: node test/specify-browser.mjs
         working-directory: ui
 
   ui-package:
@@ -300,7 +311,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [app-browser, app-agent]
+        # app-browser's sessions in two halves, in parallel (APP_BROWSER_HALF; unset runs all).
+        include:
+          - { suite: app-browser, half: '1' }
+          - { suite: app-browser, half: '2' }
+          - { suite: app-agent }
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -322,6 +337,7 @@ jobs:
           SPECIFY_PMI: ${{ github.workspace }}/target/release/specify-pmi
           SPECIFY_APP_BUILT_IN: '1'
           APP_SUITE: ${{ matrix.suite }}
+          APP_BROWSER_HALF: ${{ matrix.half }}
         run: node "test/$APP_SUITE.mjs"
 
   # The one required check: passes when every job above passed or was skipped by the path
