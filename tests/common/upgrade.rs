@@ -16,7 +16,18 @@ pub const FTC10: &[(&str, &str)] = &[
     ),
 ];
 
+/// quiddity 0.7.0 far_steps: a counterbored/spotfaced hole gains its far step faces.
+const FAR_STEPS: &[(&str, &str)] = &[
+    (
+        "holes:130.131.133.654",
+        "holes:122.124.127.128.130.131.133.654",
+    ),
+    ("holes:153.156.241.243", "holes:153.156.238.239.241.243"),
+];
+
 pub const CTC02: &[(&str, &str)] = &[
+    FAR_STEPS[0],
+    FAR_STEPS[1],
     (
         "hole_patterns.linear:13.14.17.18.21.22.25.26.29.30",
         "hole_patterns.linear:13.14.15.16.17.18.19.20.21.22.23.24.25.26.27.28.29.30.31.32",
@@ -105,6 +116,35 @@ pub fn check(loaded: &LoadedPart, base: &Value, analysis: &Value, mapping: &[(&s
                     .iter()
                     .all(|&f| matches!(loaded.part.faces[f].surface, Surface::Cylinder { .. }))
             );
+        } else if FAR_STEPS.iter().any(|(o, _)| *o == old["id"]) {
+            // quiddity 0.7.0 far_steps: the extra faces are the counterbore's far step
+            // cylinders, coaxial with a bore cylinder the hole already had.
+            let axis = |f: usize| match &loaded.part.faces[f].surface {
+                Surface::Cylinder { frame, .. } => Some((frame.origin, frame.z)),
+                _ => None,
+            };
+            for &f in &extra {
+                let (o, z) = axis(f).expect("far step face is a cylinder");
+                assert!(
+                    before.iter().filter_map(|&g| axis(g)).any(|(bo, bz)| {
+                        let d = [o[0] - bo[0], o[1] - bo[1], o[2] - bo[2]];
+                        let c = [
+                            d[1] * bz[2] - d[2] * bz[1],
+                            d[2] * bz[0] - d[0] * bz[2],
+                            d[0] * bz[1] - d[1] * bz[0],
+                        ];
+                        let k = [
+                            z[1] * bz[2] - z[2] * bz[1],
+                            z[2] * bz[0] - z[0] * bz[2],
+                            z[0] * bz[1] - z[1] * bz[0],
+                        ];
+                        c.iter().chain(&k).all(|v| v.abs() < 1e-6)
+                    }),
+                    "{} -> {}: face {f} is not coaxial with the old bore",
+                    old["id"],
+                    new["id"]
+                );
+            }
         } else {
             assert!(
                 extra.iter().all(

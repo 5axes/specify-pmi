@@ -849,7 +849,8 @@ fn real_alpha6_ctc02_answers_exercise_changed_ids_and_explicit_refusals() {
     let resolved = carried(&base["answers"], &analysis);
     assert_eq!(resolved.len(), 32);
     let (_, reopened) = p11_resumed(&resolved, &analysis, &warnings);
-    // #100 adds the same holes' tip cones: 13 exact answer moves, two #82 refusals remain.
+    // #100 tip cones and quiddity 0.7.0 far_steps (two holes): 15 exact answer moves, two #82
+    // refusals remain.
     common::upgrade::check(&loaded, &base, &analysis, common::upgrade::CTC02);
     assert_eq!(resumed["unresolved"].as_array().unwrap().len(), 2);
     assert_eq!(warnings.len(), reopened.len() + 2, "{warnings:?}");
