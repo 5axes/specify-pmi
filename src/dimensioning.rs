@@ -199,6 +199,9 @@ fn direction(input: &Input, from: &Support, to: &Support) -> shared::Point {
     principal(from)
         .or_else(|| inclined(from))
         .or_else(|| inclined(to))
+        // GUESS, to go: with no plane at either end (hole to hole), the principal axis of the
+        // larger offset. quiddity is adding the stated location's direction (no snapping);
+        // switch to it when it lands.
         .unwrap_or_else(|| {
             shared::axis_direction(
                 (0..3)
