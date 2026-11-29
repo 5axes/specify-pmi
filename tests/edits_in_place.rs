@@ -2319,3 +2319,21 @@ fn filling_an_unowned_hole_location_preserves_imported_pmi() {
         assert_eq!(new.get(entity), Some(original), "imported PMI #{entity}");
     }
 }
+
+/// A change to the value a stated row already says, in the answer's own form (a hole's function as
+/// `tapped:M5`, a position as its magnitude), changes nothing, as a fill of it does: a host that
+/// re-applies the answers it stored on a file Specify wrote sends changes, and gets no write.
+#[test]
+fn a_change_to_what_the_row_states_changes_nothing() {
+    let loaded = fixture("spindle.step");
+    let list = json!({"change": {
+        "hole.function:holes:3.5": {"to": "tapped:M5", "expect": "M5×0.8-6H ↧ 6.5"},
+        "hole.position:holes:3.5": {"to": "0.25", "expect": "⌖ ⌀0.25 A B"},
+    }});
+    let check = specify_pmi::writer::apply::check(&loaded, &list.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged.len(), 2, "{:?}", check.unchanged);
+    let same = applied(&loaded, list);
+    assert!(same.unchanged);
+    assert_eq!(same.bytes, *loaded.bytes);
+}
