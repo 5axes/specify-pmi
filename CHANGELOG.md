@@ -6,6 +6,16 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **General-dimension answers follow a moved datum**: a `location:holes:…` or `length:planes:…` answer is keyed by the
+  faces it is measured between, so moving datum B from face 1 to face 3 re-planned `location:holes:1-9` as
+  `location:holes:3-9`: the old answer was reported "not asked of this part given the other answers" and the new row
+  left open (`apply` incomplete), and a row that kept its id (`length:planes:1-3`) refused its answer for naming the old
+  datum ("choose 60 ±0.3 from face 1 or none"). A saved answer whose row is gone now follows the one offered row that
+  measures the same feature or far plane along the same line, from the new reference (matched by faces; a reference
+  plane grown by a coplanar face, `17` to `5.17`, is the same plane), and is written in that row's terms; the question
+  names it (`follows`). An approval that names the old reference on an unchanged id is re-expressed. An answer more than
+  one row could take, or one row could take from more than one answer, is not guessed: the rows stay open and the old
+  answer is reported with why. The same holds in an edit list that moves the datum and approves the table's row.
 - **A datum moved to another face, a hole function changed to another kind, or another material is written**: on a
   file Specify wrote, a `change` of `datum.A` (or B, C) to another face, or of a tapped hole's `hole.function` to a fit,
   was taken out of the edit list as unchanged, so Save wrote nothing and said nothing; so was a `fill` of a material (any

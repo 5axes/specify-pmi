@@ -156,7 +156,9 @@ Questions use `to_presented_dict()` with `diameter` and `depth` added when prese
 holes position"), with no question mark or input hint; show `prompt` where the question is
 asked. A question
 with a default has `source` beside `basis`, the rule behind the default
-([rule-sources.md](rule-sources.md#rule-ids)). `open`
+([rule-sources.md](rule-sources.md#rule-ids)). A general dimension re-planned from a datum
+that moved has `follows`: the id of the saved answer to the row as it was, which it takes (the
+answer stays under that id; the question is not in `open`). `open`
 is the list of ids returned by `rules::open_questions`. `intent` is `api::preview(...).to_dict()`;
 `sources` maps the ID of each answer that is its question's default to that default's source;
 `problems` comes from `problems::problems`. Native front ends can use `api::review` directly.

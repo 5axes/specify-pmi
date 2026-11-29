@@ -1324,10 +1324,20 @@ pub(crate) fn planned_intent(
         }
     }
     let mut intent = crate::rules::preview(&analysis_clean, &answers).map_err(|e| e.to_string())?;
+    let questions = crate::rules::questions(&analysis_clean, &answers).unwrap_or_default();
+    // A general row re-planned from a datum moved in the same list takes the approval given
+    // to it as the table offered it (`location:holes:1-9` once B moves to face 3).
+    let follows: BTreeMap<&str, &String> = questions
+        .iter()
+        .filter_map(|q| {
+            let (old, _) = given.get_key_value(q.follows.as_deref()?)?;
+            Some((q.id.as_str(), old))
+        })
+        .collect();
     let addressed = |item: &Map<String, Json>| {
         item.get("question")
             .and_then(Json::as_str)
-            .is_some_and(|q| given.contains_key(q))
+            .is_some_and(|q| given.contains_key(q) || follows.contains_key(q))
     };
     intent.requirements.retain(addressed);
     intent
@@ -1352,7 +1362,6 @@ pub(crate) fn planned_intent(
         .collect();
     // A hole's location left "general" is that location's answer: it approves the location
     // dimensions the hole owns, written under the general tolerance, and writes no ± of its own.
-    let questions = crate::rules::questions(&analysis_clean, &answers).unwrap_or_default();
     let location_owners = crate::rules::general_rows::Owners::new(&questions);
     let dimension_owners = |r: &Map<String, Json>| -> Option<Vec<&String>> {
         if r.get("kind").and_then(Json::as_str) == Some("location") {
@@ -1405,6 +1414,13 @@ pub(crate) fn planned_intent(
     };
     let mut general_approvals = BTreeSet::new();
     intent.general.retain_mut(|r| {
+        if let Some(&old) = r
+            .get("question")
+            .and_then(Json::as_str)
+            .and_then(|q| follows.get(q))
+        {
+            general_approvals.insert(old.clone());
+        }
         let owners = dimension_owners(r).unwrap_or_default();
         if !addressed(r) {
             let Some(id) = owners.first() else {
