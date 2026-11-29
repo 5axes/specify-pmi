@@ -477,7 +477,7 @@ pub(crate) fn hole_questions(
     }
     // Located by ± dimensions: how closely, from the selected datum planes.
     if let Some(planes) = planes
-        && !locations::references(planes, &hole.vector("axis")?, &ctx.faces)?.is_empty()
+        && locatable(planes, &bores_of(hole, ctx)?, &ctx.faces)?
     {
         out.push(Question {
             default: Some(Value::from(locations::TOLERANCES[0])),
@@ -753,4 +753,43 @@ pub(crate) fn hole_requirements(
         req.insert("clearance_for".into(), Value::from(spec));
     }
     Ok(vec![req])
+}
+
+/// Whether some plane of `planes` (each one or more coplanar faces) locates the hole with bore
+/// faces `bores`: haecceity measures the hole's axis from it (`measure::between_values`; on the
+/// plane is a location too). A face's exact plane and axis are the analysis's; an older
+/// analysis without them gives its recorded normal and centroid, or axis, instead.
+fn locatable(planes: &[Vec<i64>], bores: &[i64], faces: &super::records::Faces) -> Result<bool> {
+    use haecceity::measure::{Axis, MeasureRefusal, Plane, between_values};
+    let plane = |f: &super::records::Face| {
+        f.plane
+            .or_else(|| Some(Plane::new(f.direction?, f.centroid?)).filter(|_| f.is_plane()))
+    };
+    let axis = |f: &super::records::Face| {
+        f.axis.or_else(|| {
+            Some(Axis::new(f.origin?, f.direction?, f.radius?)).filter(|_| f.is_cylinder())
+        })
+    };
+    // Face ids are non-negative: the analysis numbers its faces from 0.
+    let index = |id: i64| usize::try_from(id).unwrap_or(usize::MAX);
+    let to = bores
+        .iter()
+        .map(|&i| {
+            let f = faces.at(i)?;
+            Ok((index(i), plane(f), axis(f)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for reference in planes {
+        let from = reference
+            .iter()
+            .map(|&i| Ok((index(i), plane(faces.at(i)?))))
+            .collect::<Result<Vec<_>>>()?;
+        if matches!(
+            between_values(&from, &to),
+            Ok(_) | Err(MeasureRefusal::SameLevel)
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
