@@ -396,18 +396,50 @@ fn measures_same(ctx: &Ctx<'_>, old: &Measured, offered: &Suggestion) -> bool {
     };
     let from: BTreeSet<_> = face_ids(&offered.dimension, "reference").collect();
     let to: BTreeSet<_> = face_ids(&offered.dimension, "faces").collect();
+    same_measurement(ctx, old, &new, &from, &to)
+}
+
+/// Whether `new`, measured `from` one support `to` another, measures what `old` measured.
+fn same_measurement(
+    ctx: &Ctx<'_>,
+    old: &Measured,
+    new: &Measured,
+    from: &BTreeSet<i64>,
+    to: &BTreeSet<i64>,
+) -> bool {
     if old.hole != new.hole {
         return false;
     }
     if old.hole {
         new.axis == old.axis
-            && same_support(ctx, &to, &old.to)
-            && (old.axis.is_some() || parallel_planes(ctx, &from, &old.from))
+            && same_support(ctx, to, &old.to)
+            && (old.axis.is_some() || parallel_planes(ctx, from, &old.from))
     } else {
         // A length's id does not say which end was its reference.
-        (same_support(ctx, &to, &old.to) && parallel_planes(ctx, &from, &old.from))
-            || (same_support(ctx, &to, &old.from) && parallel_planes(ctx, &from, &old.to))
+        (same_support(ctx, to, &old.to) && parallel_planes(ctx, from, &old.from))
+            || (same_support(ctx, to, &old.from) && parallel_planes(ctx, from, &old.to))
     }
+}
+
+/// The row the file states that measures what `old` measured, with what the file states
+/// of it: the saved answer's question is the file's now.
+fn stated_measurement<'c>(ctx: &'c Ctx<'_>, old: &Measured) -> Option<(&'c str, String)> {
+    let rows = ctx.analysis.get("table")?.get("rows")?.as_array()?;
+    rows.iter()
+        .filter(|r| r["state"] == "stated")
+        .find_map(|r| {
+            let id = r["id"].as_str()?;
+            let new = measured(id)?;
+            // A stated length's id does not say which end it is measured from either.
+            let same = same_measurement(ctx, old, &new, &new.from, &new.to)
+                || (!new.hole && same_measurement(ctx, old, &new, &new.to, &new.from));
+            let text = match &r["value"] {
+                Value::String(text) => text.clone(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            same.then_some((id, text))
+        })
 }
 
 /// Saved answers to general rows the plan no longer has, because the reference they were
@@ -446,7 +478,7 @@ pub(super) fn follow(
         .collect();
     let mut unfollowed = Vec::new();
     let mut follows = Vec::new();
-    for ((id, _), found) in saved.iter().zip(&candidates) {
+    for ((id, old), found) in saved.iter().zip(&candidates) {
         let ids = |rows: &[usize]| {
             rows.iter()
                 .map(|&i| offered[i].question.id.as_str())
@@ -454,7 +486,26 @@ pub(super) fn follow(
                 .join(", ")
         };
         let why = match found.as_slice() {
-            [] => "is not asked: no general dimension now measures what it measured".to_string(),
+            [] => match stated_measurement(ctx, old) {
+                Some((row, text)) => {
+                    let value = answers
+                        .get(*id)
+                        .map(|v| crate::choices::short_repr(v, 6))
+                        .unwrap_or_default();
+                    let text = if text.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({text})")
+                    };
+                    format!(
+                        "is not asked: the file now states {row}{text}, so the saved {id} = \
+                         {value} no longer applies"
+                    )
+                }
+                None => {
+                    "is not asked: no general dimension now measures what it measured".to_string()
+                }
+            },
             &[i] => {
                 let rivals: Vec<&str> = saved
                     .iter()

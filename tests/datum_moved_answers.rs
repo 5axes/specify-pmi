@@ -332,3 +332,33 @@ fn a_stored_answer_is_resumed_under_its_rows_new_id() {
         .cloned();
     assert_eq!(row.map(|r| r["state"].clone()), Some(json!("decided_none")));
 }
+
+#[test]
+fn a_saved_none_the_file_now_states_is_dropped_saying_so() {
+    // On the plate, B moved to face 3: the hole's location from face 3 is written by the
+    // position scheme, so the file states location:holes:3-9, and the saved "none" for the row
+    // as it was (location:holes:1-9) answers nothing now.
+    let plate = common::fixtures().join("parts/plate.step");
+    let analysis = analysis("plate");
+    let mut answers = accepted(&analysis);
+    answers.insert("datum.B".into(), json!([3]));
+    answers.insert("location:holes:1-9".into(), json!("none"));
+    let intent = rules::apply(&analysis, &answers).unwrap();
+    let (bytes, _) = common::whole_intent::write_bytes(
+        std::fs::read(&plate).unwrap(),
+        &[(intent, Some(answers.clone()))],
+    )
+    .unwrap();
+    let back = api::analyse(&load_bytes("plate.step", bytes).unwrap()).unwrap();
+    let dropped = back["resume"]["dropped_answers"].as_array().unwrap();
+    let entry = dropped
+        .iter()
+        .find(|d| d["id"] == "location:holes:1-9")
+        .unwrap_or_else(|| panic!("{dropped:#?}"));
+    let reason = entry["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("its question is not asked: the file now states location:holes:3-9 (")
+            && reason.ends_with("so the saved location:holes:1-9 = 'none' no longer applies"),
+        "{reason}"
+    );
+}
