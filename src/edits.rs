@@ -839,10 +839,9 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
             Some(KindState::Gap {
                 suggestion: Some(_),
             }) => {}
-            Some(KindState::Gap { suggestion: None }) => failures.push(failure(
-                entry,
-                format!("Specify has no suggestion for {id}; give a value with fill"),
-            )),
+            // Nothing to write yet, not a reason to refuse the list (rule C): the write
+            // reports it under `not_written` and the question stays open.
+            Some(KindState::Gap { suggestion: None }) => {}
             Some(KindState::Stated { value }) => failures.push(failure(
                 entry,
                 format!(
