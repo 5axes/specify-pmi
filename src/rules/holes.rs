@@ -762,12 +762,15 @@ pub(crate) fn hole_requirements(
 fn locatable(planes: &[Vec<i64>], bores: &[i64], faces: &super::records::Faces) -> Result<bool> {
     use haecceity::measure::{Axis, MeasureRefusal, Plane, between_values};
     let plane = |f: &super::records::Face| {
-        f.plane
-            .or_else(|| Some(Plane::new(f.direction?, f.centroid?)).filter(|_| f.is_plane()))
+        f.plane.or_else(|| {
+            f.is_plane()
+                .then_some(Plane::new(f.direction?, f.centroid?))
+        })
     };
     let axis = |f: &super::records::Face| {
         f.axis.or_else(|| {
-            Some(Axis::new(f.origin?, f.direction?, f.radius?)).filter(|_| f.is_cylinder())
+            f.is_cylinder()
+                .then_some(Axis::new(f.origin?, f.direction?, f.radius?))
         })
     };
     // Face ids are non-negative: the analysis numbers its faces from 0.
