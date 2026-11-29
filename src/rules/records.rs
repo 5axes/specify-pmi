@@ -618,9 +618,10 @@ impl<'a> Ctx<'a> {
             .into_iter()
             .flatten()
             .find(|h| {
-                h["support"]["faces"]
-                    .as_array()
-                    .is_some_and(|s| s.iter().any(|f| f.as_i64().is_some_and(|f| faces.contains(&f))))
+                h["support"]["faces"].as_array().is_some_and(|s| {
+                    s.iter()
+                        .any(|f| f.as_i64().is_some_and(|f| faces.contains(&f)))
+                })
             })
             .and_then(|h| h.get("depth"))
             .and_then(Value::as_f64);

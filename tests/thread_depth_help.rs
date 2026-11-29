@@ -491,8 +491,8 @@ fn the_requested_five_mm_syntax_and_depth_limits_are_preserved() {
 /// depth the plan states), 9.2 below its entry chamfer. Thread depths are checked against 10.
 #[test]
 fn a_thread_depth_is_checked_against_the_depth_from_the_opening_face() {
-    let loaded = specify_pmi::part::load(&common::fixtures().join("spindle-sample.step"), None)
-        .unwrap();
+    let loaded =
+        specify_pmi::part::load(&common::fixtures().join("spindle-sample.step"), None).unwrap();
     let a = api::analyse(&loaded).unwrap();
     let q = rules::questions(&a, &Map::new())
         .unwrap()
@@ -503,7 +503,9 @@ fn a_thread_depth_is_checked_against_the_depth_from_the_opening_face() {
     // M5: 0.8 pitch, so at most 10 − 3 × 0.8 = 7.6 mm of full thread.
     let typed = |text: &str| choices::interpret(&q.id, text, &q.options, q.diameter, q.depth);
     assert_eq!(typed("M5 tapped, 7 mm full thread").unwrap(), "tapped:M5@7");
-    let refused = typed("M5 tapped, 8 mm full thread").unwrap_err().to_string();
+    let refused = typed("M5 tapped, 8 mm full thread")
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("this 10 mm deep hole"), "{refused}");
     assert!(refused.contains("at most 7.6 mm"), "{refused}");
     assert_eq!(choices::full_thread_depth("7", "M5", 10.).unwrap(), 7.);
