@@ -20,6 +20,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   v0.7.0-rc.2 (`=0.7.0-rc.2`). Deleted from `src/resume.rs`: `tolerant_faces_match`,
   `axisymmetric_ambiguous`, `unchanged_correspondence_map` (with `Unchanged`), the same-version
   fingerprint gate, the 0.01 mm `CENTROID_TOLERANCE_MM` and its helpers.
+- **A datum moved to another face, a hole function changed to another kind, or another material is written**: on a
+  file Specify wrote, a `change` of `datum.A` (or B, C) to another face, or of a tapped hole's `hole.function` to a fit,
+  was taken out of the edit list as unchanged, so Save wrote nothing and said nothing; so was a `fill` of a material (any
+  part setting) other than the one the file states. The check that an answer restates the row counted the file's own
+  datums, which its plan keeps and which always match. A datum is now the same only when its faces are the file's (as a
+  set); an answer whose requirements the plan cannot write over the file's (a fit over a thread) is not the file's own;
+  a setting's fill is the same only as its text, ignoring case (`Steel` for the file's `steel`). Answers that restate the
+  file and plan nothing of their own (`general` for a stated plain size, a full thread's depth) are still unchanged.
 - **A held change of what the file states is drawn as the change, unsaved**: given an answer to a stated row other than
   the file's value (the file's hole position ⌀0.2 changed to ⌀0.17), the engine's scene (`pmiScene` with a state, and so
   the app's and `useSpecifyHost`'s `drawn`) draws the new requirement as Save writes it, applying the change in memory as
