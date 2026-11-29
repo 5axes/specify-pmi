@@ -179,7 +179,17 @@ fn identity(row: &Dimension, from: &BTreeSet<i64>, to: &BTreeSet<i64>) -> Option
     let axis = row.get("planner").and_then(|p| {
         let location = &p["required"]["kind"]["location"];
         (hole && location["from"]["plane"] == false)
-            .then(|| location["axis"].as_u64())
+            .then(|| {
+                // quiddity 0.7 states a direction; a principal one keeps its axis's id.
+                location["axis"].as_u64().or_else(|| {
+                    let d: Vec<f64> = location["direction"]
+                        .as_array()?
+                        .iter()
+                        .map(Value::as_f64)
+                        .collect::<Option<_>>()?;
+                    (0..3u64).find(|&k| d == quiddity::dimensioning::axis_direction(k as usize))
+                })
+            })
             .flatten()
     });
     Some(row_id(kind, from, to, axis))
