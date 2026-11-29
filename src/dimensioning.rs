@@ -270,7 +270,6 @@ pub(crate) fn apply(
         &group_supports,
         &mut unresolved,
     );
-    filters::drop_unknown_bottoms(&mut required, &input, &authorities, &mut unresolved);
     filters::drop_faceless_supports(&mut required);
     filters::drop_supplemental_depths(&mut required, &input, &authorities);
     intent.general.retain(|r| {

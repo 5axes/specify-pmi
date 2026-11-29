@@ -1,10 +1,10 @@
-//! Planner rows dropped after planning: curved ends and thread drilling (stay); unknown
-//! bottoms (joint list 1.1); faceless supports (1.6); depths repeated as locations, and hole
+//! Planner rows dropped after planning: curved ends and thread drilling (stay);
+//! faceless supports (joint list 1.6); depths repeated as locations, and hole
 //! floors (1.4).
 use std::collections::{BTreeMap, BTreeSet};
 
 use quiddity::dimensioning::{Input, Kind, Required};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::rules::Intent;
 
@@ -33,27 +33,6 @@ pub(super) fn drop_thread_drilling(required: &mut Vec<Required>, input: &Input, 
                 && overlaps(&ids(a, "faces"), &h.support.faces)
                 && a.get(if role == "bore.depth" { "drill_depth" } else { "drill_diameter" })
                     .and_then(Value::as_f64).is_some_and(|n| (n-r.nominal).abs()<1e-4)))))
-    });
-}
-
-pub(super) fn drop_unknown_bottoms(
-    required: &mut Vec<Required>,
-    input: &Input,
-    authorities: &BTreeMap<String, Map<String, Value>>,
-    unresolved: &mut Vec<Map<String, Value>>,
-) {
-    required.retain(|r| {
-        if !authorities.contains_key(&r.id)
-            && matches!(&r.kind, Kind::Size { role,.. } if role == "bore.depth")
-            && r.covers.iter().any(|id| input.holes.iter().any(|h|
-                &h.support.feature == id && h.bottom == quiddity::features::holes::Bottom::Unknown))
-        {
-            unresolved.push(json!({"kind":"size", "feature":r.covers.join(","),
-                "faces":[], "nominal":r.nominal,
-                "not_written_reason":format!("shared planner {}: bottom is unknown; bore extent is not an established blind drilling depth",r.id)})
-                .as_object().unwrap().clone());
-            false
-        } else { true }
     });
 }
 
