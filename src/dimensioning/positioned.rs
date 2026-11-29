@@ -33,7 +33,10 @@ pub(super) fn retain_unpositioned_targets(
         {
             continue;
         }
-        let Kind::Location { to, axis, .. } = &mut row.kind else {
+        let Some(ref axis) = row.kind.axis() else {
+            continue;
+        };
+        let Kind::Location { to, .. } = &mut row.kind else {
             continue;
         };
         if to.plane || !row.covers.iter().any(|id| positioned.contains(id.as_str())) {

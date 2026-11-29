@@ -87,7 +87,10 @@ pub(super) fn drop_supplemental_depths(
             .flat_map(|r| depth_intervals(input, authorities, r))
             .collect();
         required.retain(|r| {
-            let Kind::Location { from, to, axis } = &r.kind else {
+            let Kind::Location { from, to, .. } = &r.kind else {
+                return true;
+            };
+            let Some(ref axis) = r.kind.axis() else {
                 return true;
             };
             authorities.contains_key(&r.id)

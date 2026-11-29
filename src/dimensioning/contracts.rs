@@ -194,7 +194,7 @@ pub(super) fn answered_contracts(
                 .into_iter()
                 .map(|i| &intent.requirements[i])
                 .collect();
-            if let Kind::Location { axis, .. } = &required.kind {
+            if let Some(ref axis) = required.kind.axis() {
                 covered_locations.extend(required.covers.iter().map(|id| (id.clone(), *axis)));
             }
             let witness = witnesses
@@ -273,7 +273,7 @@ pub(super) fn drop_general_conflicts(
                 || row.get("general") == Some(&json!(true)) { return false; }
             if requested == "size" && row.get("size_kind").and_then(Value::as_str)
                 .is_some_and(|kind| kind != "diameter") { return false; }
-            if let Kind::Location { axis,.. } = &r.kind
+            if let Some(ref axis) = r.kind.axis()
                 && let Some(reference) = support(input,&ids(row,"reference"),group_supports)
                 && let Some(plane) = input.planes.iter().find(|p| p.support == reference)
                 && plane.axis != *axis { return false; }

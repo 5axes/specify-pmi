@@ -111,7 +111,7 @@ pub(super) fn specified_rows(
                         Kind::Location {
                             from,
                             to: to.clone(),
-                            axis,
+                            direction: shared::axis_direction(axis),
                         },
                         r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
                         1,
@@ -219,7 +219,7 @@ pub(super) fn retained_rows(
             Kind::Location {
                 from,
                 to: to.clone(),
-                axis,
+                direction: shared::axis_direction(axis),
             },
             r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
             1,

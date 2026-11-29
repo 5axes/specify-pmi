@@ -83,8 +83,8 @@ pub(super) fn same_span(
     let to = support(input, &ids(row, "faces"), group_supports);
     match (from, to) {
         (Some(a), Some(b)) => required.iter().any(|r| {
-            matches!(&r.kind,
-                Kind::Location { from, to, axis } if
+            matches!((&r.kind, r.kind.axis().as_ref()),
+                (Kind::Location { from, to, .. }, Some(axis)) if
                 ((a.at[*axis]-from.at[*axis]).abs()<1e-4 && (b.at[*axis]-to.at[*axis]).abs()<1e-4
                 || (a.at[*axis]-to.at[*axis]).abs()<1e-4 && (b.at[*axis]-from.at[*axis]).abs()<1e-4)
                 && (a.at[*axis]-b.at[*axis]).abs()>1e-4
@@ -119,9 +119,10 @@ pub(super) fn reference_proofs(
                 .then(|| (format!("legacy:{}/to/{}", a.feature, b.feature), axis, a, b))
         })
         .chain(required.iter().filter_map(|r| {
-            let Kind::Location { from, to, axis } = &r.kind else {
+            let Kind::Location { from, to, .. } = &r.kind else {
                 return None;
             };
+            let axis = &r.kind.axis()?;
             if !from.plane || r.reference.is_some() {
                 return None;
             }

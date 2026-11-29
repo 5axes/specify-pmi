@@ -84,8 +84,8 @@ pub(super) fn drop_plane_mismatches(
     unresolved: &mut Vec<Map<String, Value>>,
 ) {
     required.retain(|r| {
-        if matches!(&r.kind,Kind::Location {from,to,axis}
-            if plane_mismatch(input,from,*axis) || plane_mismatch(input,to,*axis)) {
+        if matches!((&r.kind, r.kind.axis()),(Kind::Location {from,to,..}, Some(axis))
+            if plane_mismatch(input,from,axis) || plane_mismatch(input,to,axis)) {
             unresolved.push(json!({"kind":"location","feature":r.covers.join(","),"faces":[],
                 "not_written_reason":format!("shared planner {}: support has no matching physical principal-plane station; retained legacy measured plane dimension",r.id)})
                 .as_object().unwrap().clone());

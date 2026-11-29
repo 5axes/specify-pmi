@@ -564,7 +564,9 @@ fn locations(
         // defining faces. Only an explicit covered plane claim makes
         // that floor a graph edge; locating an axis does not locate its floor.
         let interval = if let Some(r) = claims.get(&dimension_index) {
-            if let quiddity::dimensioning::Kind::Location { from, to, axis } = &r.kind {
+            if let (quiddity::dimensioning::Kind::Location { from, to, .. }, Some(ref axis)) =
+                (&r.kind, r.kind.axis())
+            {
                 let from_plane = input.planes.iter().find(|p| {
                     from.plane
                         && !from.faces.is_empty()

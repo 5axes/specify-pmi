@@ -46,7 +46,10 @@ pub(super) fn supports_and_groups(
     // The helper maps IDs into the feature arena; the consumer must populate
     // groups for all coincident claims in covers, including pattern origins.
     for r in required {
-        let Kind::Location { to, axis, .. } = &r.kind else {
+        let Kind::Location { to, .. } = &r.kind else {
+            continue;
+        };
+        let Some(ref axis) = r.kind.axis() else {
             continue;
         };
         if matches!(r.pattern, Some(shared::PatternRole::Pitch { .. })) {

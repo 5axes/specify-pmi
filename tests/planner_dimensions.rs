@@ -76,7 +76,7 @@ fn plate_writes_every_required_quantity_and_basics_use_the_pattern_origin() {
     isolated.steps = Default::default();
     isolated.cartesian_envelope = false;
     let mut origin = quiddity::dimensioning::plan(&isolated).0.into_iter().find(|r|
-        matches!(&r.kind,quiddity::dimensioning::Kind::Location {to,axis:1,..} if to.feature == pattern.id())).unwrap();
+        r.kind.axis() == Some(1) && matches!(&r.kind,quiddity::dimensioning::Kind::Location {to,..} if to.feature == pattern.id())).unwrap();
     origin.id = format!("answered:{}", origin.id);
     origin.tolerance = Tolerance::Basic;
     input.specified.push(origin);

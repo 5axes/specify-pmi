@@ -22,9 +22,9 @@ pub(super) fn planner(required: &Required) -> String {
         // The role is the planner's stated measurement name, e.g. bore.depth. Faces
         // already identify the feature; arena IDs, nominal values and tolerance do not.
         Kind::Size { role, .. } => format!("measure={role}"),
-        Kind::Location { axis, .. } => format!(
+        Kind::Location { .. } => format!(
             "axis={}",
-            match axis {
+            match required.kind.axis().unwrap_or(usize::MAX) {
                 0 => "x",
                 1 => "y",
                 2 => "z",
@@ -181,7 +181,7 @@ mod tests {
             r.kind = Kind::Location {
                 from: support.clone(),
                 to: support.clone(),
-                axis,
+                direction: quiddity::dimensioning::axis_direction(axis),
             };
             assert_eq!(planner(&r), text);
         }

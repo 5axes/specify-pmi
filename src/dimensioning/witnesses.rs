@@ -2,7 +2,10 @@
 use quiddity::dimensioning::{self as shared, Input, Kind, Required, Support};
 
 pub(super) fn pitch_witnesses(input: &Input, r: &Required) -> Result<Option<[Support; 2]>, String> {
-    let Kind::Location { from, to, axis } = &r.kind else {
+    let Kind::Location { from, to, .. } = &r.kind else {
+        return Ok(None);
+    };
+    let Some(ref axis) = r.kind.axis() else {
         return Ok(None);
     };
     if !matches!(r.pattern, Some(shared::PatternRole::Pitch { .. })) {
