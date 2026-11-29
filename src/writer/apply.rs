@@ -220,11 +220,13 @@ fn answers_refused(
         entries.push((edits::key("none", id), id, none_answer(table, id)));
     }
     let choices_asked = choice_questions(table, analysis);
+    let dependent = dependent_questions(list, table, analysis);
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
         if let Some(s) = suggestion {
             entries.push((edits::key("accept_suggestions", id), id, stored(id, &s)));
         }
@@ -483,6 +485,15 @@ fn dependent_questions(
     answers.extend(list.change.iter().map(|(id, c)| (id.clone(), c.to.clone())));
     for id in &list.none {
         answers.insert(id.clone(), none_answer(table, id));
+    }
+    // A choice accepted at its suggestion (how holes are located) is answered too.
+    for (id, default) in choice_questions(table, analysis) {
+        if list.accept_suggestions.contains(&id)
+            && !answers.contains_key(&id)
+            && let Some(default) = default
+        {
+            answers.insert(id, default);
+        }
     }
     let mut dependent = BTreeMap::new();
     for question in crate::rules::questions(&bare(analysis), &answers).unwrap_or_default() {
@@ -1549,11 +1560,13 @@ fn applied_pmi(
         given.insert(id.clone(), change.to.clone());
     }
     let choices_asked = choice_questions(&table, &analysis);
+    let dependent = dependent_questions(&list, &table, &analysis);
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
         if let Some(s) = suggestion {
             given.insert(id.clone(), s);
         }

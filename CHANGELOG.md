@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **An edit list can set how holes are located and accept the location rows that creates.** An
+  `accept_suggestions` entry for a row that exists only once `part.locating` is answered in the same
+  list (a hole's location, say) was silently dropped, so the hole stayed open. Such an entry is now
+  resolved against the questions the list's own answers ask.
 - **A hole's location left "general" in an edit list wrote none of its general dimensions.** Regression
   from the waiting-answers change: `hole.location:<feature> = "general"` was decided but no longer
   counted as that location's answer, so the location dimensions it owns (a hole's distances from the
