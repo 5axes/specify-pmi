@@ -272,11 +272,9 @@ pub(crate) fn apply(
         &mut unresolved,
     );
     filters::drop_faceless_supports(&mut required);
-    filters::drop_supplemental_depths(&mut required, &input, &authorities);
-    intent.general.retain(|r| {
-        !baselines::same_span(&input, &required, &group_supports, r)
-            && !filters::hole_floor(&input, r)
-    });
+    intent
+        .general
+        .retain(|r| !baselines::same_span(&input, &required, &group_supports, r));
 
     baselines::reference_proofs(&input, intent, &authorities, &mut required);
 
