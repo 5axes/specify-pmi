@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
-use specify_pmi::tolerancing::deviation;
 use specify_pmi::rules::{Intent, apply_with_defaults};
+use specify_pmi::tolerancing::deviation;
 
 fn analysis(case: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

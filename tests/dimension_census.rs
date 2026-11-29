@@ -34,7 +34,11 @@ fn path(name: &str) -> Option<PathBuf> {
                 .or_else(|| std::env::var_os("QUIDDITY_CORPUS"))?;
             Some(PathBuf::from(root).join(rel)).filter(|p| p.is_file())
         }
-        None => Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)),
+        None => Some(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(name),
+        ),
     }
 }
 
@@ -93,28 +97,30 @@ fn census(file: &Path) -> BTreeSet<String> {
             }
         }
     };
-    refused.extend(intent
-        .requirements
-        .iter()
-        .chain(&intent.general)
-        .filter(|r| !r.contains_key("not_written_reason"))
-        .filter_map(|r| {
-            let kind = r.get("kind").and_then(Value::as_str)?;
-            if !matches!(kind, "size" | "location") {
-                return None;
-            }
-            let nominal = r
-                .get("nominal")
-                .or_else(|| r.get("distance"))
-                .and_then(Value::as_f64)?;
-            Some(format!(
-                "{kind} {:?} from {:?} = {:.4} [{}]",
-                faces(r, "faces"),
-                faces(r, "reference"),
-                nominal,
-                tolerance(r)
-            ))
-        }));
+    refused.extend(
+        intent
+            .requirements
+            .iter()
+            .chain(&intent.general)
+            .filter(|r| !r.contains_key("not_written_reason"))
+            .filter_map(|r| {
+                let kind = r.get("kind").and_then(Value::as_str)?;
+                if !matches!(kind, "size" | "location") {
+                    return None;
+                }
+                let nominal = r
+                    .get("nominal")
+                    .or_else(|| r.get("distance"))
+                    .and_then(Value::as_f64)?;
+                Some(format!(
+                    "{kind} {:?} from {:?} = {:.4} [{}]",
+                    faces(r, "faces"),
+                    faces(r, "reference"),
+                    nominal,
+                    tolerance(r)
+                ))
+            }),
+    );
     refused
 }
 

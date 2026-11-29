@@ -371,9 +371,7 @@ fn analyse_with(
         analysis.insert("unmeasured_faces".into(), Value::Array(unmeasured));
     }
     let dimensioning = match crate::dimensioning::input(&loaded.part) {
-        Ok(input) => {
-            serde_json::to_value(input).map_err(|e| refused(&e))?
-        }
+        Ok(input) => serde_json::to_value(input).map_err(|e| refused(&e))?,
         Err(reason) => {
             if crate::dimensioning::is_unmeasured_frame(&reason) {
                 warnings.push(crate::dimensioning::unplanned_note(loaded));
