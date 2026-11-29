@@ -431,25 +431,37 @@ fn planned_states(
     crate::characteristics::against(&planned, before, prov, &source.doc)
 }
 
-/// A fill on a stated feature-and-kind whose value is written otherwise than the table shows
-/// it (`tapped:M2` for the file's "internal thread"): planned on its own, it changes nothing
-/// when every requirement it plans is one the file states with the same value. Such fills
-/// are taken out of the list and named as unchanged.
+/// A fill or change on a stated feature-and-kind whose value is the file's own, or is written
+/// otherwise than the table shows it (`tapped:M2` for the file's "internal thread"): planned
+/// on its own, it changes nothing when every requirement it plans is one the file states with
+/// the same value. Such entries are taken out of the list and named as unchanged, so a host
+/// that re-applies the answers it stored sends nothing the file does not already say.
 fn same_as_stated(
     loaded: &LoadedPart,
     list: &mut EditList,
     table: &FeatureTable,
     analysis: &Json,
+    fielded: &BTreeSet<String>,
 ) -> Vec<String> {
-    let stated: Vec<(String, Json)> = list
+    let shown_of = |id: &str| match edits::FileState::kind(table, id) {
+        Some(edits::KindState::Stated { value }) => Some(value),
+        _ => None,
+    };
+    let mut stated: Vec<(&'static str, String, Json)> = list
         .fill
         .iter()
-        .filter(|(id, value)| match edits::FileState::kind(table, id) {
-            Some(edits::KindState::Stated { value: shown }) => !edits::same_value(&shown, value),
-            _ => false,
-        })
-        .map(|(id, value)| (id.clone(), value.clone()))
+        .filter(|(id, value)| shown_of(id).is_some_and(|shown| !edits::same_value(&shown, value)))
+        .map(|(id, value)| ("fill", id.clone(), value.clone()))
         .collect();
+    // A change to a value (not field by field) on a stated row.
+    stated.extend(
+        list.change
+            .iter()
+            .filter(|(id, change)| {
+                !change.to.is_object() && !fielded.contains(*id) && shown_of(id).is_some()
+            })
+            .map(|(id, change)| ("change", id.clone(), change.to.clone())),
+    );
     if stated.is_empty() {
         return Vec::new();
     }
@@ -466,16 +478,63 @@ fn same_as_stated(
         .map(|(id, v)| (id.clone(), v.clone()))
         .collect();
     let mut out = Vec::new();
-    for (id, value) in stated {
-        let states = planned_states(
-            loaded, analysis, &choices, before, prov, &source, &id, &value,
-        );
-        if !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _)))) {
-            list.fill.remove(&id);
-            out.push(edits::key("fill", &id));
+    for (section, id, value) in stated {
+        let own = section == "change"
+            && shown_of(&id).is_some_and(|shown| edits::same_value(&shown, &value));
+        let same = own || approves_general_dimension(analysis, table, &id, &value) || {
+            // A change to a none or a setting is one; a datum is `own` above.
+            let changes =
+                section == "change" && (edits::is_none_answer(&value) || id.starts_with("part."));
+            let states = if changes {
+                Vec::new()
+            } else {
+                planned_states(
+                    loaded, analysis, &choices, before, prov, &source, &id, &value,
+                )
+            };
+            !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _))))
+        };
+        if same {
+            if section == "fill" {
+                list.fill.remove(&id);
+            } else {
+                list.change.remove(&id);
+            }
+            out.push(edits::key(section, &id));
         }
     }
     out
+}
+
+/// Whether `value` is the approval of a general dimension (`length:planes:…`, `location:holes:…`)
+/// the file states: the default the rules suggest for it as a measurement the file did not state
+/// (its nominal with the general tolerance), where the file states that nominal. Approving it
+/// writes nothing the file does not say; another tolerance is a change.
+fn approves_general_dimension(
+    analysis: &Json,
+    table: &FeatureTable,
+    id: &str,
+    value: &Json,
+) -> bool {
+    if !crate::rules::general_rows::is_id(id) {
+        return false;
+    }
+    let Some(stated) = table
+        .row(id)
+        .filter(|r| r.state == State::Stated)
+        .and_then(|r| r.value.as_ref())
+    else {
+        return false;
+    };
+    // As if the file stated no dimension (its general tolerance and datums kept).
+    let mut open = bare(analysis);
+    open["part"] = analysis["part"].clone();
+    let Ok(defaults) = crate::rules::with_all_defaults(&open, &Map::new()) else {
+        return false;
+    };
+    defaults.get(id) == Some(value)
+        && crate::rules::general_rows::measure_text(value)
+            .is_some_and(|nominal| nominal.split_whitespace().next() == stated.as_str())
 }
 
 /// The questions the part asks given the list's answers (and the file's stored choices) that
@@ -515,9 +574,11 @@ fn validated(
     list: &EditList,
     table: &FeatureTable,
     analysis: &Json,
+    // The rows changed field by field: their `to` is already the answer that restates them.
+    fielded: &BTreeSet<String>,
 ) -> (EditList, Outcome) {
     let mut list = edits::normalise(list, table);
-    let same = same_as_stated(loaded, &mut list, table, analysis);
+    let same = same_as_stated(loaded, &mut list, table, analysis, fielded);
     let state = WithChoices {
         table,
         dependent: dependent_questions(&list, table, analysis),
@@ -575,7 +636,7 @@ pub fn check(loaded: &LoadedPart, text: &str) -> Outcome {
         Err(why) => return Outcome::malformed(whole(why)),
     };
     let (pmi_list, bom, _) = bom_edits(&list, &analysis, &table);
-    let mut outcome = validated(loaded, &pmi_list, &table, &analysis).1;
+    let mut outcome = validated(loaded, &pmi_list, &table, &analysis, &BTreeSet::new()).1;
     outcome.failures.extend(bom.failures);
     outcome.unchanged.extend(bom.unchanged);
     outcome.entries = list.len();
@@ -619,6 +680,54 @@ pub fn apply_to(
     super::put(output, applied.bytes.clone()).map_err(|e| whole(e.to_string()))?;
     applied.report.output = output.to_path_buf();
     Ok(applied)
+}
+
+/// An edit list per part of the file `file`, applied in order of part index, each to the file
+/// the earlier parts left, and the result written to `output` once. All or nothing: any entry
+/// that cannot be applied (named with its part) writes nothing. Returns each part's result.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn apply_parts_to(
+    file: &part::File,
+    lists: &std::collections::BTreeMap<usize, EditList>,
+    output: &std::path::Path,
+) -> Result<Vec<(usize, Applied)>, Vec<Failure>> {
+    if lists.is_empty() {
+        return Err(whole("no part lists to apply"));
+    }
+    let mut bytes = std::sync::Arc::clone(file.bytes());
+    let mut current = None;
+    let (mut done, mut failures) = (Vec::new(), Vec::new());
+    for (&k, list) in lists {
+        let file = current.as_ref().unwrap_or(file);
+        let result = file
+            .load(Some(k))
+            .map_err(|e| whole(e.to_string()))
+            .and_then(|loaded| apply(&loaded, list));
+        match result {
+            Ok(applied) => {
+                if !applied.unchanged {
+                    bytes = std::sync::Arc::new(applied.bytes.clone());
+                    current = Some(
+                        part::File::of_shared(file.path(), std::sync::Arc::clone(&bytes))
+                            .map_err(|e| whole(e.to_string()))?,
+                    );
+                }
+                done.push((k, applied));
+            }
+            Err(refused) => failures.extend(refused.into_iter().map(|mut f| {
+                f.entry = format!("part {k}: {}", f.entry);
+                f
+            })),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures);
+    }
+    super::put(output, bytes.to_vec()).map_err(|e| whole(e.to_string()))?;
+    for (_, applied) in &mut done {
+        applied.report.output = output.to_path_buf();
+    }
+    Ok(done)
 }
 
 impl Applied {
@@ -1543,7 +1652,13 @@ fn applied_pmi(
     table: FeatureTable,
 ) -> Result<Applied, Vec<Failure>> {
     let (list, nominals) = field_changes(list, &table, &analysis)?;
-    let (list, outcome) = validated(loaded, &list, &table, &analysis);
+    let (list, outcome) = validated(
+        loaded,
+        &list,
+        &table,
+        &analysis,
+        &nominals.keys().cloned().collect(),
+    );
     if !outcome.failures.is_empty() {
         return Err(outcome.failures);
     }

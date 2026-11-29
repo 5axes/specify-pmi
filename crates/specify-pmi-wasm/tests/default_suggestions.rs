@@ -590,3 +590,51 @@ fn a_partial_write_is_written_and_says_what_is_open() {
         "the plate saved with every answer is complete"
     );
 }
+
+/// The editor's sequence on a file Specify wrote: the first write chose how holes are located
+/// (`part.locating`, a choice with no table row, so it is only stored); a second compose, with
+/// accept-defaults and answers that do not repeat it, takes the file's choice, not the rule's
+/// default strategy, so it answers no question the file has no row for, and changes nothing.
+#[test]
+fn accepting_defaults_over_a_written_file_keeps_the_choice_it_stores() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let bytes = std::fs::read(root.join("spindle-sample.step")).unwrap();
+    let session = Session::open("spindle-sample.step", &bytes).unwrap();
+    let first = json!({
+        "part.locating": "± dimensions",
+        "part.material": "6082-T6",
+        "datum.A": [6],
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let wrote = written(&session, &first);
+
+    let again = Session::open("spindle-sample.step", &wrote).unwrap();
+    assert_eq!(
+        stored(&again.snapshot())["part.locating"],
+        json!("± dimensions")
+    );
+    let second = json!({"part.material": "6082-T6", "datum.A": [6]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let accepted = accept_defaults(&again, &second).unwrap();
+    assert_eq!(accepted["part.locating"], json!("± dimensions"));
+    // The list is accepted (the defaults it adds are the file's own strategy's), and once
+    // written, composing the same again changes nothing.
+    let settled = written(&again, &accepted);
+    let third = Session::open("spindle-sample.step", &settled).unwrap();
+    let accepted = accept_defaults(&third, &second).unwrap();
+    let out = edit(&third, &accepted);
+    assert_eq!(out["report"]["unchanged"], json!(true), "{out}");
+    assert_eq!(out["report"]["written"], json!([]), "{out}");
+
+    // A caller's own answer still wins over the file's choice.
+    let mut other = second.clone();
+    other.insert("part.locating".into(), json!("positions"));
+    assert_eq!(
+        accept_defaults(&third, &other).unwrap()["part.locating"],
+        json!("positions")
+    );
+}
