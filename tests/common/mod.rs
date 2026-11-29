@@ -293,13 +293,36 @@ impl Case {
                 }
             }
         }
+        if name == "analysis"
+            && let Some(features) = value.get_mut("features").and_then(Value::as_array_mut)
+            && features
+                .iter()
+                .any(|f| f["family"] == "holes" && f["record"].get("bore_faces").is_none())
+            && let Some(live) = self.live_facts()
+        {
+            // Each hole's bore faces (`HoleRecord.bore_faces`): the live hole of the same id,
+            // else the one whose bore lies among the captured hole's faces.
+            let holes = live["holes"].as_array().unwrap();
+            for f in features.iter_mut().filter(|f| f["family"] == "holes") {
+                let faces = f["faces"].as_array().cloned().unwrap_or_default();
+                let found = holes.iter().find(|h| h["id"] == f["id"]).or_else(|| {
+                    holes.iter().find(|h| {
+                        let bores = h["bore_faces"].as_array().unwrap();
+                        !bores.is_empty() && bores.iter().all(|b| faces.contains(b))
+                    })
+                });
+                if let Some(h) = found {
+                    f["record"]["bore_faces"] = h["bore_faces"].clone();
+                }
+            }
+        }
         Some(value)
     }
 
     /// The facts of the case's input that the captured 0.2.x analyses predate and the rules
-    /// read, made live: quiddity's datum candidates (`datum_candidates`) and each face's exact
-    /// plane or axis (`faces`, by index). None when the input is a corpus file this run does
-    /// not have. Made once per case and process.
+    /// read, made live: quiddity's datum candidates (`datum_candidates`), each face's exact
+    /// plane or axis (`faces`, by index) and each hole's bore faces (`holes`). None when the
+    /// input is a corpus file this run does not have. Made once per case and process.
     fn live_facts(&self) -> Option<Value> {
         static MADE: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
         let made = MADE.get_or_init(Default::default);
@@ -323,7 +346,16 @@ impl Case {
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
             let faces = specify_pmi::features::describe_faces(&loaded)
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
-            Some(serde_json::json!({"datum_candidates": candidates, "faces": faces}))
+            // Each live hole's id and bore faces.
+            let holes: Vec<Value> = specify_pmi::features::recognise(&loaded)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name))
+                .into_iter()
+                .filter(|f| f.family == "holes")
+                .map(|f| serde_json::json!({"id": f.id, "bore_faces": f.record["bore_faces"]}))
+                .collect();
+            Some(
+                serde_json::json!({"datum_candidates": candidates, "faces": faces, "holes": holes}),
+            )
         });
         made.lock()
             .unwrap()

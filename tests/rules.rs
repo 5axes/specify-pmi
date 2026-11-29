@@ -209,7 +209,8 @@ fn many_holes(distinct: usize, alike: usize) -> Value {
                           "origin": location, "radius": d / 2.0}));
         features.push(json!({"id": format!("holes:{id}"), "family": "holes",
                              "record": {"diameter": d, "depth": 10.0, "bottom": "through",
-                                        "axis": [0.0, 0.0, 1.0], "location": location},
+                                        "axis": [0.0, 0.0, 1.0], "location": location,
+                                        "bore_faces": [id]},
                              "faces": [id]}));
     }
     json!({

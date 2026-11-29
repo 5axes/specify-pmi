@@ -826,7 +826,7 @@ fn every_question(
         Vec::new()
     };
     let located = |hole: &Feature<'_>| -> Result<Vec<String>> {
-        let bores = bores_of(hole, ctx)?;
+        let bores = bores_of(hole)?;
         if !by_position || (!ctx.has_table() && bores.iter().any(|i| ctx.positioned.contains(i))) {
             return Ok(Vec::new());
         }
@@ -858,7 +858,7 @@ fn every_question(
     for feature in &ctx.features {
         match feature.family {
             "holes" if !pattern_members.contains(feature.id) => {
-                if covered(&bores_of(feature, ctx)?) {
+                if covered(&bores_of(feature)?) {
                     continue;
                 }
                 holes.push((holes::Target::of(feature)?, feature, located(feature)?));
@@ -873,7 +873,7 @@ fn every_question(
                 // its "4X Ø25" to one hole.
                 let mut any_covered = false;
                 for m in &members {
-                    if covered(&bores_of(m, ctx)?) {
+                    if covered(&bores_of(m)?) {
                         any_covered = true;
                         break;
                     }
@@ -884,7 +884,7 @@ fn every_question(
                 // A member chosen as a datum leaves its set and is asked about on its own.
                 let mut rest = Vec::new();
                 for &m in &members {
-                    if datums::datum_of(&bores_of(m, ctx)?, &datums).is_some() {
+                    if datums::datum_of(&bores_of(m)?, &datums).is_some() {
                         holes.push((holes::Target::of(m)?, m, located(m)?));
                     } else {
                         rest.push(m);
@@ -904,9 +904,7 @@ fn every_question(
                 };
                 let mut positions = false;
                 for m in &rest {
-                    if !ctx.has_table()
-                        && bores_of(m, ctx)?.iter().any(|i| ctx.positioned.contains(i))
-                    {
+                    if !ctx.has_table() && bores_of(m)?.iter().any(|i| ctx.positioned.contains(i)) {
                         positions = true;
                         break;
                     }
@@ -925,7 +923,7 @@ fn every_question(
 
     let mut keys = Vec::with_capacity(holes.len());
     for (target, hole, frames) in &holes {
-        keys.push(holes::hole_key(target, hole, frames, ctx, &datums)?);
+        keys.push(holes::hole_key(target, hole, frames, &datums)?);
     }
     for group in same(&holes, &keys) {
         // same() creates groups with one item and only appends, so every group is nonempty.
@@ -2183,7 +2181,7 @@ pub(crate) fn members<'a>(
     };
     holes
         .into_iter()
-        .map(|h| Ok((h.id.to_string(), h.clone(), bores_of(h, ctx)?)))
+        .map(|h| Ok((h.id.to_string(), h.clone(), bores_of(h)?)))
         .collect()
 }
 

@@ -56,9 +56,9 @@ impl<'a> Target<'a> {
 }
 
 /// A hole's bore faces, as quiddity reports them (`HoleRecord.bore_faces`): its own cylinder
-/// faces, not its drill point, floor or counterbores. An analysis from before the field (the
-/// captured 0.2.x analyses the rules tests read) is decoded by [`legacy_bores`].
-pub(crate) fn bores_of(hole: &Feature<'_>, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
+/// faces, not its drill point, floor or counterbores. An analysis from before the field is
+/// refused: analyse the part again.
+pub(crate) fn bores_of(hole: &Feature<'_>) -> Result<Vec<i64>> {
     match hole.get("bore_faces")? {
         Some(Value::Array(items)) => items
             .iter()
@@ -72,7 +72,11 @@ pub(crate) fn bores_of(hole: &Feature<'_>, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
             })
             .collect(),
         Some(_) => invalid(format!("feature {}: 'bore_faces' is not a list", hole.id)),
-        None => legacy_bores(hole.faces()?, hole.number("diameter")?, ctx),
+        None => invalid(format!(
+            "feature {}: the record has no 'bore_faces' (an analysis from before quiddity \
+             0.7.0-rc.4): analyse the part again",
+            hole.id
+        )),
     }
 }
 
@@ -85,37 +89,9 @@ pub(crate) fn target_bores(target: &Target<'_>, ctx: &Ctx<'_>) -> Result<Vec<i64
     };
     let mut out = Vec::new();
     for id in ids {
-        out.extend(bores_of(ctx.feature(id)?, ctx)?);
+        out.extend(bores_of(ctx.feature(id)?)?);
     }
     Ok(out)
-}
-
-/// Decoder for hole records without `bore_faces`: the cylinder faces among `ids` at
-/// `diameter`; with the file's feature table, failing that, those whose diameter reads the
-/// same to six significant digits (how 0.2.x reported hole diameters).
-fn legacy_bores(ids: &[i64], diameter: f64, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
-    let mut exact = Vec::new();
-    for &i in ids {
-        let face = ctx.faces.at(i)?;
-        if face.is_cylinder() && (2.0 * face.radius.unwrap_or(0.0) - diameter).abs() < 1e-6 {
-            exact.push(i);
-        }
-    }
-    if !exact.is_empty() || !ctx.has_table() {
-        return Ok(exact);
-    }
-    let nominal = crate::pyfmt::g(diameter);
-    Ok(ids
-        .iter()
-        .copied()
-        .filter(|&id| {
-            ctx.faces.at(id).is_ok_and(|f| {
-                f.is_cylinder()
-                    && f.radius
-                        .is_some_and(|r| crate::pyfmt::g(2.0 * r) == nominal)
-            })
-        })
-        .collect())
 }
 
 /// One part of `_hole_key`: a hole's record rounded, so equal holes compare equal.
@@ -145,10 +121,9 @@ pub(crate) fn hole_key<'a>(
     target: &Target<'a>,
     hole: &Feature<'a>,
     frames: &[String],
-    ctx: &Ctx<'_>,
     datums: &Datums,
 ) -> Result<HoleKey<'a>> {
-    if datum_of(&bores_of(hole, ctx)?, datums).is_some() {
+    if datum_of(&bores_of(hole)?, datums).is_some() {
         return Ok(HoleKey::Datum(target.id));
     }
     let rounded = |key: &str| -> Result<Option<f64>> {
@@ -477,7 +452,7 @@ pub(crate) fn hole_questions(
     }
     // Located by ± dimensions: how closely, from the selected datum planes.
     if let Some(planes) = planes
-        && locatable(planes, &bores_of(hole, ctx)?, &ctx.faces)?
+        && locatable(planes, &bores_of(hole)?, &ctx.faces)?
     {
         out.push(Question {
             default: Some(Value::from(locations::TOLERANCES[0])),
