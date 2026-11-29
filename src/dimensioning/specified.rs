@@ -1,5 +1,5 @@
 //! Answered and retained rows stated to the planner as specified requirements (joint list
-//! 3.1, 3.2).
+//! 3.1, 3.2): answers win over General.
 use std::collections::{BTreeMap, BTreeSet};
 
 use quiddity::dimensioning::{self as shared, Input, Kind, Required, Support};
@@ -7,23 +7,22 @@ use serde_json::{Map, Value, json};
 
 use crate::rules::Intent;
 
-use super::contracts::generation_covered;
+use super::contracts::answered_location;
 use super::deferred::deferred;
-use super::{contract, ids, overlaps, support};
+use super::{contract, ids, location, overlaps, support};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn specified_rows(
     input: &mut Input,
     intent: &Intent,
     without_levels: &Input,
-    covered_locations: &BTreeSet<(String, usize)>,
     hole_requirements: &[Required],
     group_supports: &[Support],
     authorities: &mut BTreeMap<String, Map<String, Value>>,
 ) {
     for r in &intent.requirements {
         let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
-        if generation_covered(input, covered_locations, r)
+        // Answered hole locations are contracts (`Input::contracts`), not specified rows.
+        if answered_location(r)
             || !matches!(kind, "size" | "location")
             || deferred(without_levels, r)
         {
@@ -91,35 +90,13 @@ pub(super) fn specified_rows(
             let to = support(input, &faces, group_supports);
             let from = support(input, &ids(r, "reference"), group_supports);
             match (from, to) {
-                (Some(from), Some(to)) => {
-                    let axis = input
-                        .planes
-                        .iter()
-                        .find(|p| p.support == from)
-                        .map(|p| p.axis)
-                        .unwrap_or_else(|| {
-                            (0..3)
-                                .max_by(|&a, &b| {
-                                    (to.at[a] - from.at[a])
-                                        .abs()
-                                        .total_cmp(&(to.at[b] - from.at[b]).abs())
-                                })
-                                .unwrap_or(0)
-                        });
-                    let mut required = Required::new(
-                        format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
-                        Kind::Location {
-                            from,
-                            to: to.clone(),
-                            direction: shared::axis_direction(axis),
-                        },
-                        r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
-                        1,
-                        contract(r),
-                    );
-                    required.covers = vec![to.feature];
-                    Some(required)
-                }
+                (Some(from), Some(to)) => Some(location(
+                    input,
+                    from,
+                    to,
+                    r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+                    contract(r),
+                )),
                 _ => None,
             }
         };
@@ -206,26 +183,17 @@ pub(super) fn retained_rows(
         let (Some(from), Some(to)) = (support(input, &from, &[]), support(input, &to, &[])) else {
             continue;
         };
-        let Some(axis) = input
-            .planes
-            .iter()
-            .find(|p| p.support == from)
-            .map(|p| p.axis)
-        else {
+        if !input.planes.iter().any(|p| p.support == from) {
             continue;
-        };
-        let mut s = Required::new(
-            format!("retained:dim:{}/to/{}/{axis}", from.feature, to.feature),
-            Kind::Location {
-                from,
-                to: to.clone(),
-                direction: shared::axis_direction(axis),
-            },
+        }
+        let mut s = location(
+            input,
+            from,
+            to,
             r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
-            1,
             contract(r),
         );
-        s.covers = vec![to.feature];
+        s.id = format!("retained:{}", s.id);
         retained.insert(s.id.clone());
         input.specified.push(s);
         kept.push(r.clone());

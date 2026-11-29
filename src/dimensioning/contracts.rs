@@ -1,13 +1,18 @@
-//! Answered location contracts fed to the planner, and the rows they cover (joint list 3.1).
+//! Answered location contracts stated to the planner (joint list 3.1). Which answers are
+//! contracts, their tolerance and their datums are Specify's; the locations a contract states
+//! are quiddity's (`Input::contracts`, claims `contract:<generated id>`).
 use std::collections::{BTreeMap, BTreeSet};
 
-use quiddity::dimensioning::{self as shared, Input, Kind, Required, Support, Tolerance};
+use quiddity::dimensioning::{self as shared, Contract, Input, Kind, Required, Support, Tolerance};
 use serde_json::{Map, Value, json};
 
 use crate::rules::Intent;
 
 use super::{contract, ids, location_contract, overlaps, support};
 
+/// A rounded legacy radius comparison in the rules may leave an answered bore faceless: give it
+/// its hole's faces back by stable recognition identity, so the answer is not lost. Goes with
+/// quiddity's exact bore faces (`HoleRecord::bore_faces`, joint list 1.10).
 pub(super) fn recover_faceless(input: &Input, intent: &mut Intent) {
     for row in &mut intent.requirements {
         if !ids(row, "faces").is_empty() {
@@ -48,214 +53,165 @@ pub(super) fn recover_faceless(input: &Input, intent: &mut Intent) {
     }
 }
 
-pub(super) fn generated_location(r: &Map<String, Value>) -> bool {
+/// An answered hole location: a `hole.location` row (a contract, or an old snapshot's
+/// per-member row) or a `hole.position` row's Basic locations.
+pub(super) fn answered_location(r: &Map<String, Value>) -> bool {
     r.get("kind").and_then(Value::as_str) == Some("location")
         && r.get("question")
             .and_then(Value::as_str)
             .is_some_and(|q| q.starts_with("hole.position:") || q.starts_with("hole.location:"))
 }
 
-pub(super) fn answered_contracts(
-    input: &mut Input,
-    intent: &Intent,
-    holes: &Input,
-    authorities: &mut BTreeMap<String, Map<String, Value>>,
-) -> BTreeSet<(String, usize)> {
-    let mut covered_locations = BTreeSet::new();
-    // Index support witnesses once: corpus parts can contain hundreds of locations.
-    let mut witnesses_by_hole: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut planes_by_question: BTreeMap<String, BTreeSet<Vec<usize>>> = BTreeMap::new();
-    for (index, r) in intent.requirements.iter().enumerate().filter(|(_, r)| {
-        generated_location(r)
-            || r.get("kind").and_then(Value::as_str) == Some("position")
-                && r.get("question")
-                    .and_then(Value::as_str)
-                    .is_some_and(|q| q.starts_with("hole.position:"))
-    }) {
-        let faces = ids(r, "faces");
-        for h in input
-            .holes
-            .iter()
-            .filter(|h| overlaps(&faces, &h.support.faces))
-        {
-            witnesses_by_hole
-                .entry(h.support.feature.clone())
-                .or_default()
-                .push(index);
-        }
-        if !generated_location(r) {
-            continue;
-        }
-        planes_by_question
-            .entry(
-                r.get("question")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .into(),
-            )
-            .or_default()
-            .insert(ids(r, "reference"));
-    }
-    // Feed each answered contract to the planner before coincident-span consolidation.
-    // A General neighbour must not swallow the pattern origin needed by a position FCF.
-    let mut contracts: BTreeMap<String, (Map<String, Value>, Vec<String>)> = BTreeMap::new();
-    for h in &input.holes {
-        if let Some(index) = witnesses_by_hole
-            .get(&h.support.feature)
-            .and_then(|v| v.first())
-        {
-            // Indices above enumerate this unchanged requirement list.
-            let answer = location_contract(&intent.requirements[*index]);
-            let question = answer.get("question").and_then(Value::as_str).unwrap_or("");
-            let planes = planes_by_question
-                .get(question)
-                .cloned()
-                .unwrap_or_default();
-            let key = json!([contract(&answer), planes]).to_string();
-            contracts
-                .entry(key)
-                .or_insert_with(|| (answer.clone(), vec![]))
-                .1
-                .push(h.support.feature.clone());
-        }
-    }
-    for (answer, members) in contracts.into_values() {
-        let mut contracted = holes.clone();
-        contracted
-            .holes
-            .retain(|h| members.contains(&h.support.feature));
-        contracted
-            .patterns
-            .retain(|p| p.members.iter().all(|m| members.contains(m)));
-        let question = answer.get("question").and_then(Value::as_str).unwrap_or("");
-        let planes = planes_by_question
-            .get(question)
-            .cloned()
-            .unwrap_or_default();
-        contracted.datums.retain(|d| planes.contains(&d.faces));
-        let (mut claims, conveyed) = shared::plan(&contracted);
-        // Specified-wins needs every original coincident claim before it merges
-        // with a neighbour. Replay only the planner's coincident conveyances,
-        // never the per-member locations conveyed by a pattern's grammar.
-        let coincident: BTreeSet<_> = conveyed
-            .iter()
-            .filter(|c| c.why.starts_with("same physical span and tolerance class"))
-            .map(|c| c.id.clone())
-            .collect();
-        if !coincident.is_empty() {
-            let subsets: Vec<Vec<String>> = contracted
-                .patterns
-                .iter()
-                .map(|p| p.members.clone())
-                .chain(
-                    contracted
-                        .holes
-                        .iter()
-                        .map(|h| vec![h.support.feature.clone()]),
-                )
-                .collect();
-            for members in subsets {
-                let mut isolated = contracted.clone();
-                isolated
-                    .holes
-                    .retain(|h| members.contains(&h.support.feature));
-                isolated.patterns.retain(|p| p.members == members);
-                for r in shared::plan(&isolated).0 {
-                    if coincident.contains(&r.id) && !claims.iter().any(|c| c.id == r.id) {
-                        claims.push(r);
-                    }
-                }
-            }
-        }
-        for mut required in claims {
-            // Only what locates the answered holes is theirs: the contracted plan also
-            // states the part's envelope from the datum planes (an overall width, a curved
-            // end), which stays a general dimension, not a basic one of the position.
-            if !required.covers.iter().any(|c| members.contains(c)) {
-                continue;
-            }
-            match &required.kind {
-                Kind::Location { from, .. } => {
-                    if !matches!(required.pattern, Some(shared::PatternRole::Pitch { .. }))
-                        && !planes
-                            .iter()
-                            .any(|p| !p.is_empty() && p.iter().all(|i| from.faces.contains(i)))
-                    {
-                        continue;
-                    }
-                }
-                // A bolt circle's diameter is radial location geometry, not the
-                // member bore's size. Position intent makes it Basic as well.
-                Kind::Size { role, .. } if role == "bolt_circle.diameter" => {}
-                _ => continue,
-            }
-            let indices: BTreeSet<_> = required
-                .covers
-                .iter()
-                .filter_map(|id| witnesses_by_hole.get(id))
-                .flatten()
-                .copied()
-                .collect();
-            let witnesses: Vec<_> = indices
-                .into_iter()
-                .map(|i| &intent.requirements[i])
-                .collect();
-            if let Some(ref axis) = required.kind.axis() {
-                covered_locations.extend(required.covers.iter().map(|id| (id.clone(), *axis)));
-            }
-            let witness = witnesses
-                .iter()
-                .copied()
-                .find(|r| match &required.kind {
-                    Kind::Location { to, .. } => ids(r, "faces") == to.faces,
-                    _ => false,
-                })
-                .or_else(|| witnesses.first().copied())
-                .unwrap_or(&answer);
-            let witness = location_contract(witness);
-            required.id = format!("answered:{}", required.id);
-            required.tolerance = contract(&witness);
-            authorities.insert(required.id.clone(), witness);
-            input.specified.push(required);
-        }
-    }
-    covered_locations
+fn answered(r: &Map<String, Value>) -> bool {
+    answered_location(r)
+        || r.get("kind").and_then(Value::as_str) == Some("position")
+            && r.get("question")
+                .and_then(Value::as_str)
+                .is_some_and(|q| q.starts_with("hole.position:"))
 }
 
-pub(super) fn generation_covered(
-    input: &Input,
-    covered_locations: &BTreeSet<(String, usize)>,
-    r: &Map<String, Value>,
-) -> bool {
-    if !generated_location(r) {
-        return false;
-    }
-    if r.get("distance")
-        .and_then(Value::as_f64)
-        .is_some_and(|d| d.abs() < 1e-4)
-    {
-        return true;
-    }
-    let reference = ids(r, "reference");
-    let Some(plane) = input
-        .planes
+/// One contract and the answered rows it comes from (as location contracts, in intent order).
+pub(super) struct Answered {
+    pub contract: Contract,
+    rows: Vec<Map<String, Value>>,
+}
+
+/// The contracts the answers make. A hole belongs to the first answer that names it; answers
+/// with the same tolerance from the same datum planes make one contract.
+pub(super) fn contracts(input: &Input, intent: &Intent) -> Vec<Answered> {
+    // Plane datums only: a location measures from a datum plane, never a datum axis.
+    let planes: Vec<(String, Vec<usize>)> = intent
+        .datums
         .iter()
-        .find(|p| !reference.is_empty() && reference.iter().all(|i| p.support.faces.contains(i)))
-    else {
-        return false;
-    };
-    let faces = ids(r, "faces");
-    let members: Vec<_> = input
+        .filter_map(|d| Some((d.get("letter")?.as_str()?.to_owned(), ids(d, "faces"))))
+        .filter(|(_, faces)| {
+            !faces.is_empty()
+                && input
+                    .planes
+                    .iter()
+                    .any(|p| faces.iter().all(|f| p.support.faces.contains(f)))
+        })
+        .collect();
+    let answers: Vec<&Map<String, Value>> =
+        intent.requirements.iter().filter(|r| answered(r)).collect();
+    // The datum planes of each question: those a row names (a contract's `datums`, a
+    // position's frame), or, for an old snapshot's per-member rows, those it measures from.
+    let mut datums: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for r in &answers {
+        let question = r.get("question").and_then(Value::as_str).unwrap_or("");
+        let named: Vec<&str> = r
+            .get("datums")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut reference = ids(r, "reference");
+        reference.sort_unstable();
+        let entry = datums.entry(question).or_default();
+        for (letter, faces) in &planes {
+            let mut sorted = faces.clone();
+            sorted.sort_unstable();
+            if named.contains(&letter.as_str())
+                || (answered_location(r) && !reference.is_empty() && reference == sorted)
+            {
+                entry.insert(letter.clone());
+            }
+        }
+    }
+    let mut out: BTreeMap<String, Answered> = BTreeMap::new();
+    for h in &input.holes {
+        let Some(r) = answers
+            .iter()
+            .find(|r| overlaps(&ids(r, "faces"), &h.support.faces))
+        else {
+            continue;
+        };
+        let answer = location_contract(r);
+        let question = answer.get("question").and_then(Value::as_str).unwrap_or("");
+        let labels: Vec<String> = datums
+            .get(question)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        let tolerance = contract(&answer);
+        let entry = out
+            .entry(json!([tolerance, labels]).to_string())
+            .or_insert_with(|| Answered {
+                contract: Contract::new(vec![], tolerance, labels),
+                rows: vec![],
+            });
+        entry.contract.members.push(h.support.feature.clone());
+    }
+    for a in out.values_mut() {
+        let members: Vec<&[usize]> = input
+            .holes
+            .iter()
+            .filter(|h| a.contract.members.contains(&h.support.feature))
+            .map(|h| h.support.faces.as_slice())
+            .collect();
+        a.rows = answers
+            .iter()
+            .filter(|r| members.iter().any(|m| overlaps(&ids(r, "faces"), m)))
+            .map(|r| location_contract(r))
+            .collect();
+    }
+    out.into_values().collect()
+}
+
+/// The answered row a contract claim is written as: the row on the claim's own target when
+/// there is one (an old per-member row), else the contract's first row on its members, named
+/// for the first member it covers.
+pub(super) fn authority(
+    input: &Input,
+    contracts: &[Answered],
+    r: &Required,
+) -> Option<Map<String, Value>> {
+    let covered: Vec<&quiddity::dimensioning::Hole> = input
         .holes
         .iter()
-        .filter(|h| overlaps(&faces, &h.support.faces))
+        .filter(|h| r.covers.contains(&h.support.feature))
         .collect();
-    !members.is_empty()
-        && members
+    let a = contracts.iter().find(|a| {
+        covered
             .iter()
-            .all(|h| covered_locations.contains(&(h.support.feature.clone(), plane.axis)))
+            .any(|h| a.contract.members.contains(&h.support.feature))
+    })?;
+    let on = |row: &Map<String, Value>| {
+        covered
+            .iter()
+            .any(|h| overlaps(&ids(row, "faces"), &h.support.faces))
+    };
+    let target = match &r.kind {
+        quiddity::dimensioning::Kind::Location { to, .. } => Some(&to.faces),
+        _ => None,
+    };
+    if let Some(row) = a
+        .rows
+        .iter()
+        .find(|row| target.is_some_and(|t| &ids(row, "faces") == t))
+    {
+        return Some(row.clone());
+    }
+    let mut row = a.rows.iter().find(|row| on(row))?.clone();
+    let faces = ids(&row, "faces");
+    if let Some(first) = covered
+        .iter()
+        .find(|h| overlaps(&faces, &h.support.faces))
+        .filter(|h| h.support.faces.len() < faces.len())
+    {
+        row.insert(
+            "feature".into(),
+            json!(first.support.feature.replacen("hole:", "holes:", 1)),
+        );
+    }
+    Some(row)
 }
 
+/// Answers win over General where the planner cannot say so itself (D8 and a stated size on
+/// part of a planned group): a General diameter on an answered hole, or a General location
+/// of a hole a position or an answered location locates, is reported, not written.
 pub(super) fn drop_general_conflicts(
     required: &mut Vec<Required>,
     input: &Input,
@@ -270,7 +226,8 @@ pub(super) fn drop_general_conflicts(
             Kind::Location { to,.. } if !to.plane => "location",
             _ => return true,
         };
-        let conflict = intent.requirements.iter().any(|row| {
+        // A location contract's own lines are the planner's (`covered_by_contracts`).
+        let conflict = intent.requirements.iter().filter(|row| !answered_location(row)).any(|row| {
             let kind = row.get("kind").and_then(Value::as_str);
             let position = requested == "location" && kind == Some("position")
                 && matches!(&r.kind, Kind::Location { from, to, .. }
@@ -279,10 +236,10 @@ pub(super) fn drop_general_conflicts(
                 || row.get("general") == Some(&json!(true)) { return false; }
             if requested == "size" && row.get("size_kind").and_then(Value::as_str)
                 .is_some_and(|kind| kind != "diameter") { return false; }
-            if let Some(ref axis) = r.kind.axis()
+            if let Kind::Location { direction,.. } = &r.kind
                 && let Some(reference) = support(input,&ids(row,"reference"),group_supports)
                 && let Some(plane) = input.planes.iter().find(|p| p.support == reference)
-                && plane.axis != *axis { return false; }
+                && shared::axis_direction(plane.axis) != *direction { return false; }
             let mut faces = ids(row,"faces");
             if faces.is_empty() && let Some(feature) = row.get("feature").and_then(Value::as_str)
                 && (feature.starts_with("holes:") || feature.starts_with("hole_patterns.")) {

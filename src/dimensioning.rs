@@ -151,6 +151,7 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         .iter()
         .map(|h| &h.support)
         .chain(input.planes.iter().map(|p| &p.support))
+        .chain(input.inclined.iter().map(|p| &p.support))
         .find(|s| !faces.is_empty() && faces.iter().all(|i| s.faces.contains(i)))
         .cloned()
         .or_else(|| {
@@ -172,8 +173,83 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         })
 }
 
+/// A point's station along `direction`.
+pub(crate) fn station(at: shared::Point, direction: shared::Point) -> f64 {
+    at[0] * direction[0] + at[1] * direction[1] + at[2] * direction[2]
+}
+
+/// The direction a stated location from `from` to `to` measures along: the normal of the plane
+/// it measures from (or to, for an inclined plane), else the principal axis of the larger
+/// offset.
+fn direction(input: &Input, from: &Support, to: &Support) -> shared::Point {
+    let principal = |s: &Support| {
+        input
+            .planes
+            .iter()
+            .find(|p| p.support == *s)
+            .map(|p| shared::axis_direction(p.axis))
+    };
+    let inclined = |s: &Support| {
+        input
+            .inclined
+            .iter()
+            .find(|p| p.support == *s)
+            .map(|p| p.direction)
+    };
+    principal(from)
+        .or_else(|| inclined(from))
+        .or_else(|| inclined(to))
+        .unwrap_or_else(|| {
+            shared::axis_direction(
+                (0..3)
+                    .max_by(|&a, &b| {
+                        (to.at[a] - from.at[a])
+                            .abs()
+                            .total_cmp(&(to.at[b] - from.at[b]).abs())
+                    })
+                    .unwrap_or(0),
+            )
+        })
+}
+
+/// A stated location from `from` to `to`, named as the planner names its own
+/// (`dim:<from>/to/<to>/<axis or normal>`).
+fn location(
+    input: &Input,
+    from: Support,
+    to: Support,
+    nominal: f64,
+    tolerance: Tolerance,
+) -> Required {
+    let direction = direction(input, &from, &to);
+    let label = (0..3)
+        .find(|&k| direction == shared::axis_direction(k))
+        .map_or_else(|| "normal".to_owned(), |k| k.to_string());
+    let mut required = Required::new(
+        format!("dim:{}/to/{}/{label}", from.feature, to.feature),
+        Kind::Location {
+            from,
+            to: to.clone(),
+            direction,
+        },
+        nominal,
+        1,
+        tolerance,
+    );
+    required.covers = vec![to.feature];
+    required
+}
+
 /// Complete lowering information travels with a row, including support coordinates and the
 /// planner's count, pattern role, reference proof and covers. Arena indices never cross JSON.
+///
+/// Shape (stage 3): `required` is quiddity's [`Required`] as planned (a location's
+/// `Kind::Location { from, to, direction }`, a unit direction; older text with an integer
+/// `axis` still reads; a depth's `start`); `supports` are every support its features and groups
+/// name; `groups` its pattern, `multiple[...]` and `coincident:<id>` members; `frame` the part
+/// frame; `witnesses` the aligned real members of a projected pitch. A depth's stage and ends
+/// are not copied here: they are the planned hole's (`Input::holes[].stage/ends`, a detail's
+/// `Size::stage/ends`, a feature size's), looked up by `required`'s feature and role.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Planned {
     pub required: Required,
@@ -187,9 +263,11 @@ pub(crate) struct Planned {
 }
 
 /// Lower the shared slice-one requirements, accounting for existing carriers and
-/// reporting quantities that cannot be reconciled. Answered location *contracts*
-/// apply to the pattern's own origin and pitch; old per-member basics are generated witnesses,
-/// not independently authored dimensions. Explicit face-picked dimensions remain authorities.
+/// reporting quantities that cannot be reconciled. The answers become the planner's input:
+/// answered hole locations are location contracts (`Input::contracts`), positioned holes
+/// `Input::positioned`, and other answered or stored sizes and locations are specified
+/// requirements, which win over generated General ones (`Input::specified`). One plan is then
+/// lowered. Explicit face-picked dimensions remain authorities.
 pub(crate) fn apply(
     mut input: Input,
     intent: &mut Intent,
@@ -213,13 +291,11 @@ pub(crate) fn apply(
         .map(str::to_owned);
     input.policy.general_tolerance = general.is_some();
     input.specified.clear();
-    // A rounded legacy radius comparison may leave an answered bore faceless.
-    // Reconcile it by stable recognition identity, preserving the answered contract.
     contracts::recover_faceless(&input, intent);
     let mut authorities = BTreeMap::new();
 
-    // Ask the planner for hole grammar independently of plane consolidation so a Basic
-    // hole origin cannot first disappear into an equal General plane interval.
+    // The hole grammar alone: the group a stated size answers (its planner identity and
+    // count), and the pattern origins a stated location may name.
     let mut holes = input.clone();
     holes.steps = Default::default();
     holes.cartesian_envelope = false;
@@ -227,8 +303,11 @@ pub(crate) fn apply(
     // Resolve an already-stated pattern origin through the shared planner, including
     // origins that its all-General pass conveyed through a coincident neighbouring hole.
     let group_supports = shared::pattern_origins(&holes);
-    let covered_locations =
-        contracts::answered_contracts(&mut input, intent, &holes, &mut authorities);
+    let answered = contracts::contracts(&input, intent);
+    input.contracts = answered.iter().map(|a| a.contract.clone()).collect();
+    if feature_table {
+        input.positioned = positioned::positioned(&input, &intent.requirements);
+    }
     // A step level's shoulder (a `plane:` support the planner locates itself) does not defer
     // a row on its plane: a stated location there joins its stations for the planner (rc.3
     // conveys a planned interval a stated chain already joins, e.g. FTC-09's 0.14 in, 88 to 90).
@@ -241,7 +320,6 @@ pub(crate) fn apply(
         &mut input,
         intent,
         &without_levels,
-        &covered_locations,
         &hole_requirements,
         &group_supports,
         &mut authorities,
@@ -249,16 +327,17 @@ pub(crate) fn apply(
     let (retained, kept) = specified::retained_rows(&mut input, intent, &without_levels);
     let (mut required, _) = shared::plan(&input);
     required.retain(|r| !retained.contains(&r.id));
+    // A contract's claims are written as the answer they come from.
+    for r in &required {
+        if r.id.starts_with("contract:")
+            && let Some(row) = contracts::authority(&input, &answered, r)
+        {
+            authorities.insert(r.id.clone(), row);
+        }
+    }
     filters::drop_tangentless_ends(&mut required);
     filters::drop_thread_drilling(&mut required, &input, intent);
     let mut unresolved = Vec::new();
-    deferred::drop_shoulder_stations(&mut required, &mut unresolved);
-    deferred::drop_plane_mismatches(&mut required, &input, &mut unresolved);
-    // An answered fit/location is never replaced by a General guess when the
-    // principal-plane grammar cannot represent its support or complete group.
-    if feature_table {
-        positioned::retain_unpositioned_targets(&mut required, &input, &intent.requirements);
-    }
     contracts::drop_general_conflicts(
         &mut required,
         &input,
@@ -269,11 +348,12 @@ pub(crate) fn apply(
     let (supports, groups) = lower::supports_and_groups(&input, &required, &group_supports);
     let old = intent.requirements.clone();
     let is_authority = |r: &Map<String, Value>| authorities.values().any(|a| a == r);
+    // Answered hole locations are replaced by their contracts' claims.
     intent.requirements.retain(|r| {
         let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
         !matches!(kind, "size" | "location")
-            || deferred::deferred(&input, r)
-            || (!contracts::generation_covered(&input, &covered_locations, r) && !is_authority(r))
+            || (!contracts::answered_location(r)
+                && (deferred::deferred(&input, r) || !is_authority(r)))
     });
     let diameter_faces: BTreeSet<_> = required
         .iter()

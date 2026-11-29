@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::rules::Intent;
 
-use super::{Planned, ids};
+use super::{Planned, ids, station};
 
 pub(super) fn supports_and_groups(
     input: &Input,
@@ -46,12 +46,10 @@ pub(super) fn supports_and_groups(
     // The helper maps IDs into the feature arena; the consumer must populate
     // groups for all coincident claims in covers, including pattern origins.
     for r in required {
-        let Kind::Location { to, .. } = &r.kind else {
+        let Kind::Location { to, direction, .. } = &r.kind else {
             continue;
         };
-        let Some(ref axis) = r.kind.axis() else {
-            continue;
-        };
+        let level = |s: &Support| station(s.at, *direction);
         if matches!(r.pattern, Some(shared::PatternRole::Pitch { .. })) {
             continue;
         }
@@ -61,7 +59,7 @@ pub(super) fn supports_and_groups(
             if p.members.iter().all(|id| r.covers.contains(id))
                 && let Some(s) = group_supports.iter().find(|s| s.feature == p.id())
                 && s.body == to.body
-                && (s.at[*axis] - to.at[*axis]).abs() < 1e-4
+                && (level(s) - level(to)).abs() < 1e-4
             {
                 members.insert(p.id());
                 consumed.extend(p.members.iter().cloned());
@@ -74,7 +72,7 @@ pub(super) fn supports_and_groups(
             if r.covers.contains(&s.feature)
                 && !consumed.contains(&s.feature)
                 && s.body == to.body
-                && (s.at[*axis] - to.at[*axis]).abs() < 1e-4
+                && (level(s) - level(to)).abs() < 1e-4
             {
                 members.insert(s.feature.clone());
             }

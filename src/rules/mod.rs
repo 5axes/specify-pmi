@@ -1679,15 +1679,27 @@ fn raw_intent(
         } else if q.id.starts_with("hole.location:") {
             // A tolerance of 0 is false to Python, and makes no requirement either.
             if let Some(tolerance) = locations::parse(value)?.filter(|&t| t != 0.0) {
-                let planes = datums::planes(&datums);
+                // A location contract: the planner locates its holes from the datum planes
+                // with this ± (`crate::dimensioning`).
+                let planes: Vec<String> = datums
+                    .iter()
+                    .filter(|(_, d)| d.kind == DatumKind::Plane)
+                    .map(|(x, _)| x.to_string())
+                    .collect();
                 for (fid, _) in &parts {
-                    let members = members(ctx.feature(fid)?, ctx)?;
-                    reqs.extend(locations::dimensions(
-                        &members,
-                        &planes,
-                        &ctx.faces,
-                        Some(tolerance),
-                    )?);
+                    let bores: Vec<i64> = members(ctx.feature(fid)?, ctx)?
+                        .into_iter()
+                        .flat_map(|(_, _, bores)| bores)
+                        .collect();
+                    reqs.push(object([
+                        ("kind", Value::from("location")),
+                        ("feature", Value::from(fid.as_str())),
+                        ("faces", Value::from(bores)),
+                        ("reference", Value::Array(vec![])),
+                        ("datums", Value::from(planes.clone())),
+                        ("upper", Value::from(tolerance)),
+                        ("lower", Value::from(-tolerance)),
+                    ]));
                 }
             }
         } else if q.id.starts_with("hole.position:") && !py::is_str(Some(value), NONE) {
@@ -1709,19 +1721,8 @@ fn raw_intent(
             if ctx.table_partly_located(&q.id) {
                 continue;
             }
-            // Basic dimensions from the frame's planes say where "true position" is.
-            let mut planes = Vec::new();
-            for x in &letters {
-                if let Some(d) = one_letter(x).and_then(|x| datums.get(x))
-                    && d.kind == DatumKind::Plane
-                {
-                    planes.push(d.faces.clone());
-                }
-            }
-            for (fid, _) in &parts {
-                let members = members(ctx.feature(fid)?, ctx)?;
-                reqs.extend(locations::dimensions(&members, &planes, &ctx.faces, None)?);
-            }
+            // The position is a location contract too: the planner states Basic locations from
+            // the frame's planes, which say where "true position" is (`crate::dimensioning`).
             let tolerance = number(value)?;
             for (fid, bores) in &parts {
                 let mut req = object([
@@ -1868,6 +1869,32 @@ fn raw_intent(
         intent
             .requirements
             .retain(|r| r.get("stored") != Some(&Value::Bool(true)));
+    } else if ctx
+        .analysis
+        .get("dimensioning")
+        .is_some_and(|m| m.get("applicable") == Some(&Value::Bool(false)))
+    {
+        // Without a plan an answered hole location (a location contract) has no dimensions:
+        // say so rather than write it.
+        let (contracts, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut intent.requirements)
+            .into_iter()
+            .partition(|r| {
+                r.get("kind").and_then(Value::as_str) == Some("location")
+                    && r.get("reference")
+                        .and_then(Value::as_array)
+                        .is_some_and(Vec::is_empty)
+                    && r.get("question")
+                        .and_then(Value::as_str)
+                        .is_some_and(|q| q.starts_with("hole.location:"))
+            });
+        intent.requirements = rest;
+        intent.general.extend(contracts.into_iter().map(|mut r| {
+            r.insert(
+                "not_written_reason".into(),
+                Value::from("the hole locations are planned dimensions, and this part has no plan"),
+            );
+            r
+        }));
     }
     Ok(intent)
 }

@@ -55,31 +55,55 @@ fn plate_writes_every_required_quantity_and_basics_use_the_pattern_origin() {
     assert_eq!(quiddity::dimensioning::plan(&input).0.len(), 11);
     input.specified = rs
         .iter()
-        .filter(|r| r.id.starts_with("specified:") || r.id.starts_with("answered:"))
+        .filter(|r| r.id.starts_with("specified:"))
         .cloned()
         .collect();
-    // The pattern's answered Y origin remains an authority even when its Basic
-    // claim coincides with the M5's origin. Reconstruct that source claim using
-    // the shared planner on the isolated pattern, before final consolidation.
-    let pattern = input
-        .patterns
+    // The position answers are location contracts: their holes are located Basic from the
+    // frame's datum planes, before consolidation, so the pattern's answered Y origin remains
+    // an authority even when it coincides with the M5's origin.
+    let planes: Vec<String> = i
+        .datums
         .iter()
-        .find(|p| p.members.len() == 6)
-        .unwrap()
-        .clone();
-    let mut isolated = input.clone();
-    isolated.specified.clear();
-    isolated
-        .holes
-        .retain(|h| pattern.members.contains(&h.support.feature));
-    isolated.patterns = vec![pattern.clone()];
-    isolated.steps = Default::default();
-    isolated.cartesian_envelope = false;
-    let mut origin = quiddity::dimensioning::plan(&isolated).0.into_iter().find(|r|
-        r.kind.axis() == Some(1) && matches!(&r.kind,quiddity::dimensioning::Kind::Location {to,..} if to.feature == pattern.id())).unwrap();
-    origin.id = format!("answered:{}", origin.id);
-    origin.tolerance = Tolerance::Basic;
-    input.specified.push(origin);
+        .filter(|d| {
+            let faces: Vec<usize> = serde_json::from_value(d["faces"].clone()).unwrap();
+            input
+                .planes
+                .iter()
+                .any(|p| faces.iter().all(|f| p.support.faces.contains(f)))
+        })
+        .map(|d| d["letter"].as_str().unwrap().to_owned())
+        .collect();
+    let mut contracts: Vec<quiddity::dimensioning::Contract> = vec![];
+    for h in &input.holes {
+        let Some(r) = i.requirements.iter().find(|r| {
+            r["kind"] == "position"
+                && r["faces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| h.support.faces.contains(&(f.as_u64().unwrap() as usize)))
+        }) else {
+            continue;
+        };
+        let mut datums: Vec<String> = r["datums"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d.as_str().unwrap().to_owned())
+            .filter(|d| planes.contains(d))
+            .collect();
+        datums.sort();
+        match contracts.iter_mut().find(|c| c.datums == datums) {
+            Some(c) => c.members.push(h.support.feature.clone()),
+            None => contracts.push(quiddity::dimensioning::Contract::new(
+                vec![h.support.feature.clone()],
+                Tolerance::Basic,
+                datums,
+            )),
+        }
+    }
+    assert!(!contracts.is_empty());
+    input.contracts = contracts;
     let mut planned = quiddity::dimensioning::plan(&input).0;
     // M5's thread manufacturing attribute already states the 4.2 tapping drill.
     planned.retain(|r| r.id != "dim:hole:12/bore.diameter");
@@ -1013,4 +1037,69 @@ fn a_curved_end_location_is_asked_even_where_holes_open_on_the_end() {
     approved.insert(id.into(), q.default.unwrap());
     let asked = api::preview(&a, &approved).unwrap();
     assert!(required(&asked).iter().any(|r| r.id == end));
+}
+
+#[test]
+fn inclined_holes_are_located_along_their_normal() {
+    // CTC-03's 45-degree holes 77 and 79 (quiddity stage 3): each is located along the
+    // inclined face's normal (an id ending `/normal`, no principal axis), and written.
+    let Some(dir) = common::corpus_dir() else {
+        return;
+    };
+    let p = part::load(&dir.join("nist/nist_ctc_03_asme1_rc.stp"), None).unwrap();
+    let a = api::analyse(&p).unwrap();
+    let given = json!({"part.material": "steel", "part.locating": rules::LOCATING[1]});
+    let i = rules::apply_with_defaults(&a, given.as_object().unwrap(), true).unwrap();
+    let rs = required(&i);
+    for hole in ["hole:77", "hole:79"] {
+        let normal: Vec<_> = rs
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == hole) && r.id.ends_with("/normal"))
+            .collect();
+        assert_eq!(
+            normal.len(),
+            1,
+            "{hole}: {:?}",
+            rs.iter()
+                .filter(|r| r.covers.iter().any(|c| c == hole))
+                .map(|r| &r.id)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(normal[0].kind.axis(), None);
+        let row = i
+            .general
+            .iter()
+            .chain(&i.requirements)
+            .find(|r| {
+                r.get("planner")
+                    .is_some_and(|p| p["required"]["id"] == normal[0].id.as_str())
+            })
+            .unwrap();
+        assert_eq!(row["kind"], "location");
+        assert!(!row["reference"].as_array().unwrap().is_empty());
+    }
+    let (bytes, report) = writer::write_bytes(&p, &i, Some(given.as_object().unwrap())).unwrap();
+    let written = model(&part::load_bytes("planned.step", bytes).unwrap());
+    let planned: Vec<String> = written.parts[0]
+        .attributes
+        .iter()
+        .filter(|a| a.name == "specify dimension plan")
+        .filter_map(|a| match &a.items[0].1 {
+            pmi::AttributeValue::Text(s) => Some(
+                serde_json::from_str::<Value>(s).unwrap()["required"]["id"]
+                    .as_str()?
+                    .to_owned(),
+            ),
+            _ => None,
+        })
+        .collect();
+    for hole in ["hole:77", "hole:79"] {
+        assert!(
+            planned
+                .iter()
+                .any(|id| id.ends_with("/normal") && id.contains(hole)),
+            "{hole} not written: {:?}",
+            report.not_written
+        );
+    }
 }
