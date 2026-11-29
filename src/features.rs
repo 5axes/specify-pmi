@@ -388,15 +388,18 @@ pub(crate) fn recognise_with_accounting(
                 family_ids.push(None);
                 continue;
             }
+            let found = object(family, record)?;
             let mut feature = Feature {
                 id: feature_id(family, &faces),
                 family: family.clone(),
-                record: published_record(family, object(family, record)?)?,
+                record: published_record(family, found.clone())?,
                 faces,
                 members: Vec::new(),
                 notes: Vec::new(),
             };
-            refine_owned_end_planes(loaded, &mut feature)?;
+            if !walled_end_planes(&found, &mut feature)? && !found.contains_key("end_lo") {
+                refine_owned_end_planes(loaded, &mut feature)?;
+            }
             family_ids.push(Some(feature.id.clone()));
             features.push(feature);
         }
@@ -440,14 +443,22 @@ pub(crate) fn recognise_with_accounting(
                     .strip_prefix(base)
                     .and_then(|rest| rest.strip_prefix('/'))
                     .and_then(|k| k.parse::<usize>().ok())
-                    .ok_or_else(|| records(family, format!("{id}: member {member} is not a {base} record")))?;
+                    .ok_or_else(|| {
+                        records(
+                            family,
+                            format!("{id}: member {member} is not a {base} record"),
+                        )
+                    })?;
                 member_dropped |= dropped.contains(&(base, k));
                 match pool_ids.get(k).cloned().flatten() {
                     Some(id) => members.push(id),
                     None => notes.push(format!("member {i} has no faces in this part")),
                 }
             }
-            let listed = record.get(field).and_then(Value::as_array).map_or(0, Vec::len);
+            let listed = record
+                .get(field)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
             for i in entry.members.len()..listed {
                 notes.push(format!("member {i} has no faces in this part"));
             }
@@ -584,10 +595,39 @@ fn published_record(
     Ok(record)
 }
 
-/// Published file-axis slot coordinates retain a 0.01-mm grid. When recognition claims
-/// the end walls (quiddity #100 and #91), use their actual planes, including walls owned
-/// by the slot itself. Converted records and slots without planar end walls retain the
-/// published-record fallback above; no search can borrow another feature's wall.
+/// Published slot and channel coordinates are on a 0.01-mm grid. Where quiddity found a
+/// planar wall closing each end (`end_walls`), the end planes pass through its exact
+/// centre-line end points (`end_lo`, `end_hi`), square to the long axis. Whether it did is
+/// returned; without both walls the published-record fallback above stays.
+fn walled_end_planes(
+    found: &Map<String, Value>,
+    feature: &mut Feature,
+) -> Result<bool, FeatureError> {
+    let walled = found
+        .get("end_walls")
+        .and_then(Value::as_array)
+        .is_some_and(|walls| walls.len() == 2 && walls.iter().all(Value::is_u64));
+    let (Some(lo), Some(hi)) = (found.get("end_lo"), found.get("end_hi")) else {
+        return Ok(false);
+    };
+    if !walled {
+        return Ok(false);
+    }
+    let Some((direction, _)) = end_planes(&feature.family, found)? else {
+        return Ok(false);
+    };
+    feature
+        .record
+        .insert("end_direction".into(), serde_json::json!(direction));
+    feature.record.insert("end_lo".into(), lo.clone());
+    feature.record.insert("end_hi".into(), hi.clone());
+    Ok(true)
+}
+
+/// Oriented slots carry no `end_walls` or end points from quiddity yet: for them only, use
+/// the planes of the end walls the slot itself claims (quiddity #100 and #91). Slots without
+/// planar end walls retain the published-record fallback above; no search can borrow another
+/// feature's wall.
 fn refine_owned_end_planes(loaded: &LoadedPart, feature: &mut Feature) -> Result<(), FeatureError> {
     let Some((direction, ends)) = end_planes(&feature.family, &feature.record)? else {
         return Ok(());
