@@ -230,6 +230,11 @@ pub struct Question {
     /// When the default comes from how the part fits another in its assembly: why (not
     /// serialised; it becomes the `reason` of a `check`).
     pub mate: String,
+    /// A general dimension re-planned from a reference that moved: the id of the saved answer
+    /// to the row as it was, which this question takes, in its own terms (`location:holes:1-9`
+    /// for `location:holes:3-9` once datum B moves from face 1 to face 3). Not serialised: the
+    /// review and the resumed answers re-key the answer ([`followed_answers`]).
+    pub follows: Option<String>,
 }
 
 impl Question {
@@ -257,6 +262,7 @@ impl Question {
             basis: String::new(),
             source: None,
             mate: String::new(),
+            follows: None,
         }
     }
 
@@ -602,13 +608,96 @@ fn dimensions_with_defaults(
     defaults: &Map<String, Value>,
     qs: &[Question],
 ) -> Vec<general_rows::Suggestion> {
+    planned_dimensions(ctx, defaults, qs).0
+}
+
+/// The separate dimension questions, each saved answer to a row re-planned from a moved
+/// reference following it ([`Question::follows`]), and the saved answers that could not
+/// follow, with why.
+fn planned_dimensions(
+    ctx: &Ctx<'_>,
+    defaults: &Map<String, Value>,
+    qs: &[Question],
+) -> (Vec<general_rows::Suggestion>, Vec<(String, String)>) {
     let Ok(intent) = raw_intent(ctx, defaults, qs, IntentMode::Suggestions) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut suggestions = general_rows::suggestions(ctx, &intent, &general_rows::Owners::new(qs));
     let stated = ctx.table_stated();
     suggestions.retain(|s| !stated.contains(s.question.id.as_str()));
-    suggestions
+    let unfollowed = general_rows::follow(ctx, &intent.general, &mut suggestions, defaults);
+    (suggestions, unfollowed)
+}
+
+/// A saved general-row answer moved to the row that now measures what it measured
+/// ([`Question::follows`]): `from` its old id `to` the new one.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Followed {
+    pub from: String,
+    pub to: String,
+}
+
+/// `answers` with each general-row answer re-keyed to the row that measures what it measured
+/// once its reference moved (a datum given to another face, a reference plane grown by a
+/// coplanar face), in that row's terms: an approval is the row's own text ("30 ±0.2 from B"),
+/// a "none" stays none. An approval on an unchanged id that names the reference as it was
+/// called before ("60 ±0.3 from B" once B is elsewhere) is re-expressed too. Every other answer,
+/// and one that could not follow (reported as `unasked`), is as given, in its place. With the
+/// moves made, so a caller keeps the new ids (a host's answers, a file's stored ones).
+pub fn followed_answers(
+    analysis: &Value,
+    answers: &Map<String, Value>,
+) -> Result<(Map<String, Value>, Vec<Followed>)> {
+    if !answers.keys().any(|id| general_rows::is_id(id)) {
+        return Ok((answers.clone(), Vec::new()));
+    }
+    let ctx = Ctx::new(analysis)?;
+    let mut moved: BTreeMap<String, (String, Value)> = BTreeMap::new();
+    let mut restated: BTreeMap<String, Value> = BTreeMap::new();
+    for s in dimension_suggestions(&ctx, answers) {
+        let q = s.question;
+        let Some(default) = q.default else { continue };
+        if let Some(old) = q.follows.filter(|_| !answers.contains_key(&q.id))
+            && let Some(value) = answers.get(&old)
+        {
+            let value = if crate::feature_table::is_none_value(value) {
+                value.clone()
+            } else if general_rows::measure_text(value).is_some() {
+                default
+            } else {
+                continue;
+            };
+            moved.insert(old, (q.id, value));
+        } else if let Some(value) = answers.get(&q.id)
+            && *value != default
+            && general_rows::measure_text(value).is_some()
+            && general_rows::measure_text(value) == general_rows::measure_text(&default)
+        {
+            restated.insert(q.id, default);
+        }
+    }
+    let mut out = Map::new();
+    let mut followed = Vec::new();
+    for (id, value) in answers {
+        if let Some((to, value)) = moved.remove(id) {
+            followed.push(Followed {
+                from: id.clone(),
+                to: to.clone(),
+            });
+            out.insert(to, value);
+        } else {
+            let value = restated.remove(id).unwrap_or_else(|| value.clone());
+            out.insert(id.clone(), value);
+        }
+    }
+    Ok((out, followed))
+}
+
+/// The answer given to `q`: its own, or the saved answer it follows.
+fn given<'a>(q: &Question, answers: &'a Map<String, Value>) -> Option<&'a Value> {
+    answers
+        .get(&q.id)
+        .or_else(|| answers.get(q.follows.as_deref()?))
 }
 
 /// `_answer`: the answer to `qid`, else the default of the question `qid` among `qs`.
@@ -1177,7 +1266,7 @@ pub fn open_questions<'q>(qs: &'q [Question], answers: &Map<String, Value>) -> V
             !q.id.starts_with("hole.full_thread:")
                 && !q.id.starts_with("bom.")
                 && q.id != crate::process::QUESTION
-                && !answers.contains_key(&q.id)
+                && given(q, answers).is_none()
                 // ADR P11: a gap whose suggestion writes nothing ("none") is not open: leaving
                 // it and accepting "none" give the same file.
                 && !q
@@ -1209,7 +1298,7 @@ pub fn with_defaults(qs: &[Question], answers: &Map<String, Value>) -> Map<Strin
         }
         if let Some(default) = &q.default
             && !q.id.starts_with("bom.")
-            && !merged.contains_key(&q.id)
+            && given(q, &merged).is_none()
             && !crate::answer_file::blocked(answers, &q.id)
         {
             merged.insert(q.id.clone(), default.clone());
@@ -1239,7 +1328,8 @@ pub fn with_all_defaults(
 
 /// Whether `id` is among the questions `qs`.
 fn asks(qs: &[Question], id: &str) -> bool {
-    qs.iter().any(|q| q.id == id)
+    qs.iter()
+        .any(|q| q.id == id || q.follows.as_deref() == Some(id))
 }
 
 /// `with_all_defaults`, with the questions of the answers it settles on (which `preview` and
@@ -1376,11 +1466,22 @@ fn intent(
             .is_some_and(|part| py::truthy_opt(part.get("general_tolerance")));
     if answers.keys().any(|id| general_rows::is_id(id)) {
         for mut s in dimension_suggestions(ctx, answers) {
-            if let Some(value) = answers.get(&s.question.id) {
+            if let Some(value) = given(&s.question, answers) {
                 if crate::feature_table::is_none_value(value) {
                     continue;
                 }
-                if Some(value) != s.question.default.as_ref() {
+                // The approval of a measurement, named from the reference it had when it was
+                // given: re-expressed in the row's terms. A row whose reference moved takes
+                // its new nominal; one that kept its supports, the same one.
+                let restated = general_rows::measure_text(value).is_some_and(|given| {
+                    s.question.follows.is_some()
+                        || s.question
+                            .default
+                            .as_ref()
+                            .and_then(general_rows::measure_text)
+                            == Some(given)
+                });
+                if Some(value) != s.question.default.as_ref() && !restated {
                     return invalid(format!(
                         "{}: choose {} or none",
                         s.question.id, s.question.options[0]
@@ -1929,6 +2030,16 @@ fn unasked_entries(
         _ => Vec::new(),
     };
     let held = "the file already states this requirement";
+    // A saved general-row answer that could not follow its row to a moved reference.
+    let unfollowed: BTreeMap<String, String> = if ids.iter().any(|id| general_rows::is_id(id)) {
+        settled(ctx, answers)
+            .map(|(defaults, qs)| planned_dimensions(ctx, &defaults, &qs).1)
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     let mut rows = Vec::with_capacity(ids.len() + blocks.len());
     let carried = blocks.iter().map(|(id, why)| (id, Some(why)));
     for (id, block) in ids.into_iter().map(|id| (id, None)).chain(carried) {
@@ -1964,6 +2075,8 @@ fn unasked_entries(
         } else if held_by_file.contains(&id) {
             foreign_held = true;
             format!("is not asked: {held}")
+        } else if let Some(why) = unfollowed.get(id.as_str()) {
+            why.clone()
         } else {
             "is not asked of this part given the other answers".to_string()
         };

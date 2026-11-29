@@ -534,6 +534,34 @@ fn analyse_with(
         "table".into(),
         serde_json::to_value(&table).map_err(|e| refused(&e))?,
     );
+    // A stored general-row answer whose row is now measured from a moved reference is resumed
+    // under the row's new id, in its terms, and the move reported (`followed`), as a rebinding
+    // is (`migrated`): the next save stores the new id.
+    if let Some(Value::Object(mut resume)) = analysis.get("resume").cloned()
+        && let Some(answers) = resume.get("answers").and_then(Value::as_object)
+        && let Ok((rekeyed, followed)) =
+            rules::followed_answers(&Value::Object(analysis.clone()), answers)
+        && rekeyed != *answers
+    {
+        let stored = crate::feature_table::storable(&rekeyed);
+        resume.insert("answers".into(), Value::Object(rekeyed));
+        if !followed.is_empty() {
+            let pairs = followed.iter().map(|f| json!([f.from, f.to])).collect();
+            resume.insert("followed".into(), Value::Array(pairs));
+        }
+        analysis.insert("resume".into(), Value::Object(resume));
+        table = crate::feature_table::build_with_depths(
+            &Value::Object(analysis.clone()),
+            &stated_settings,
+            &stored,
+            &depths,
+        )
+        .unwrap_or(table);
+        analysis.insert(
+            "table".into(),
+            serde_json::to_value(&table).map_err(|e| refused(&e))?,
+        );
+    }
     // D11 (#126): a stored answer whose question is not asked given the other stored answers is
     // reported once, here, and left out of the resumed answers, so the next save does not store
     // it again (the rules' `unasked` rows tell the writer).
@@ -638,6 +666,10 @@ pub fn questions(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Q
 /// question ids, preview intent and problems. Geometry anchors require a loaded part and
 /// can be added by the caller with [`anchors`]. All values cross front end boundaries as JSON.
 pub fn review(analysis: &Value, answers: &Map<String, Value>) -> Result<Value> {
+    // A general-row answer whose reference moved is the new row's: reviewed under its id, and
+    // the move reported for the host to keep (`followed`: each `{from, to, value}`).
+    let (answers, followed) = rules::followed_answers(analysis, answers)?;
+    let answers = &answers;
     let questions = questions(analysis, answers)?;
     let open: Vec<_> = rules::open_questions(&questions, answers)
         .iter()
@@ -658,6 +690,13 @@ pub fn review(analysis: &Value, answers: &Map<String, Value>) -> Result<Value> {
         "sources": sources,
         "problems": problems,
     });
+    let mut out = out;
+    if !followed.is_empty() {
+        out["followed"] = followed
+            .iter()
+            .map(|f| json!({"from": f.from, "to": f.to, "value": answers[&f.to]}))
+            .collect();
+    }
     Ok(out)
 }
 

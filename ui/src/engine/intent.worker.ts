@@ -1,4 +1,5 @@
 import { readCarried } from './carried';
+import { followedAnswers } from './followed';
 import { withCharacteristicNumbers, type NumberScene } from './characteristic-numbers';
 import type { IntentReview, PartOrigin } from '../types/pmi';
 import { findStepOrigin } from '../specify/drafting-layout';
@@ -40,13 +41,16 @@ let part: number | undefined;
 let globalModule: IntentModule | undefined;
 const analysisOf = () => (analysisJson ??= JSON.stringify(JSON.parse(engine!.snapshot()).analysis));
 const accepted = (answers: unknown) => globalModule!.acceptDefaults(analysisOf(), JSON.stringify(answers));
-function reviewed(answers: Record<string, unknown>) {
-  const full = accepted(answers);
-  const review = markDefaults(JSON.parse(engine!.review(full)), answers) as IntentReview;
+function reviewed(given: Record<string, unknown>) {
+  const full = accepted(given);
+  const raw = JSON.parse(engine!.review(full)) as IntentReview;
+  // An answer the engine moved to its row's new id (the reference moved) is still the person's, under that id.
+  const answers = followedAnswers(given, raw) as Record<string, unknown>;
+  const review = markDefaults(raw, answers);
   // Numbers as the writer will allocate them, asked of the engine (docs/characteristic-numbers.md):
   // an unsaved requirement shows the number Save will write. The defaults accepted here are
   // suggestions, not answers Save writes: they take no number.
-  const all = JSON.parse(full) as Record<string, unknown>;
+  const all = followedAnswers(JSON.parse(full), raw) as Record<string, unknown>;
   const suggested = Object.keys(all).filter((id) => !(id in answers));
   const scene = JSON.parse(engine!.pmiScene(JSON.stringify({ answers: all, suggested }))) as NumberScene;
   return { ...review, intent: withCharacteristicNumbers(review.intent, scene), open: JSON.parse(engine!.review(JSON.stringify(answers))).open };

@@ -6,6 +6,19 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **General-dimension answers follow a moved datum**: a `location:holes:…` or `length:planes:…` answer is keyed by the
+  faces it is measured between, so moving datum B from face 1 to face 3 re-planned `location:holes:1-9` as
+  `location:holes:3-9`: the old answer was reported "not asked of this part given the other answers" and the new row
+  left open (`apply` incomplete), and a row that kept its id (`length:planes:1-3`) refused its answer for naming the old
+  datum ("choose 60 ±0.3 from face 1 or none"). A saved answer whose row is gone now follows the one offered row that
+  measures the same feature or far plane along the same line, from the new reference (matched by faces; a reference
+  plane grown by a coplanar face, `17` to `5.17`, is the same plane), and is written in that row's terms. The engine
+  re-keys it: `review` reviews it under the new id and reports the move (`followed`), a file's stored answers are resumed
+  under the new id (`resume.followed`), and `useSpecifyHost`'s `externalAnswers` and the worker's review take the move, so
+  SpecifyReview shows the new row answered with nothing from the host. An approval that names the old reference on an
+  unchanged id is re-expressed. An answer more than one row could take, or one row could take from more than one answer,
+  is not guessed: the rows stay open and the old answer is reported with why. The same holds in an edit list that moves
+  the datum and approves the table's row.
 - **Tests only: the Python oracle is gone, and the corpus is checked by one pass of rules.** The ledger of judged
   differences from specify-core 0.2.x (`tests/fixtures/known_differences/`, `docs/known-differences.md`), the comparison
   sweeps that used it, the exact departure snapshots (`cli_datum_origins.json.gz`, `rule_defaults_oracle.json.gz`), the
@@ -210,6 +223,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ### WASM API
 
+- **`review` gains optional `followed: {from, to, value}[]`**, and an analysis's `resume` optional `followed: [old, new][]`
+  (as `migrated`): a general dimension's answer taken under its row's new id after its reference moved. The package's
+  `IntentReview.followed` (`PmiFollowed`) and `followedAnswers(answers, review)` apply it. No signature changes.
 - **`WriteReport` gains optional `waiting: WaitingAnswer[]`** (new `WaitingAnswer { entry, id, waits_for, message }`).
   An answer that only waits on another answer (a hole's position or frame before its datums exist, a hole's
   location before the part states a general tolerance) no longer refuses `edit`/`write`: it is skipped, stays
