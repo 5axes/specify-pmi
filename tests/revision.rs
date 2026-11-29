@@ -1287,3 +1287,27 @@ fn an_added_requirement_on_unchanged_geometry_carries_unchanged() {
     assert!(r.check.is_empty());
     assert_eq!(r.verdict, "ok");
 }
+
+#[test]
+fn a_symmetric_plate_saved_turned_then_flipped_gives_the_same_note() {
+    // symmetric_tie's new plate (100 × 60 × 10, symmetric about its centre) saved turned 90°
+    // about Z, and that turned plate saved again flipped end for end in the space it fills: the
+    // same plate in the same place, so the same motion and the same other motion are named.
+    let (old, _) = pair("symmetric_tie");
+    let placed = |rows: [[f64; 4]; 3]| {
+        let (_, mut new) = pair("symmetric_tie");
+        new.part = new.part.transformed(&rows).unwrap();
+        new
+    };
+    // (x, y, z) → (−y, x, z): the plate fills X −60..0, Y 0..100.
+    let turned = [[0., -1., 0., 0.], [1., 0., 0., 0.], [0., 0., 1., 0.]];
+    // Then flipped 180° about the line along X through its centre (Y 50, Z 5).
+    let flipped = [[0., -1., 0., 0.], [-1., 0., 0., 100.], [0., 0., -1., 10.]];
+    let note = |new: &LoadedPart| {
+        let r = diff(&old, new).unwrap();
+        r.frame_tie.expect("the tie is reported")
+    };
+    let (a, b) = (note(&placed(turned)), note(&placed(flipped)));
+    assert_eq!(a.motion.as_deref(), Some("turned 90° about Z"));
+    assert_eq!(a.note, b.note);
+}

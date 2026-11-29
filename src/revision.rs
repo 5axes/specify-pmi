@@ -1851,6 +1851,9 @@ pub fn diff_with_options(
         summary.push('.');
     }
     let alignment = corr.alignment.clone();
+    // Whether the motion taken lays the old part onto itself (quiddity compares the faces'
+    // surfaces exactly): a symmetric part saved turned has not moved.
+    let self_fit = corr.self_fit == Some(true);
     let mut revised = Revised {
         pmi_graphics,
         check_lines,
@@ -1873,13 +1876,8 @@ pub fn diff_with_options(
         correspondence: Some(corr),
         still: true,
     };
-    revised.still = revised.motion().is_none() || onto_itself(&old_q.fingerprints, &alignment);
-    revised.frame_tie = frame_tie(
-        &alignment,
-        revised.motion(),
-        [&old_q.fingerprints, &new_q.fingerprints],
-        &old.part,
-    );
+    revised.still = revised.motion().is_none() || self_fit;
+    revised.frame_tie = frame_tie(&alignment, revised.motion());
     Ok(revised)
 }
 
@@ -2132,90 +2130,35 @@ fn other_faces(
 
 /// The tie a symmetric part leaves (see [`FrameTie`]): quiddity found another motion that fits as
 /// many anchors and took the one nearest the identity. A turned part's free turn about its axis
-/// is no tie: nothing is placed by it. The other motion is named when a quarter or half turn about
-/// an axis through the moved part's box centre, after the motion taken, lays as many old faces on
-/// new ones as the motion taken does.
-fn frame_tie(
-    a: &qc::Alignment,
-    motion: Option<String>,
-    prints: [&qc::Fingerprints; 2],
-    old: &Part,
-) -> Option<FrameTie> {
+/// is no tie: nothing is placed by it. The other motion named is one of quiddity's alternatives
+/// (`Alignment::alternative_motions`), as the turn it makes after the motion taken: the smallest
+/// turn, and of equal turns the one about Z, then Y, then X, then a skew axis, so the note does
+/// not depend on the order quiddity lists them in (which follows the file's face numbering).
+fn frame_tie(a: &qc::Alignment, motion: Option<String>) -> Option<FrameTie> {
     if !a.found || !a.symmetric || a.axisymmetric {
         return None;
     }
-    let apply = |r: &[[f64; 3]; 3], t: [f64; 3], p: [f64; 3]| -> [f64; 3] {
-        [0, 1, 2].map(|i| r[i][0] * p[0] + r[i][1] * p[1] + r[i][2] * p[2] + t[i])
-    };
-    let tol = prints[0].scale.max(prints[1].scale) * 1e-3;
-    // How many old faces, placed by *place*, lie on a new face of the same surface.
-    let fits = |place: &dyn Fn([f64; 3]) -> [f64; 3]| {
-        prints[0]
-            .faces
-            .iter()
-            .filter(|f| {
-                let c = place(f.centroid);
-                prints[1].faces.iter().any(|g| {
-                    g.surface == f.surface
-                        && (0..3)
-                            .map(|k| (c[k] - g.centroid[k]).powi(2))
-                            .sum::<f64>()
-                            .sqrt()
-                            <= tol
-                })
-            })
-            .count()
-    };
-    let taken = |p| apply(&a.rotation, a.translation, p);
     let alternative = match a.fold {
         Some(k) if k > 1 => Some(format!(
             "a {}° turn about the part's axis",
             num(360.0 / k as f64)
         )),
-        _ => {
-            let size = size(old);
-            let centre = taken([0, 1, 2].map(|i| (size.min[i] + size.max[i]) / 2.0));
-            let base = fits(&taken);
-            // The 23 turns of the axes onto themselves, smallest first.
-            let mut turns: Vec<[[f64; 3]; 3]> = Vec::new();
-            for perm in [
-                [0, 1, 2],
-                [0, 2, 1],
-                [1, 0, 2],
-                [1, 2, 0],
-                [2, 0, 1],
-                [2, 1, 0],
-            ] {
-                for signs in 0..8 {
-                    let mut r = [[0.0; 3]; 3];
-                    for i in 0..3 {
-                        r[i][perm[i]] = if signs >> i & 1 == 1 { -1.0 } else { 1.0 };
-                    }
-                    let det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
-                        - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
-                        + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
-                    if det > 0.0 && r[0][0] + r[1][1] + r[2][2] < 3.0 {
-                        turns.push(r);
-                    }
-                }
-            }
-            turns.sort_by(|x, y| {
-                let trace = |r: &[[f64; 3]; 3]| r[0][0] + r[1][1] + r[2][2];
-                trace(y).total_cmp(&trace(x))
-            });
-            turns.into_iter().find_map(|r| {
-                let about = |p| {
-                    let q = taken(p);
-                    let d = [0, 1, 2].map(|i| q[i] - centre[i]);
-                    let d = apply(&r, [0.0; 3], d);
-                    [0, 1, 2].map(|i| d[i] + centre[i])
-                };
-                (fits(&about) >= base)
-                    .then(|| turn(&r))
-                    .flatten()
-                    .map(|(degrees, axis)| format!("a {}° turn about {axis}", num(degrees)))
+        _ => a
+            .alternative_motions
+            .iter()
+            .filter_map(|m| {
+                // The other motion relative to the one taken: its rotation times the taken
+                // one's transpose.
+                let r: [[f64; 3]; 3] = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| (0..3).map(|k| m.r[i][k] * a.rotation[j][k]).sum())
+                });
+                turn(&r)
             })
-        }
+            .min_by_key(|(degrees, axis)| {
+                let rank = ["Z", "Y", "X"].iter().position(|n| n == axis).unwrap_or(3);
+                ((degrees * 10.0).round() as i64, rank)
+            })
+            .map(|(degrees, axis)| format!("a {}° turn about {axis}", num(degrees))),
     };
     let other = alternative
         .clone()
@@ -2273,36 +2216,6 @@ fn faces_moved(faces: &[usize], corr: &Correspondence) -> Option<bool> {
         .filter_map(|e| e.moved)
         .collect();
     (!told.is_empty()).then(|| told.contains(&true))
-}
-
-/// Whether *a* takes a part onto itself: each face, moved, has a face of the same surface and
-/// area where it now is.
-fn onto_itself(prints: &qc::Fingerprints, a: &qc::Alignment) -> bool {
-    let tol = prints.scale * 1e-3;
-    let moved = |p: [f64; 3]| {
-        [0, 1, 2].map(|i| {
-            a.rotation[i][0] * p[0]
-                + a.rotation[i][1] * p[1]
-                + a.rotation[i][2] * p[2]
-                + a.translation[i]
-        })
-    };
-    let same_area = |x: Option<f64>, y: Option<f64>| match (x, y) {
-        (Some(x), Some(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()),
-        (x, y) => x == y,
-    };
-    prints.faces.iter().all(|f| {
-        let c = moved(f.centroid);
-        prints.faces.iter().any(|g| {
-            g.surface == f.surface
-                && same_area(f.area, g.area)
-                && (0..3)
-                    .map(|k| (c[k] - g.centroid[k]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= tol
-        })
-    })
 }
 
 impl FaceChange {
