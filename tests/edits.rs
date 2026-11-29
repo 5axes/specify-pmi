@@ -121,7 +121,7 @@ fn every_failure_kind_is_listed_at_once_and_nothing_is_written() {
             "remove": ["#404"]
         },
         "none": ["part.nothing"],
-        "accept_suggestions": ["datum.A.flatness"]
+        "accept_suggestions": ["part.unknown"]
     }));
     let outcome = edits::validate(&l, &state());
     assert!(!outcome.applicable);
@@ -135,7 +135,7 @@ fn every_failure_kind_is_listed_at_once_and_nothing_is_written() {
         r##"items.change["#23"]"##,
         r##"items.remove["#404"]"##,
         r#"none["part.nothing"]"#,
-        r#"accept_suggestions["datum.A.flatness"]"#,
+        r#"accept_suggestions["part.unknown"]"#,
     ] {
         assert!(failing.contains(&expected), "{expected} not in {failing:?}");
     }

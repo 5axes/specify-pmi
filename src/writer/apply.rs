@@ -220,11 +220,13 @@ fn answers_refused(
         entries.push((edits::key("none", id), id, none_answer(table, id)));
     }
     let choices_asked = choice_questions(table, analysis);
+    let dependent = dependent_questions(list, table, analysis);
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
         if let Some(s) = suggestion {
             entries.push((edits::key("accept_suggestions", id), id, stored(id, &s)));
         }
@@ -250,6 +252,11 @@ fn answers_refused(
             ))
         })
         .collect()
+}
+
+/// The `not_written` line for an accepted question Specify has no suggestion for.
+fn no_suggestion_line(id: &str) -> String {
+    format!("accept_suggestions[\"{id}\"]: Specify has no suggestion for this question; answer it")
 }
 
 /// The choices the part asks that are not requirements and have no feature-table row (how holes
@@ -424,25 +431,37 @@ fn planned_states(
     crate::characteristics::against(&planned, before, prov, &source.doc)
 }
 
-/// A fill on a stated feature-and-kind whose value is written otherwise than the table shows
-/// it (`tapped:M2` for the file's "internal thread"): planned on its own, it changes nothing
-/// when every requirement it plans is one the file states with the same value. Such fills
-/// are taken out of the list and named as unchanged.
+/// A fill or change on a stated feature-and-kind whose value is the file's own, or is written
+/// otherwise than the table shows it (`tapped:M2` for the file's "internal thread"): planned
+/// on its own, it changes nothing when every requirement it plans is one the file states with
+/// the same value. Such entries are taken out of the list and named as unchanged, so a host
+/// that re-applies the answers it stored sends nothing the file does not already say.
 fn same_as_stated(
     loaded: &LoadedPart,
     list: &mut EditList,
     table: &FeatureTable,
     analysis: &Json,
+    fielded: &BTreeSet<String>,
 ) -> Vec<String> {
-    let stated: Vec<(String, Json)> = list
+    let shown_of = |id: &str| match edits::FileState::kind(table, id) {
+        Some(edits::KindState::Stated { value }) => Some(value),
+        _ => None,
+    };
+    let mut stated: Vec<(&'static str, String, Json)> = list
         .fill
         .iter()
-        .filter(|(id, value)| match edits::FileState::kind(table, id) {
-            Some(edits::KindState::Stated { value: shown }) => !edits::same_value(&shown, value),
-            _ => false,
-        })
-        .map(|(id, value)| (id.clone(), value.clone()))
+        .filter(|(id, value)| shown_of(id).is_some_and(|shown| !edits::same_for(id, &shown, value)))
+        .map(|(id, value)| ("fill", id.clone(), value.clone()))
         .collect();
+    // A change to a value (not field by field) on a stated row.
+    stated.extend(
+        list.change
+            .iter()
+            .filter(|(id, change)| {
+                !change.to.is_object() && !fielded.contains(*id) && shown_of(id).is_some()
+            })
+            .map(|(id, change)| ("change", id.clone(), change.to.clone())),
+    );
     if stated.is_empty() {
         return Vec::new();
     }
@@ -459,16 +478,130 @@ fn same_as_stated(
         .map(|(id, v)| (id.clone(), v.clone()))
         .collect();
     let mut out = Vec::new();
-    for (id, value) in stated {
-        let states = planned_states(
-            loaded, analysis, &choices, before, prov, &source, &id, &value,
-        );
-        if !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _)))) {
-            list.fill.remove(&id);
-            out.push(edits::key("fill", &id));
+    for (section, id, value) in stated {
+        let own = section == "change"
+            && shown_of(&id).is_some_and(|shown| edits::same_for(&id, &shown, &value));
+        let same = own || approves_general_dimension(analysis, table, &id, &value) || {
+            // A change to a none or a setting is one; a datum is `own` above.
+            let changes =
+                section == "change" && (edits::is_none_answer(&value) || id.starts_with("part."));
+            let states = if changes {
+                Vec::new()
+            } else {
+                planned_states(
+                    loaded, analysis, &choices, before, prov, &source, &id, &value,
+                )
+            };
+            !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _))))
+        };
+        if same {
+            if section == "fill" {
+                list.fill.remove(&id);
+            } else {
+                list.change.remove(&id);
+            }
+            out.push(edits::key(section, &id));
         }
     }
     out
+}
+
+/// A removal or clear of what the file already lacks: `items.remove` of a row that is open (a
+/// gap, or decided none) or of a number the file's history retired, and `clear` of a row nothing
+/// is stored for. Applied, it leaves the file as it is (removing a row leaves it open), so, as
+/// [`same_as_stated`] does for a fill restating a row, it is taken out of the list and named as
+/// unchanged: a host re-applying a removal it saved sends nothing. An id or number the file never
+/// had, and an entry the list also addresses another way, are left for validation to judge.
+fn already_removed(
+    loaded: &LoadedPart,
+    list: &mut EditList,
+    state: &dyn edits::FileState,
+) -> Vec<String> {
+    use edits::KindState::{DecidedNone, Gap};
+    let mut out = Vec::new();
+    let also = |list: &EditList, id: &str, verbs: &[&str]| {
+        verbs.iter().any(|verb| match *verb {
+            "fill" => list.fill.contains_key(id),
+            "change" => list.change.contains_key(id),
+            "none" => list.none.contains(id),
+            "accept_suggestions" => list.accept_suggestions.contains(id),
+            _ => list.clear.contains(id),
+        })
+    };
+    let open: Vec<String> = list
+        .items
+        .remove_ids
+        .iter()
+        .filter(|id| !id.starts_with(edits::FILE_PMI) && !id.starts_with("bom."))
+        .filter(|id| matches!(state.kind(id), Some(Gap { .. } | DecidedNone { .. })))
+        .filter(|id| !also(list, id, &["fill", "change", "accept_suggestions", "clear"]))
+        .cloned()
+        .collect();
+    for id in open {
+        list.items.remove_ids.remove(&id);
+        out.push(edits::removal_entry(&id));
+    }
+    let unstored: Vec<String> = list
+        .clear
+        .iter()
+        .filter(|id| !id.starts_with("bom."))
+        .filter(|id| matches!(state.kind(id), Some(Gap { .. })))
+        .filter(|id| !also(list, id, &["change", "none", "accept_suggestions"]))
+        .cloned()
+        .collect();
+    for id in unstored {
+        list.clear.remove(&id);
+        out.push(edits::key("clear", &id));
+    }
+    let missing: Vec<edits::Number> = list
+        .items
+        .remove
+        .iter()
+        .copied()
+        .filter(|n| state.requirement(n.0).is_none() && !list.items.change.contains_key(n))
+        .collect();
+    if !missing.is_empty()
+        && let Ok(source) = Source::of(&loaded.bytes)
+    {
+        let retired =
+            crate::characteristics::retired_numbers(&source.read.parts[loaded.binding.part]);
+        for n in missing.into_iter().filter(|n| retired.contains(&n.0)) {
+            list.items.remove.remove(&n);
+            out.push(edits::key("items.remove", &n.to_string()));
+        }
+    }
+    out
+}
+
+/// Whether `value` is the approval of a general dimension (`length:planes:…`, `location:holes:…`)
+/// the file states: the default the rules suggest for it as a measurement the file did not state
+/// (its nominal with the general tolerance), where the file states that nominal. Approving it
+/// writes nothing the file does not say; another tolerance is a change.
+fn approves_general_dimension(
+    analysis: &Json,
+    table: &FeatureTable,
+    id: &str,
+    value: &Json,
+) -> bool {
+    if !crate::rules::general_rows::is_id(id) {
+        return false;
+    }
+    let Some(stated) = table
+        .row(id)
+        .filter(|r| r.state == State::Stated)
+        .and_then(|r| r.value.as_ref())
+    else {
+        return false;
+    };
+    // As if the file stated no dimension (its general tolerance and datums kept).
+    let mut open = bare(analysis);
+    open["part"] = analysis["part"].clone();
+    let Ok(defaults) = crate::rules::with_all_defaults(&open, &Map::new()) else {
+        return false;
+    };
+    defaults.get(id) == Some(value)
+        && crate::rules::general_rows::measure_text(value)
+            .is_some_and(|nominal| nominal.split_whitespace().next() == stated.as_str())
 }
 
 /// The questions the part asks given the list's answers (and the file's stored choices) that
@@ -483,6 +616,15 @@ fn dependent_questions(
     answers.extend(list.change.iter().map(|(id, c)| (id.clone(), c.to.clone())));
     for id in &list.none {
         answers.insert(id.clone(), none_answer(table, id));
+    }
+    // A choice accepted at its suggestion (how holes are located) is answered too.
+    for (id, default) in choice_questions(table, analysis) {
+        if list.accept_suggestions.contains(&id)
+            && !answers.contains_key(&id)
+            && let Some(default) = default
+        {
+            answers.insert(id, default);
+        }
     }
     let mut dependent = BTreeMap::new();
     for question in crate::rules::questions(&bare(analysis), &answers).unwrap_or_default() {
@@ -499,9 +641,11 @@ fn validated(
     list: &EditList,
     table: &FeatureTable,
     analysis: &Json,
+    // The rows changed field by field: their `to` is already the answer that restates them.
+    fielded: &BTreeSet<String>,
 ) -> (EditList, Outcome) {
     let mut list = edits::normalise(list, table);
-    let same = same_as_stated(loaded, &mut list, table, analysis);
+    let same = same_as_stated(loaded, &mut list, table, analysis, fielded);
     let state = WithChoices {
         table,
         dependent: dependent_questions(&list, table, analysis),
@@ -511,9 +655,11 @@ fn validated(
             .cloned()
             .unwrap_or_default(),
     };
+    let done = already_removed(loaded, &mut list, &state);
     let mut outcome = edits::validate(&list, &state);
-    outcome.entries += same.len();
+    outcome.entries += same.len() + done.len();
     outcome.unchanged.extend(same);
+    outcome.unchanged.extend(done);
     // A 0.2 answers file carries its face evidence: one saved on another revision of the part
     // is refused, as 0.2's write refused it ("stale answers").
     if let Some(answers) = &list.answers_file
@@ -559,7 +705,7 @@ pub fn check(loaded: &LoadedPart, text: &str) -> Outcome {
         Err(why) => return Outcome::malformed(whole(why)),
     };
     let (pmi_list, bom, _) = bom_edits(&list, &analysis, &table);
-    let mut outcome = validated(loaded, &pmi_list, &table, &analysis).1;
+    let mut outcome = validated(loaded, &pmi_list, &table, &analysis, &BTreeSet::new()).1;
     outcome.failures.extend(bom.failures);
     outcome.unchanged.extend(bom.unchanged);
     outcome.entries = list.len();
@@ -603,6 +749,54 @@ pub fn apply_to(
     super::put(output, applied.bytes.clone()).map_err(|e| whole(e.to_string()))?;
     applied.report.output = output.to_path_buf();
     Ok(applied)
+}
+
+/// An edit list per part of the file `file`, applied in order of part index, each to the file
+/// the earlier parts left, and the result written to `output` once. All or nothing: any entry
+/// that cannot be applied (named with its part) writes nothing. Returns each part's result.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn apply_parts_to(
+    file: &part::File,
+    lists: &std::collections::BTreeMap<usize, EditList>,
+    output: &std::path::Path,
+) -> Result<Vec<(usize, Applied)>, Vec<Failure>> {
+    if lists.is_empty() {
+        return Err(whole("no part lists to apply"));
+    }
+    let mut bytes = std::sync::Arc::clone(file.bytes());
+    let mut current = None;
+    let (mut done, mut failures) = (Vec::new(), Vec::new());
+    for (&k, list) in lists {
+        let file = current.as_ref().unwrap_or(file);
+        let result = file
+            .load(Some(k))
+            .map_err(|e| whole(e.to_string()))
+            .and_then(|loaded| apply(&loaded, list));
+        match result {
+            Ok(applied) => {
+                if !applied.unchanged {
+                    bytes = std::sync::Arc::new(applied.bytes.clone());
+                    current = Some(
+                        part::File::of_shared(file.path(), std::sync::Arc::clone(&bytes))
+                            .map_err(|e| whole(e.to_string()))?,
+                    );
+                }
+                done.push((k, applied));
+            }
+            Err(refused) => failures.extend(refused.into_iter().map(|mut f| {
+                f.entry = format!("part {k}: {}", f.entry);
+                f
+            })),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures);
+    }
+    super::put(output, bytes.to_vec()).map_err(|e| whole(e.to_string()))?;
+    for (_, applied) in &mut done {
+        applied.report.output = output.to_path_buf();
+    }
+    Ok(done)
 }
 
 impl Applied {
@@ -813,7 +1007,8 @@ fn shared_by_other_feature(
 }
 
 /// An answer that records "none" for `id`: its suggestion when that is a "none", an empty list
-/// for a datum, else `"none"`.
+/// for a datum or the part's notes (a list: no notes), else `"none"`. So a `"none"` given for
+/// `part.notes` (the shape a host may have kept for "None needed") is stored as `[]`.
 fn none_answer(table: &FeatureTable, id: &str) -> Json {
     let row = table.row(id);
     if let Some(s) = row
@@ -823,7 +1018,7 @@ fn none_answer(table: &FeatureTable, id: &str) -> Json {
     {
         return s;
     }
-    if id.strip_prefix("datum.").is_some_and(|l| !l.contains('.')) {
+    if id == "part.notes" || id.strip_prefix("datum.").is_some_and(|l| !l.contains('.')) {
         Json::Array(Vec::new())
     } else {
         Json::from("none")
@@ -1119,7 +1314,7 @@ pub(crate) fn planned_intent(
         .part
         .retain(|key, _| given.contains_key(&format!("part.{key}")));
     // A general tolerance note does not approve dimensions. A hole-function answer
-    // approves the bore's depth and, if left to the general tolerance, its size.
+    // approves the bore's depth and the other general sizes on its faces.
     let functions: Vec<_> = given
         .iter()
         .filter(|(id, _)| id.starts_with("hole.function:") || id.starts_with("diameter.fit:"))
@@ -1132,7 +1327,20 @@ pub(crate) fn planned_intent(
             ))
         })
         .collect();
+    // A hole's location left "general" is that location's answer: it approves the location
+    // dimensions the hole owns, written under the general tolerance, and writes no ± of its own.
+    let questions = crate::rules::questions(&analysis_clean, &answers).unwrap_or_default();
+    let location_owners = crate::rules::general_rows::Owners::new(&questions);
     let dimension_owners = |r: &Map<String, Json>| -> Option<Vec<&String>> {
+        if r.get("kind").and_then(Json::as_str) == Some("location") {
+            return Some(
+                location_owners
+                    .of(r)
+                    .filter_map(|id| choices.get_key_value(id).map(|(id, _)| id))
+                    .filter(|id| crate::feature_table::is_general_location(id, &choices[*id]))
+                    .collect(),
+            );
+        }
         let plan: Option<crate::dimensioning::Planned> = r
             .get("planner")
             .and_then(|p| serde_json::from_value(p.clone()).ok());
@@ -1162,13 +1370,11 @@ pub(crate) fn planned_intent(
         Some(
             functions
                 .iter()
-                .filter(|(id, value, on)| {
-                    !faces.is_disjoint(on)
-                        && if depth.is_some() {
-                            id.starts_with("hole.function:")
-                        } else {
-                            *value == "general"
-                        }
+                .filter(|(id, _, on)| {
+                    // A planned depth belongs to the hole function row alone. Any answered
+                    // function or fit owns the other general sizes on its faces (a
+                    // counterbore's diameter beside a bore that takes H11).
+                    !faces.is_disjoint(on) && (depth.is_none() || id.starts_with("hole.function:"))
                 })
                 .map(|(id, _, _)| *id)
                 .collect(),
@@ -1520,7 +1726,13 @@ fn applied_pmi(
     table: FeatureTable,
 ) -> Result<Applied, Vec<Failure>> {
     let (list, nominals) = field_changes(list, &table, &analysis)?;
-    let (list, outcome) = validated(loaded, &list, &table, &analysis);
+    let (list, outcome) = validated(
+        loaded,
+        &list,
+        &table,
+        &analysis,
+        &nominals.keys().cloned().collect(),
+    );
     if !outcome.failures.is_empty() {
         return Err(outcome.failures);
     }
@@ -1540,13 +1752,19 @@ fn applied_pmi(
         given.insert(id.clone(), change.to.clone());
     }
     let choices_asked = choice_questions(&table, &analysis);
+    let dependent = dependent_questions(&list, &table, &analysis);
+    let mut no_suggestion: Vec<String> = Vec::new();
     for id in &list.accept_suggestions {
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
-            .or_else(|| choices_asked.get(id).cloned().flatten());
-        if let Some(s) = suggestion {
-            given.insert(id.clone(), s);
+            .or_else(|| choices_asked.get(id).cloned().flatten())
+            .or_else(|| dependent.get(id).cloned().flatten());
+        match suggestion {
+            Some(s) => {
+                given.insert(id.clone(), s);
+            }
+            None => no_suggestion.push(no_suggestion_line(id)),
         }
     }
     // A choice with no table row (how holes are located) writes nothing of its own: it is
@@ -1599,6 +1817,7 @@ fn applied_pmi(
         && list.items.remove_ids.is_empty()
     {
         let mut lines = super::Lines::default();
+        lines.not_written.extend(no_suggestion);
         if let Some(note) = analysis["resume_warning"].as_str() {
             lines.warnings.push(note.to_string());
         }
@@ -2021,11 +2240,22 @@ fn applied_pmi(
                 planned.remove(id);
             }
         }
+        // The locations this list leaves general approve their dimensions, though they are
+        // decided rather than given.
+        let mut approving = choices.clone();
+        approving.extend(
+            stored
+                .iter()
+                .filter(|(id, _)| !list.clear.contains(*id))
+                .chain(none.iter())
+                .filter(|(id, value)| crate::feature_table::is_general_location(id, value))
+                .map(|(id, v)| (id.clone(), v.clone())),
+        );
         let (mut intent, general_approvals) = planned_intent(
             &analysis_clean,
             &table,
             &planned,
-            &choices,
+            &approving,
             !list.change.is_empty(),
         )
         .map_err(whole)?;
@@ -2228,6 +2458,7 @@ fn applied_pmi(
             }
         }
         lines.not_written.extend(held);
+        lines.not_written.extend(no_suggestion);
         let approved: Map<_, _> = given
             .iter()
             .filter(|(id, _)| !lines.waiting.iter().any(|w| &w.id == *id))
