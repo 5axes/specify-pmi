@@ -429,14 +429,8 @@ fn existing_source_material_category_and_numeric_find_numbers_survive() {
     );
     let bytes = doc.apply(&edit).unwrap().bytes;
     let doc = Document::parse(bytes.clone()).unwrap();
-    let pmi = haecceity::pmi::PartPmi {
-        material: Some(haecceity::pmi::Material {
-            id: "Aluminium 6061".into(),
-            name: None,
-            density: None,
-        }),
-        ..Default::default()
-    };
+    let mut pmi = haecceity::pmi::PartPmi::default();
+    pmi.material = Some(haecceity::pmi::Material::new("Aluminium 6061".into()));
     let (edit, _) = haecceity::pmi::write(
         &doc,
         source.definitions(),

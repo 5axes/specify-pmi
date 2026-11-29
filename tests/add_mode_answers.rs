@@ -218,10 +218,8 @@ fn stale_unmarked_legacy_answers_cannot_mask_scoped_add_saves() {
     let defs = haecceity::step::read_part_definitions(&loaded.bytes).unwrap();
     // This unmarked UDA belongs to the input, so neither its payload nor its helpers may
     // be rewritten or removed. The original foreign NIST PMI keeps this in Add mode.
-    let pmi = haecceity::pmi::PartPmi {
-        attributes: vec![resume::attribute_set(&payload)],
-        ..Default::default()
-    };
+    let mut pmi = haecceity::pmi::PartPmi::default();
+    pmi.attributes = vec![resume::attribute_set(&payload)];
     let (edit, _) = haecceity::pmi::write(
         &doc,
         &defs,
@@ -362,11 +360,9 @@ fn a_save_without_the_owned_control_keeps_it_and_its_shared_carrier() {
         .unwrap()
         .clone();
     tolerance.description = Some("independent producer".into());
-    let pmi = PartPmi {
-        features: read.parts[0].features.clone(),
-        tolerances: vec![tolerance],
-        ..Default::default()
-    };
+    let mut pmi = PartPmi::default();
+    pmi.features = read.parts[0].features.clone();
+    pmi.tolerances = vec![tolerance];
     let (edit, _) = haecceity::pmi::write(
         &doc,
         &defs,

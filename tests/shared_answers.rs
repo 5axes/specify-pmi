@@ -83,23 +83,20 @@ fn answers_with_their_evidence_migrate_as_answers_stored_in_the_step_do() {
     // length or location has its own open gap because the suggestion writes PMI.
     // Quiddity 0.5.5 publishes three further levels on FTC-10's transverse axes,
     // so the migrated answers still leave their newly measurable spans open too.
+    // Quiddity 0.7.0 plans the step levels itself: the floors of the patterned holes' steps
+    // (114.117.120.123, 131.133.135.137, 139.141.143.145) are measured by their step depths.
+    // rc.3 plans 24.31.97 as a step height on its exact station, ahead of the shoulders.
     let review = api::review(&analysis, &out.answers).unwrap();
     assert_eq!(
         review["open"],
         json!([
-            "length:planes:110.112-172",
-            "length:planes:164-172",
             "length:planes:24.31.97-172",
             "length:planes:172-184.185",
-            "length:planes:20.22.207-172",
             "length:planes:165-213",
             "length:planes:163-213",
             "length:planes:169.171-213",
-            "length:planes:113-212",
-            "length:planes:111-113",
             "length:planes:113-162",
             "length:planes:113-166",
-            "length:planes:113-205",
             "length:planes:113-187",
             "length:planes:107-113",
             "length:planes:113-206",
@@ -108,16 +105,19 @@ fn answers_with_their_evidence_migrate_as_answers_stored_in_the_step_do() {
             "length:planes:113-167",
             "length:planes:113-203",
             "length:planes:113-168",
-            "length:planes:23-113",
-            "length:planes:113-129",
             "location:holes:115.116-121.122-0",
             "location:holes:115.116-124.125-2",
             "location:holes:113-115.116.118.119.121.122.124.125",
-            "length:planes:114.117.120.123-172",
+            "length:planes:111-113",
+            "length:planes:113-129",
+            "length:planes:113-205",
+            "length:planes:113-212",
+            "length:planes:23-113",
+            "length:planes:110.112-172",
+            "length:planes:164-172",
+            "length:planes:20.22.207-172",
             "length:planes:172-210",
             "length:planes:108.211-213",
-            "length:planes:131.133.135.137-213",
-            "length:planes:139.141.143.145-213",
             "length:planes:173-213",
             "length:planes:204-213",
             "length:planes:209-213",
@@ -559,16 +559,13 @@ fn the_carried_project_is_read_by_the_editors_reader_and_gives_back_the_original
 
     // A file the editor wrote (its base64, no original recorded) reads the same.
     let encoded = STANDARD.encode(project.to_string());
-    let editor_only = vec![haecceity::pmi::AttributeSet {
-        name: PROJECT.into(),
-        on: None,
-        items: vec![(
-            PROJECT.into(),
-            haecceity::pmi::AttributeValue::Text(encoded),
-        )],
-        description: None,
-        general_property: None,
-    }];
+    let mut editor_set = haecceity::pmi::AttributeSet::default();
+    editor_set.name = PROJECT.into();
+    editor_set.items = vec![(
+        PROJECT.into(),
+        haecceity::pmi::AttributeValue::Text(encoded),
+    )];
+    let editor_only = vec![editor_set];
     let old = write(&loaded, &json!({"part.material": "steel"}), &editor_only);
     assert_eq!(carried::payload(&old, PROJECT), Some(project));
     assert_eq!(carried::original(&old), None);

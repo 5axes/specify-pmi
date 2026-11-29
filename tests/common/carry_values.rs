@@ -50,6 +50,7 @@ pub fn numbered_requirements_are_in_output_or_reported(old: &File, out: &File, r
                     let raw = d.nominal.as_ref().map(|v| match &v.quantity {
                         Quantity::Length(l) => l.mm(),
                         Quantity::Angle(a) => a.rad().to_degrees(),
+                        _ => panic!("unrecognised variant"),
                     });
                     json!({"nominal": raw, "qualifier": format!("{:?}", d.qualifier),
                             "modifiers": format!("{:?}", d.modifiers),

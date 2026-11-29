@@ -67,11 +67,9 @@ fn with_foreign_fit(bytes: Vec<u8>, analysis: &Value) -> Vec<u8> {
         .nth(k)
         .unwrap()
         .clone();
-    let added = pmi::PartPmi {
-        features: read.parts[0].features.clone(),
-        dimensions: vec![fit],
-        ..Default::default()
-    };
+    let mut added = pmi::PartPmi::default();
+    added.features = read.parts[0].features.clone();
+    added.dimensions = vec![fit];
     let doc = Document::parse(bytes).unwrap();
     let defs = haecceity::step::read_part_definitions(doc.bytes()).unwrap();
     let (edit, _) = pmi::write(

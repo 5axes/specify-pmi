@@ -260,13 +260,9 @@ fn v024_support_sources_survive_corrected_measurements_and_renamed_features() {
 fn reserved_name_refuses_spoofing_and_schema_one_header_upgrades_losslessly() {
     let p = load("parts/plate.step");
     let intent = api::preview(&api::analyse(&p).unwrap(), &answers()).unwrap();
-    let set = AttributeSet {
-        name: pmi_origin::PROPERTY.into(),
-        on: None,
-        items: vec![("origin".into(), AttributeValue::Text("imported".into()))],
-        description: None,
-        general_property: None,
-    };
+    let mut set = AttributeSet::default();
+    set.name = pmi_origin::PROPERTY.into();
+    set.items = vec![("origin".into(), AttributeValue::Text("imported".into()))];
     assert!(
         writer::write_bytes_with(&p, &intent, None, &[set])
             .unwrap_err()

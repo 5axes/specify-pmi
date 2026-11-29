@@ -314,7 +314,7 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
     for (name, count, moved) in [
         ("golden_oriented_slots", 13, 0),
         ("cgb217", 37, 5),
-        ("ctc02_ap242", 34, 15),
+        ("ctc02_ap242", 34, 17),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../tests/fixtures/resume_alpha7/{name}.step.gz"));
@@ -347,6 +347,12 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
                 ),
             ],
             "ctc02_ap242" => &[
+                // quiddity 0.7.0 far_steps: a counterbored hole gains its far step faces.
+                ("holes:98.99.101.102", "holes:98.99.101.102.374.375"),
+                (
+                    "holes:231.232.299.300",
+                    "holes:231.232.299.300.360.361.506.507",
+                ),
                 (
                     "hole_patterns.bolt_circle:167.168.173.174.179.180",
                     "hole_patterns.bolt_circle:167.168.173.174.179.180.187.188.193.194.199.200",
@@ -458,6 +464,38 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
                         haecceity::geom::Surface::Cylinder { .. }
                     ));
                     assert!(loaded.part.neighbours(floor).contains(&bore));
+                }
+            } else if name == "ctc02_ap242" && old.starts_with("holes:") {
+                // quiddity 0.7.0 far_steps: the extra faces are the counterbore's far step
+                // cylinders, coaxial with a bore cylinder the hole already had.
+                use haecceity::geom::Surface;
+                let axis = |f: usize| match &loaded.part.faces[f].surface {
+                    Surface::Cylinder { frame, .. } => Some((frame.origin, frame.z)),
+                    _ => None,
+                };
+                let cross = |a: [f64; 3], b: [f64; 3]| {
+                    [
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ]
+                };
+                for face in extra {
+                    let i = face.as_u64().unwrap() as usize;
+                    let (o, z) = axis(i).expect("far step face is a cylinder");
+                    assert!(
+                        old_faces
+                            .iter()
+                            .filter_map(|g| axis(g.as_u64().unwrap() as usize))
+                            .any(|(bo, bz)| {
+                                let d = [o[0] - bo[0], o[1] - bo[1], o[2] - bo[2]];
+                                cross(d, bz)
+                                    .iter()
+                                    .chain(&cross(z, bz))
+                                    .all(|v| v.abs() < 1e-6)
+                            }),
+                        "{old} -> {new}: face {i} is not coaxial with the old bore"
+                    );
                 }
             } else {
                 for face in extra {

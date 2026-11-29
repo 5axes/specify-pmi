@@ -75,10 +75,8 @@ fn renamed(p: &part::LoadedPart, replacements: &[(usize, &str)]) -> part::Loaded
 fn embedded(p: &part::LoadedPart, payload: &Value) -> part::LoadedPart {
     // Use the actual attribute-set writer to carry old evidence into the new revision.
     let doc = Document::parse(p.bytes.to_vec()).unwrap();
-    let model = haecceity::pmi::PartPmi {
-        attributes: vec![resume::attribute_set(payload)],
-        ..Default::default()
-    };
+    let mut model = haecceity::pmi::PartPmi::default();
+    model.attributes = vec![resume::attribute_set(payload)];
     let (edit, _) = haecceity::pmi::write(
         &doc,
         std::slice::from_ref(&p.definition),

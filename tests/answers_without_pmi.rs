@@ -242,18 +242,17 @@ fn with_foreign_flatness(bytes: Vec<u8>) -> Vec<u8> {
         .tolerances
         .iter()
         .filter(|t| t.kind == pmi::ToleranceKind::Flatness)
-        .map(|t| pmi::GeometricTolerance {
+        .map(|t| {
+            let mut t = t.clone();
             // Specify's provenance marker, which another tool does not write.
-            description: None,
-            ..t.clone()
+            t.description = None;
+            t
         })
         .collect();
     assert_eq!(flatness.len(), 1);
-    let added = pmi::PartPmi {
-        features: read.parts[0].features.clone(),
-        tolerances: flatness,
-        ..Default::default()
-    };
+    let mut added = pmi::PartPmi::default();
+    added.features = read.parts[0].features.clone();
+    added.tolerances = flatness;
     let doc = Document::parse(bytes).unwrap();
     let defs = haecceity::step::read_part_definitions(doc.bytes()).unwrap();
     let (edit, _) = pmi::write(
@@ -804,23 +803,15 @@ fn mixed_provenance_notes_contradict_the_stored_list() {
 
 fn with_general_note(bytes: Vec<u8>, text: &str, index: i64) -> Vec<u8> {
     use haecceity::pmi::{AttributeSet, AttributeValue, PartPmi};
-    let note = AttributeSet {
-        name: "semantic text".into(),
-        on: None,
-        items: vec![
-            ("general note".into(), AttributeValue::Text(text.into())),
-            ("note index".into(), AttributeValue::Integer(index)),
-        ],
-        description: None,
-        general_property: None,
-    };
-    with_foreign(
-        bytes,
-        PartPmi {
-            attributes: vec![note],
-            ..Default::default()
-        },
-    )
+    let mut note = AttributeSet::default();
+    note.name = "semantic text".into();
+    note.items = vec![
+        ("general note".into(), AttributeValue::Text(text.into())),
+        ("note index".into(), AttributeValue::Integer(index)),
+    ];
+    let mut added = PartPmi::default();
+    added.attributes = vec![note];
+    with_foreign(bytes, added)
 }
 
 /// "No notes" stored, then another tool adds a general note: the file's note contradicts the
@@ -904,14 +895,10 @@ fn another_tools_thread_on_a_general_hole_contradicts_it() {
     thread.feature = *feature;
     thread.partial_area = Some(*feature);
     thread.runout = None;
-    let edited = load(with_foreign(
-        bytes,
-        PartPmi {
-            features: read.parts[0].features.clone(),
-            threads: vec![thread],
-            ..Default::default()
-        },
-    ));
+    let mut added = PartPmi::default();
+    added.features = read.parts[0].features.clone();
+    added.threads = vec![thread];
+    let edited = load(with_foreign(bytes, added));
     let threads: Vec<_> = specify_pmi::existing::read_existing(&edited)
         .unwrap()
         .into_iter()

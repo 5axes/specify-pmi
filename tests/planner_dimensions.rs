@@ -45,9 +45,11 @@ fn plate_writes_every_required_quantity_and_basics_use_the_pattern_origin() {
     input.datums = i
         .datums
         .iter()
-        .map(|d| quiddity::dimensioning::Datum {
-            label: d["letter"].as_str().unwrap().into(),
-            faces: serde_json::from_value(d["faces"].clone()).unwrap(),
+        .map(|d| {
+            quiddity::dimensioning::Datum::new(
+                d["letter"].as_str().unwrap().into(),
+                serde_json::from_value(d["faces"].clone()).unwrap(),
+            )
         })
         .collect();
     assert_eq!(quiddity::dimensioning::plan(&input).0.len(), 11);
@@ -549,13 +551,9 @@ fn an_unknown_bottom_is_reported_without_inventing_a_blind_depth() {
     let given = json!({"part.material":"steel"});
     let i = rules::apply_with_defaults(&a, given.as_object().unwrap(), true).unwrap();
     assert!(!required(&i).iter().any(|r| r.id == "dim:hole:5/bore.depth"));
-    let (bytes, report) = writer::write_bytes(&p, &i, None).unwrap();
-    assert!(
-        report
-            .not_written
-            .iter()
-            .any(|r| r.contains("dim:hole:5/bore.depth: bottom is unknown"))
-    );
+    // quiddity 0.7.0-rc.3 plans no bore.depth for an unknown bottom (it conveys the extent),
+    // so there is no planned depth for Specify to refuse; nothing 5.4 is written.
+    let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
     let back = part::load_bytes("unknown.step", bytes).unwrap();
     assert!(!model(&back).parts[0].dimensions.iter().any(|d|
         matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if n.value.to_f64()==5.4)));
@@ -719,14 +717,17 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
             pmi::Feature::Derived { from, .. } => {
                 from.iter().flat_map(|id| faces(p, *id)).collect()
             }
+            _ => panic!("unrecognised variant"),
         }
     }
     let mut depth = 0;
     let mut location = 0;
+    // quiddity 0.7.0-rc.3 measures the 254 bore's depth from the surface it opens on: 101.6,
+    // not 92.08.
     for d in &pmi.dimensions {
         if d.tolerance == pmi::DimTolerance::None
             && matches!(d.nominal.as_ref().map(|n| &n.quantity),
-                Some(pmi::Quantity::Length(length)) if (length.mm() - 92.08).abs() < 1e-8)
+                Some(pmi::Quantity::Length(length)) if (length.mm() - 101.6).abs() < 1e-8)
         {
             let pmi::DimensionKind::Location {
                 from,
@@ -750,6 +751,7 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
         let id = match d.kind {
             pmi::DimensionKind::Size { feature, .. } => feature,
             pmi::DimensionKind::Location { to, .. } => to,
+            _ => panic!("unrecognised variant"),
         };
         let support = faces(pmi, id);
         if !support.contains(&37) {
@@ -775,7 +777,7 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
                     panic!("length")
                 };
                 assert!(
-                    (length.mm() - 92.08).abs() >= 1e-8,
+                    (length.mm() - 101.6).abs() >= 1e-8,
                     "depth must not be a dimensional size"
                 );
             }
@@ -783,6 +785,7 @@ fn blind_hole_diameters_and_axis_locations_stay_on_bores_but_depth_uses_planes()
                 assert_eq!(support, [37, 51, 53, 54, 56], "{d:?}");
                 location += 1
             }
+            _ => panic!("unrecognised variant"),
         }
     }
     assert_eq!(depth, 1);

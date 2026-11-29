@@ -33,13 +33,10 @@ fn note(text: &str, index: Option<i64>) -> AttributeSet {
     if let Some(index) = index {
         items.push((writer::NOTE_INDEX.into(), AttributeValue::Integer(index)));
     }
-    AttributeSet {
-        name: writer::SEMANTIC_TEXT.into(),
-        on: None,
-        items,
-        description: None,
-        general_property: None,
-    }
+    let mut set = AttributeSet::default();
+    set.name = writer::SEMANTIC_TEXT.into();
+    set.items = items;
+    set
 }
 
 #[test]
@@ -235,20 +232,23 @@ fn foreign_semantic_notes_are_read_by_index_without_stored_answers_or_text_migra
         note("first", Some(1)),
         note("also second", Some(2)),
         note("invalid index, appended", Some(0)),
-        AttributeSet {
-            on: Some(pmi::NoteOwner::Feature(pmi::FeatureId(0))),
-            ..note("feature only", Some(1))
+        {
+            let mut set = note("feature only", Some(1));
+            set.on = Some(pmi::NoteOwner::Feature(pmi::FeatureId(0)));
+            set
         },
-        AttributeSet {
-            name: "drawing notes".into(),
-            ..note("drawing only", Some(1))
+        {
+            let mut set = note("drawing only", Some(1));
+            set.name = "drawing notes".into();
+            set
         },
-        AttributeSet {
-            items: vec![(
+        {
+            let mut set = note("unused", None);
+            set.items = vec![(
                 "edge condition".into(),
                 AttributeValue::Text("Deburr".into()),
-            )],
-            ..note("unused", None)
+            )];
+            set
         },
     ];
     let (bytes, _) = writer::write_bytes_with(&loaded, &intent, None, &attributes).unwrap();

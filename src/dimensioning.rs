@@ -62,68 +62,6 @@ pub(crate) fn input(part: &haecceity::Part) -> Result<Input, String> {
     Input::from_recognition(part, vec![], Policy::default())
 }
 
-/// The shared planner has a single height ladder. Feed any other recognised
-/// levels through its per-axis plane stations, using exact plane coordinates.
-pub(crate) fn step_levels(
-    input: &mut Input,
-    features: &[crate::rules::records::Feature<'_>],
-    general: &[Map<String, Value>],
-) -> Result<(), crate::rules::Error> {
-    use haecceity::geom::dot;
-
-    let axes = [input.frame.x, input.frame.y, input.frame.z];
-    // A retained physical measurement already gives this station its row.
-    // Keep its original reference faces and therefore its existing ID.
-    let measured: BTreeSet<_> = general
-        .iter()
-        .filter(|row| {
-            row.get("kind").and_then(Value::as_str) == Some("location")
-                && row.get("feature").and_then(Value::as_str) == Some("")
-                && deferred(input, row)
-        })
-        .flat_map(|row| ids(row, "faces"))
-        .collect();
-    for level in features.iter().filter(|f| f.family == "step_levels") {
-        let Some(direction) = level
-            .get("height_axis")?
-            .and_then(crate::features::axis_direction)
-        else {
-            continue;
-        };
-        let Some(axis) = axes
-            .iter()
-            .position(|&a| dot(a, direction).abs() > 1.0 - 1e-6)
-        else {
-            continue;
-        };
-        let faces: Vec<_> = level
-            .faces()?
-            .iter()
-            .filter_map(|&f| usize::try_from(f).ok())
-            .collect();
-        for plane in input
-            .planes
-            .iter()
-            .filter(|p| p.axis == axis && overlaps(&faces, &p.support.faces))
-        {
-            let at = plane.support.at[axis];
-            let same = |s: &Support| s.body == plane.support.body && (s.at[axis] - at).abs() < 1e-4;
-            if plane.support.faces.iter().any(|f| measured.contains(f))
-                || (axis == input.steps.axis && input.steps.heights.iter().any(same))
-                || input
-                    .steps
-                    .shoulders
-                    .iter()
-                    .any(|p| p.axis == axis && same(&p.support))
-            {
-                continue;
-            }
-            input.steps.shoulders.push(plane.clone());
-        }
-    }
-    Ok(())
-}
-
 /// A supporting cap has no standalone location. Quiddity's own level
 /// inventory determines step measurements, independently of other plane lengths.
 pub(crate) fn general_plane_rows(general: &mut Vec<Map<String, Value>>, metadata: &Value) {
@@ -477,10 +415,10 @@ pub(crate) fn apply(
         .datums
         .iter()
         .filter_map(|r| {
-            Some(Datum {
-                label: r.get("letter")?.as_str()?.into(),
-                faces: ids(r, "faces"),
-            })
+            Some(Datum::new(
+                r.get("letter")?.as_str()?.into(),
+                ids(r, "faces"),
+            ))
         })
         .collect();
     let general = intent.part.get("general_tolerance").and_then(Value::as_str);
@@ -736,9 +674,20 @@ pub(crate) fn apply(
                 .iter()
                 .all(|h| covered_locations.contains(&(h.support.feature.clone(), plane.axis)))
     };
+    // A step level's shoulder (a `plane:` support the planner locates itself) does not defer
+    // a row on its plane: a stated location there joins its stations for the planner (rc.3
+    // conveys a planned interval a stated chain already joins, e.g. FTC-09's 0.14 in, 88 to 90).
+    let mut without_levels = input.clone();
+    without_levels
+        .steps
+        .shoulders
+        .retain(|p| !p.support.feature.starts_with("plane:"));
     for r in &intent.requirements {
         let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
-        if generation_covered(r) || !matches!(kind, "size" | "location") || deferred(&input, r) {
+        if generation_covered(r)
+            || !matches!(kind, "size" | "location")
+            || deferred(&without_levels, r)
+        {
             continue;
         }
         let faces = ids(r, "faces");
@@ -768,14 +717,14 @@ pub(crate) fn apply(
                         selected.iter().cloned().collect::<Vec<_>>().join(",")
                     )
                 };
-                Some(Required {
-                    id: format!(
+                let mut required = Required::new(
+                    format!(
                         "dim:{feature}/{}",
                         r.get("size_kind")
                             .and_then(Value::as_str)
                             .unwrap_or("bore.diameter")
                     ),
-                    kind: Kind::Size {
+                    Kind::Size {
                         feature,
                         role: if r
                             .get("size_kind")
@@ -792,13 +741,12 @@ pub(crate) fn apply(
                             .and_then(|v| serde_json::from_value(v).ok())
                             .unwrap_or(shared::SizeKind::Diameter),
                     },
-                    nominal: r.get("nominal")?.as_f64()?,
-                    count: selected.len(),
-                    pattern: None,
-                    tolerance: contract(r),
-                    reference: None,
-                    covers: selected.into_iter().collect(),
-                })
+                    r.get("nominal")?.as_f64()?,
+                    selected.len(),
+                    contract(r),
+                );
+                required.covers = selected.into_iter().collect();
+                Some(required)
             })
         } else {
             let to = support(&input, &faces, &group_supports);
@@ -819,16 +767,19 @@ pub(crate) fn apply(
                                 })
                                 .unwrap_or(0)
                         });
-                    Some(Required {
-                        id: format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
-                        nominal: r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
-                        covers: vec![to.feature.clone()],
-                        kind: Kind::Location { from, to, axis },
-                        count: 1,
-                        pattern: None,
-                        tolerance: contract(r),
-                        reference: None,
-                    })
+                    let mut required = Required::new(
+                        format!("dim:{}/to/{}/{}", from.feature, to.feature, axis),
+                        Kind::Location {
+                            from,
+                            to: to.clone(),
+                            axis,
+                        },
+                        r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+                        1,
+                        contract(r),
+                    );
+                    required.covers = vec![to.feature];
+                    Some(required)
                 }
                 _ => None,
             }
@@ -875,7 +826,74 @@ pub(crate) fn apply(
             input.specified.push(s.clone());
         }
     }
+    // A retained physical measurement already locates its station. State it to the planner
+    // so specified-wins retires the generated location there; the row itself stays as it is,
+    // keeping its reference faces and therefore its ID. A row is retained on its own
+    // account, not merely because a step level's shoulder now sits on its station.
+    let mut retained = BTreeSet::new();
+    // The retained rows, kept whole.
+    let mut kept = Vec::new();
+    for r in &intent.general {
+        if r.get("kind").and_then(Value::as_str) != Some("location")
+            || r.get("feature").and_then(Value::as_str) != Some("")
+            || !deferred(&without_levels, r)
+        {
+            continue;
+        }
+        let (faces, reference) = (ids(r, "faces"), ids(r, "reference"));
+        // Only the recognised step levels the planner locates as plane shoulders. The row
+        // measures that station whichever of its ends lies on it; the planner's location
+        // then runs from the row's other end.
+        let on_level = |faces: &[usize]| {
+            input.steps.shoulders.iter().any(|p| {
+                p.support.feature.starts_with("plane:") && overlaps(faces, &p.support.faces)
+            })
+        };
+        let reversed = !on_level(&faces);
+        let (from, to) = if !reversed {
+            (reference, faces)
+        } else if on_level(&reference) {
+            (faces, reference)
+        } else {
+            continue;
+        };
+        let (Some(from), Some(to)) = (support(&input, &from, &[]), support(&input, &to, &[]))
+        else {
+            continue;
+        };
+        let Some(axis) = input
+            .planes
+            .iter()
+            .find(|p| p.support == from)
+            .map(|p| p.axis)
+        else {
+            continue;
+        };
+        let mut s = Required::new(
+            format!("retained:dim:{}/to/{}/{axis}", from.feature, to.feature),
+            Kind::Location {
+                from,
+                to: to.clone(),
+                axis,
+            },
+            r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+            1,
+            contract(r),
+        );
+        s.covers = vec![to.feature];
+        retained.insert(s.id.clone());
+        input.specified.push(s);
+        kept.push(r.clone());
+    }
     let (mut required, _) = shared::plan(&input);
+    required.retain(|r| !retained.contains(&r.id));
+    // A curved end's tangent station (quiddity's `end:` support, which replaced the bounding-box
+    // envelope in 0.7.0) cannot anchor semantic location PMI: on its cylinder, a location reads
+    // as one to the cylinder's axis. Like the envelope's, these locations are left to a drawing.
+    required.retain(|r| {
+        !matches!(&r.kind, Kind::Location { from, to, .. }
+            if from.feature.starts_with("end:") || to.feature.starts_with("end:"))
+    });
     // The thread callout already carries these atomic drilling requirements.
     // Keep enlargements (counterbores, spotfaces, countersinks) independent.
     required.retain(|r| {
@@ -1217,8 +1235,23 @@ pub(crate) fn apply(
         .filter_map(|id| input.holes.iter().find(|h| h.support.feature == *id))
         .flat_map(|h| h.support.faces.iter().copied())
         .collect();
+    // A plane row on a planned step level stays only when retained above or when the plan
+    // does not locate the plane it measures; otherwise the planner's own location replaces it, rather
+    // than a second baseline to the same station.
+    let planned_planes: BTreeSet<usize> = required
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Location { from, to, .. } => Some([from, to]),
+            _ => None,
+        })
+        .flatten()
+        .filter(|s| s.plane)
+        .flat_map(|s| s.faces.iter().copied())
+        .collect();
     intent.general.retain(|r| {
-        deferred(&input, r)
+        deferred(&without_levels, r)
+            || kept.contains(r)
+            || (deferred(&input, r) && !ids(r, "faces").iter().any(|f| planned_planes.contains(f)))
             || (feature_table
                 && r.get("kind").and_then(Value::as_str) == Some("size")
                 && !ids(r, "faces").iter().any(|f| diameter_faces.contains(f)))
@@ -1259,6 +1292,17 @@ pub(crate) fn apply(
                 to.faces.clone(),
                 from.faces.clone(),
             ),
+            // A planner kind this build does not know is reported, never written as a known one.
+            other => {
+                unresolved.push(
+                    json!({"kind":"location","faces":[],"feature":required.covers.join(","),
+                    "not_written_reason":format!("shared planner {}: unrecognised requirement kind {other:?}",required.id)})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                );
+                continue;
+            }
         };
         let (faces, reference) = witnesses
             .as_ref()
@@ -1325,6 +1369,17 @@ pub(crate) fn apply(
             }
             Tolerance::Untoleranced => {}
             Tolerance::Explicit(_) => {}
+            // A tolerance this build does not know is reported, never written as a known one.
+            other => {
+                unresolved.push(
+                    json!({"kind":"location","faces":[],"feature":required.covers.join(","),
+                    "not_written_reason":format!("shared planner {}: unrecognised tolerance {other:?}",required.id)})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                );
+                continue;
+            }
         }
         let is_general = matches!(
             required.tolerance,
@@ -1339,6 +1394,8 @@ pub(crate) fn apply(
                 used.insert(from.feature.clone());
                 used.insert(to.feature.clone());
             }
+            // Rejected above: a kind this build does not know never reaches here.
+            _ => {}
         }
         if let Kind::Location { .. } = &required.kind {
             let alias = format!("coincident:{}", required.id);

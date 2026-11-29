@@ -419,6 +419,8 @@ impl Reading {
                     faces_of(pmi, &[*from]),
                     faces_of(pmi, &[*to]),
                 ),
+                // A kind this build does not know is not listed, never listed as a known one.
+                _ => continue,
             };
             let owned = provenance::dimension(doc, &prov.dimensions[i]);
             // One Specify wrote with no tolerance of its own is a dimension the general
@@ -479,6 +481,8 @@ impl Reading {
                     _ => (None, None),
                 },
                 DimTolerance::None | DimTolerance::Basic => (None, None),
+                // A tolerance form this build does not know: the dimension is not listed.
+                _ => continue,
             };
             if let DimTolerance::Fit { class, .. } = &dimension.tolerance {
                 item.fields
@@ -498,11 +502,15 @@ impl Reading {
                     Some(DimensionKind::Size { feature, .. }) => faces_of(pmi, &[*feature]),
                     Some(DimensionKind::Location { from, to, .. }) => faces_of(pmi, &[*from, *to]),
                     None => Vec::new(),
+                    // A dimension kind this build does not know: the tolerance is not listed.
+                    Some(_) => continue,
                 },
                 ToleranceTarget::Relation {
                     relating, related, ..
                 } => faces_of(pmi, &[*relating, *related]),
                 ToleranceTarget::WholePart => Vec::new(),
+                // A target this build does not know: the tolerance is not listed.
+                _ => continue,
             };
             let mut item =
                 ExistingPmi::new("geometric_tolerance", tolerance_type(tolerance.kind), faces);
@@ -845,6 +853,8 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
                 m.insert("faces2".into(), Value::from(faces_of(pmi, &[*to])));
                 m
             }
+            // A kind this build does not know is not listed.
+            _ => continue,
         };
         if let Some(n) = &d.nominal {
             m.insert("value".into(), Value::from(value(n)));
@@ -858,11 +868,15 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
                 Some(DimensionKind::Size { feature, .. }) => faces_of(pmi, &[*feature]),
                 Some(DimensionKind::Location { from, to, .. }) => faces_of(pmi, &[*from, *to]),
                 None => Vec::new(),
+                // A dimension kind this build does not know: the tolerance is not listed.
+                Some(_) => continue,
             },
             ToleranceTarget::Relation {
                 relating, related, ..
             } => faces_of(pmi, &[*relating, *related]),
             ToleranceTarget::WholePart => Vec::new(),
+            // A target this build does not know: the tolerance is not listed.
+            _ => continue,
         };
         out.push(Value::Object(item(
             "geometric_tolerance",
@@ -878,6 +892,8 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
         let kind = match t.side {
             pmi::ThreadSide::Internal => "internal thread",
             pmi::ThreadSide::External => "external thread",
+            // A side this build does not know: the thread is not listed.
+            _ => continue,
         };
         out.push(Value::Object(item(
             "note",
@@ -950,7 +966,8 @@ pub(crate) fn general_tolerance_shown(
             GeneralTolerance::Table { cells, .. } => {
                 crate::tolerance_block::table_text(cells, file_unit)
             }
-            GeneralTolerance::Class { .. } => None,
+            // A class states no table, and a form this build does not know is not read as one.
+            GeneralTolerance::Class { .. } | _ => None,
         })
         .collect();
     let table = (!tables.is_empty()).then(|| tables.join(crate::tolerance_block::SEPARATOR));
@@ -1088,6 +1105,8 @@ fn notes(
         let kind = match thread.side {
             pmi::ThreadSide::Internal => "internal thread",
             pmi::ThreadSide::External => "external thread",
+            // A side this build does not know: the thread is not listed.
+            _ => continue,
         };
         add(
             kind,
@@ -1204,6 +1223,7 @@ fn thread_said(t: &pmi::Thread, p: &PartPmi) -> Said {
         Value::from(match t.side {
             pmi::ThreadSide::Internal => "internal",
             pmi::ThreadSide::External => "external",
+            _ => "unrecognised",
         }),
     );
     let spec = t.qualifier.clone().filter(|q| !q.is_empty());
@@ -1292,6 +1312,7 @@ fn knurl_said(k: &pmi::Knurl) -> Said {
         pmi::KnurlPattern::Straight => "straight",
         pmi::KnurlPattern::Diamond => "diamond",
         pmi::KnurlPattern::Diagonal => "diagonal",
+        _ => "unrecognised",
     };
     let mut said = Said::text(&format!(
         "{pattern} knurl, pitch {} mm, major ⌀{} mm",
@@ -1372,6 +1393,8 @@ pub(crate) fn dimension_notation(d: &pmi::Dimension) -> (String, bool) {
             DimensionKind::Location {
                 kind, path, angle, ..
             } => location_type(kind, path.is_some(), angle.is_some()),
+            // A kind this build does not know is named as such.
+            _ => "Unrecognised",
         };
         text = format!("{}, no value stated", readable_type(r#type));
     }
@@ -1442,6 +1465,8 @@ fn datum_modifier(m: &pmi::DatumModifier) -> String {
                 .replace('_', " "),
             haecceity::presentation::tolerance::number(v.decimal())
         ),
+        // A modifier this build does not know is shown as such, never as a known one.
+        _ => "[unrecognised modifier]".into(),
     }
 }
 
@@ -1546,6 +1571,7 @@ pub(crate) fn tolerance_notation(t: &pmi::GeometricTolerance, p: &PartPmi) -> (S
                 pmi::AuxiliaryClassification::UnlessOtherwiseSpecified => {
                     "unless otherwise specified"
                 }
+                _ => "unrecognised",
             }
             .into(),
         );
@@ -1668,6 +1694,8 @@ pub(crate) fn faces_in_arena(arena: &[Feature], features: &[FeatureId]) -> Vec<u
             Some(Feature::Items(items)) => out.extend(items.iter().filter_map(|a| match a {
                 Anchor::Face(face) => Some(face.0),
                 Anchor::Edge(_) | Anchor::Geometry(_) => None,
+                // An anchor this build does not know names no face.
+                _ => None,
             })),
             Some(Feature::Group { members, .. }) => {
                 for m in members {
@@ -1679,7 +1707,8 @@ pub(crate) fn faces_in_arena(arena: &[Feature], features: &[FeatureId]) -> Vec<u
                     walk(arena, *m, seen, out);
                 }
             }
-            None => {}
+            // No such feature, or a kind this build does not know: it contributes no faces.
+            Some(_) | None => {}
         }
     }
     let (mut seen, mut out) = (BTreeSet::new(), BTreeSet::new());
@@ -1697,6 +1726,9 @@ pub(crate) fn value(v: &PmiValue) -> f64 {
         Quantity::Length(l) => l.mm(),
         Quantity::Angle(a) if a.unit == AngleUnit::Degree => a.value.to_f64(),
         Quantity::Angle(a) => a.rad().to_degrees(),
+        // A quantity this build does not know has no value in mm or degrees: NaN, which
+        // compares equal to nothing and serialises as null.
+        _ => f64::NAN,
     }
 }
 
@@ -1828,6 +1860,8 @@ pub fn tolerance_type(kind: ToleranceKind) -> &'static str {
         K::SurfaceProfile => "ProfileOfSurface",
         K::Symmetry => "Symmetry",
         K::TotalRunout => "TotalRunout",
+        // A kind this build does not know is named as such, never as a known one.
+        _ => "Unrecognised",
     }
 }
 

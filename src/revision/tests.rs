@@ -28,26 +28,31 @@ fn report() -> Revised {
         new_unstated: Vec::new(),
         faces: BTreeMap::new(),
         gone: vec![],
-        correspondence: Some(Correspondence {
-            fingerprint_version: String::new(),
-            alignment: qc::Alignment {
-                found: true,
-                rotation: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
-                translation: [0.; 3],
-                anchors: 0,
-                inliers: 0,
-                symmetric: false,
-                axisymmetric: false,
-                axis: None,
-                fold: None,
-                rms: 0.,
-            },
-            features: vec![],
-            new_features: vec![],
-            faces: vec![],
-            new_faces: vec![],
-            questions: vec![],
-        }),
+        // `Correspondence` is `#[non_exhaustive]` (quiddity 0.7.0): read one rather than build it.
+        correspondence: Some(
+            serde_json::from_value(json!({
+                "fingerprint_version": "",
+                "verdict": "unchanged",
+                "alignment": {
+                    "found": true,
+                    "rotation": [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                    "translation": [0., 0., 0.],
+                    "anchors": 0,
+                    "inliers": 0,
+                    "symmetric": false,
+                    "axisymmetric": false,
+                    "axis": null,
+                    "fold": null,
+                    "rms": 0.,
+                },
+                "features": [],
+                "new_features": [],
+                "faces": [],
+                "new_faces": [],
+                "questions": [],
+            }))
+            .unwrap(),
+        ),
         still: true,
     }
 }
@@ -291,11 +296,11 @@ fn chamfer_continuation_requires_carried_faces_matching_sizes_and_tangent_fillet
         }))
         .unwrap()
     };
-    let mut prints = qc::Fingerprints {
-        fingerprint_version: String::new(),
-        scale: 1000.,
-        features: vec![],
-        faces: vec![
+    let mut prints = {
+        let mut prints = qc::Fingerprints::new(1000.);
+        prints.fingerprint_version = String::new();
+        prints.features = vec![];
+        prints.faces = vec![
             face(10, &[(11, "smooth"), (31, "smooth"), (32, "convex")]),
             face(11, &[(10, "smooth"), (12, "smooth"), (20, "convex")]),
             face(12, &[(11, "smooth"), (13, "smooth")]),
@@ -303,7 +308,8 @@ fn chamfer_continuation_requires_carried_faces_matching_sizes_and_tangent_fillet
             face(30, &[(20, "convex")]),
             face(31, &[(10, "smooth"), (20, "convex")]),
             face(32, &[(10, "convex"), (20, "convex")]),
-        ],
+        ];
+        prints
     };
     let original: Vec<_> = new.iter().skip(1).map(|f| change(f, "new")).collect();
     let mut changes = original.clone();
@@ -444,11 +450,10 @@ fn coowning_body_fingerprints_never_alias_individual_features() {
         feature("face_grooves", "face_grooves:1.2", json!({}), vec![1, 2]),
         feature("turned_bodies", "turned_bodies:1.2", json!({}), vec![1, 2]),
     ];
-    let prints = qc::Fingerprints {
-        fingerprint_version: String::new(),
-        scale: 1.,
-        faces: vec![],
-        features: ["face_grooves", "turned_bodies"]
+    let prints = {
+        let mut prints = qc::Fingerprints::new(1.);
+        prints.fingerprint_version = String::new();
+        prints.features = ["face_grooves", "turned_bodies"]
             .into_iter()
             .map(|family| {
                 serde_json::from_value(json!({
@@ -463,7 +468,9 @@ fn coowning_body_fingerprints_never_alias_individual_features() {
                 }))
                 .unwrap()
             })
-            .collect(),
+            .collect();
+        prints.faces = vec![];
+        prints
     };
     let mapped = records(&fs, &prints);
     assert_eq!(mapped.len(), 2);

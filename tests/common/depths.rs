@@ -19,6 +19,7 @@ pub fn faces(p: &pmi::PartPmi, id: pmi::FeatureId) -> BTreeSet<usize> {
             members.iter().flat_map(|id| faces(p, *id)).collect()
         }
         pmi::Feature::Derived { from, .. } => from.iter().flat_map(|id| faces(p, *id)).collect(),
+        _ => panic!("unrecognised variant"),
     }
 }
 pub struct DepthEnd {
@@ -70,6 +71,7 @@ pub fn depth_ends(p: &pmi::PartPmi, part: &haecceity::Part, id: pmi::FeatureId) 
                     pmi::Anchor::Geometry(_) => {
                         panic!("a supplemental depth point needs a deriving aspect")
                     }
+                    _ => panic!("unrecognised variant"),
                 })
                 .collect()
         }
@@ -117,6 +119,7 @@ pub fn depth_ends(p: &pmi::PartPmi, part: &haecceity::Part, id: pmi::FeatureId) 
                 })
                 .collect()
         }
+        _ => panic!("unrecognised variant"),
     }
 }
 
@@ -167,7 +170,10 @@ pub fn checked_depth_ends(
                         && (e.plane || norm(cross(sub(e.at, origin), direction)) < 1e-6)
                         && (e.edges.iter().any(|i| hole_edges.contains(i))
                             || e.faces.iter().any(|f| {
-                                h.support.faces.contains(f)
+                                // A depth starts on the surface the hole opens on, which a
+                                // chamfer or counterbore can keep off the bore's own edges.
+                                r.start.contains(f)
+                                    || h.support.faces.contains(f)
                                     || part.faces[*f]
                                         .loops
                                         .iter()

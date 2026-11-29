@@ -83,6 +83,7 @@ fn cells(p: &PartPmi) -> Vec<(String, String, LengthUnit)> {
         .filter_map(|g| match g {
             GeneralTolerance::Table { cells, .. } => Some(cells),
             GeneralTolerance::Class { .. } => None,
+            _ => panic!("unrecognised variant"),
         })
         .collect();
     assert_eq!(tables.len(), 1, "one table: {:?}", p.general);
@@ -106,6 +107,7 @@ fn cells(p: &PartPmi) -> Vec<(String, String, LengthUnit)> {
                     CellValue::Value(v) if n == "plus minus tolerance value" => match &v.quantity {
                         Quantity::Length(l) => Some((l.value.as_str().to_string(), l.unit.clone())),
                         Quantity::Angle(_) => None,
+                        _ => panic!("unrecognised variant"),
                     },
                     _ => None,
                 })

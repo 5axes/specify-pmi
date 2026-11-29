@@ -252,7 +252,7 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             4,
             66,
             43,
-            56,
+            55, // 0.7.0-rc.3 plans no depth for hole 128.220's unknown bottom (was a refused row).
             42, // 0.5.5 removes the two supporting-cap locations.
             3,
         ),

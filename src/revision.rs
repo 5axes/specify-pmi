@@ -1413,8 +1413,8 @@ pub fn diff_with_options(
             .map_err(|e| api::Error::Analysis(format!("the analysis's features: {e}")))
     };
     let (old_features, new_features) = (features(&old_analysis)?, features(&new_analysis)?);
-    let corr =
-        qc::correspond(&old_q.fingerprints, &new_q.fingerprints).map_err(api::Error::Analysis)?;
+    let corr = qc::correspond(&old_q.fingerprints, &new_q.fingerprints)
+        .map_err(|e| api::Error::Analysis(e.to_string()))?;
     let geometric_faces: BTreeMap<usize, Bind> = corr
         .faces
         .iter()
@@ -2104,6 +2104,14 @@ fn other_faces(
                 out.push(c);
             }
             Class::New => {}
+            // A class this build does not know is reported as it stands, never as a known one.
+            _ => {
+                if unclaimed(Some(e.old), e.new)
+                    && let Some(f) = old_faces.get(e.old).and_then(Option::as_ref)
+                {
+                    out.push(alone("unrecognised", Some(e.old), e.new, f));
+                }
+            }
         }
     }
     for &n in &corr.new_faces {

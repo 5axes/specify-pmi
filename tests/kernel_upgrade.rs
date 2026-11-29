@@ -495,10 +495,28 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
                 }
             }
         }
+        // An axial frame fixes only its axis: its x and y are any pair about it, so a moved
+        // turned part may report another pair (quiddity 0.7.0 plans the pin's step levels).
+        let mut actual_intent = ib.to_dict();
+        for intent in [&mut expected_intent, &mut actual_intent] {
+            for collection in ["requirements", "general"] {
+                for row in intent[collection].as_array_mut().unwrap() {
+                    if let Some(frame) = row
+                        .get_mut("planner")
+                        .and_then(|p| p.get_mut("frame"))
+                        .and_then(Value::as_object_mut)
+                        .filter(|frame| frame.get("gauge") == Some(&json!("axial")))
+                    {
+                        frame.remove("x");
+                        frame.remove("y");
+                    }
+                }
+            }
+        }
         let differences = common::compare(
             name,
             &expected_intent,
-            &ib.to_dict(),
+            &actual_intent,
             &common::Tolerances::default().with("*", 1e-5, 1e-8),
         );
         assert!(differences.is_empty(), "{name}: {differences:?}");
@@ -609,7 +627,8 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
                         item["type"] == "Location_LinearDistance"
                             && item["origin"] == "general_tolerance"
                             && item["value"] == 3.52
-                            && item["faces"] == json!([2])
+                            // rc.3: from the surface the hole opens on, with its coplanar face 26.
+                            && item["faces"] == json!([2, 26])
                             && item["faces2"] == json!([24])
                     })
                     .count();
@@ -849,7 +868,8 @@ fn real_alpha6_ctc02_answers_exercise_changed_ids_and_explicit_refusals() {
     let resolved = carried(&base["answers"], &analysis);
     assert_eq!(resolved.len(), 32);
     let (_, reopened) = p11_resumed(&resolved, &analysis, &warnings);
-    // #100 adds the same holes' tip cones: 13 exact answer moves, two #82 refusals remain.
+    // #100 tip cones and quiddity 0.7.0 far_steps (two holes): 15 exact answer moves, two #82
+    // refusals remain.
     common::upgrade::check(&loaded, &base, &analysis, common::upgrade::CTC02);
     assert_eq!(resumed["unresolved"].as_array().unwrap().len(), 2);
     assert_eq!(warnings.len(), reopened.len() + 2, "{warnings:?}");

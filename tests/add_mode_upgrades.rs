@@ -62,20 +62,18 @@ fn six_ap203_repairs_refuse_kernel_add_but_specify_uses_replace_without_foreign_
             pmi::PartPmi::default(),
             "{name}: no foreign PMI"
         );
-        let model = pmi::PartPmi {
-            features: vec![pmi::Feature::Items(vec![pmi::Anchor::Face(
-                pmi::FaceIndex(0),
-            )])],
-            datums: vec![
-                pmi::Datum::new(
-                    pmi::DatumLabel::new("Z").unwrap(),
-                    Some(pmi::FeatureId(0)),
-                    vec![],
-                )
-                .unwrap(),
-            ],
-            ..Default::default()
-        };
+        let mut model = pmi::PartPmi::default();
+        model.features = vec![pmi::Feature::Items(vec![pmi::Anchor::Face(
+            pmi::FaceIndex(0),
+        )])];
+        model.datums = vec![
+            pmi::Datum::new(
+                pmi::DatumLabel::new("Z").unwrap(),
+                Some(pmi::FeatureId(0)),
+                vec![],
+            )
+            .unwrap(),
+        ];
         let error = pmi::write(
             &doc,
             &defs,

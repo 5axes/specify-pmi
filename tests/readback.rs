@@ -1100,6 +1100,7 @@ fn datum_modifier(m: &DatumModifier) -> String {
             .unwrap()
             .replace('_', " "),
         DatumModifier::WithValue { value, .. } => stated_value(value),
+        _ => panic!("unrecognised variant"),
     }
 }
 
@@ -1132,6 +1133,7 @@ fn dimension_facts(d: &pmi::Dimension) -> (Vec<String>, bool) {
             Qualifier::Minimum => "MIN".into(),
             Qualifier::Average => "AVG".into(),
             Qualifier::Other(s) => s.clone(),
+            _ => panic!("unrecognised variant"),
         });
     }
     for m in &d.modifiers {

@@ -127,10 +127,14 @@ impl Planner {
             // the representative source row. Store the measured target, as #77
             // requires; inspection allocation and carried sources are unchanged.
             let target = match pmi.dimensions.last().expect("dimension just appended").kind {
-                DimensionKind::Size { feature, .. } => feature,
-                DimensionKind::Location { to, .. } => to,
+                DimensionKind::Size { feature, .. } => Some(feature),
+                DimensionKind::Location { to, .. } => Some(to),
+                // A kind this build does not know keeps the source row's support.
+                _ => None,
             };
-            support = crate::existing::faces_in_arena(features, &[target]);
+            if let Some(target) = target {
+                support = crate::existing::faces_in_arena(features, &[target]);
+            }
         }
         let size = req.get("kind").and_then(Value::as_str) == Some("size");
         // Aggregate bodies, risers and plane-level features can contain a support without
@@ -181,11 +185,13 @@ impl Planner {
                 .and_then(|p| {
                     serde_json::from_value::<crate::dimensioning::Planned>(p.clone()).ok()
                 })
-                .map(|p| match p.required.kind {
-                    quiddity::dimensioning::Kind::Size { role, .. } => role,
+                .and_then(|p| match p.required.kind {
+                    quiddity::dimensioning::Kind::Size { role, .. } => Some(role),
                     quiddity::dimensioning::Kind::Location { axis, .. } => {
-                        format!("location.length.{}", ["x", "y", "z"][axis])
+                        Some(format!("location.length.{}", ["x", "y", "z"][axis]))
                     }
+                    // A kind this build does not know names no parameter.
+                    _ => None,
                 })
         });
         let parameter = planned_parameter.or_else(|| {
@@ -241,13 +247,8 @@ impl Planner {
                 AttributeValue::Text(serde_json::to_string(&source).expect("source serializes")),
             ));
         }
-        pmi.attributes.push(AttributeSet {
-            name: PROPERTY.into(),
-            on: Some(owner),
-            items,
-            description: None,
-            general_property: None,
-        });
+        pmi.attributes
+            .push(attribute_set(PROPERTY, Some(owner), items));
     }
 }
 
@@ -268,4 +269,18 @@ pub(crate) fn carry_source(pmi: &mut PartPmi, index: usize, old: &Source, finger
             set.items.push(("source".into(), value));
         }
     }
+}
+
+/// A user defined attribute set with no description or general property (haecceity's
+/// `AttributeSet` is `#[non_exhaustive]`, so it is built from its default).
+pub(crate) fn attribute_set(
+    name: &str,
+    on: Option<NoteOwner>,
+    items: Vec<(String, AttributeValue)>,
+) -> AttributeSet {
+    let mut set = AttributeSet::default();
+    set.name = name.to_string();
+    set.on = on;
+    set.items = items;
+    set
 }

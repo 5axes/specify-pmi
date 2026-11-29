@@ -958,6 +958,8 @@ fn attribute_ids(semantic: &mut Semantic, metadata: &mut Map<String, Value>) -> 
             Some(NoteOwner::Dimension(id)) => Some(("dimensions", id.0)),
             Some(NoteOwner::Tolerance(id)) => Some(("tolerances", id.0)),
             Some(NoteOwner::DatumTarget(id)) => Some(("datum_targets", id.0)),
+            // An owner this build does not know is refused, never attached to the part.
+            Some(_) => return Err("unrecognised attribute owner".into()),
             None => None,
         }
         .map(|(collection, index)| {
@@ -1250,6 +1252,7 @@ fn manufacturing_notation(
                             }
                         ),
                         A::OtherMeasure { value, unit, .. } => format!("{value} {unit}"),
+                        _ => "(unrecognised value)".into(),
                     };
                     format!("{key}: {value}")
                 })
@@ -1272,6 +1275,7 @@ fn manufacturing_notation(
             pmi::KnurlPattern::Straight => "straight",
             pmi::KnurlPattern::Diamond => "diamond",
             pmi::KnurlPattern::Diagonal => "diagonal",
+            _ => "unrecognised",
         };
         if let Some(meta) = metadata.get_mut(id) {
             meta["notation"] = json!(format!(
@@ -1316,6 +1320,8 @@ fn note_notation(semantic: &Semantic, metadata: &mut Map<String, Value>) {
             Source::Attribute(i) => ("attributes", i),
             Source::Note(i) => ("notes", i),
             Source::Material => continue,
+            // A note source this build does not know cannot be placed on an item.
+            _ => continue,
         };
         if let Some(id) = semantic.ids.get(collection).and_then(|ids| ids.get(index)) {
             texts.entry(id).or_default().push(row.text);
@@ -1583,13 +1589,7 @@ mod tests {
             encoded(presentation(
                 BTreeMap::from([("requirement".into(), vec![graphic(id, None)])]),
                 vec![],
-                vec![View {
-                    id: format!("{id}/view"),
-                    name: id.into(),
-                    direction: None,
-                    up: None,
-                    graphics: vec![id.into()],
-                }],
+                vec![View::new(format!("{id}/view"), id.into(), vec![id.into()])],
             ))
         };
         let mut scene = document("generated");
@@ -1615,20 +1615,21 @@ mod tests {
             ]),
             vec![graphic("unlinked", None)],
             vec![
-                View {
-                    id: "mixed".into(),
-                    name: "Mixed view".into(),
-                    direction: Some([0., 0., -1.]),
-                    up: Some([0., 1., 0.]),
-                    graphics: vec!["filtered".into(), "aliased".into(), "unlinked".into()],
+                {
+                    let mut v = View::new(
+                        "mixed".into(),
+                        "Mixed view".into(),
+                        vec!["filtered".into(), "aliased".into(), "unlinked".into()],
+                    );
+                    v.direction = Some([0., 0., -1.]);
+                    v.up = Some([0., 1., 0.]);
+                    v
                 },
-                View {
-                    id: "empty".into(),
-                    name: "Filtered view".into(),
-                    direction: None,
-                    up: None,
-                    graphics: vec!["filtered".into()],
-                },
+                View::new(
+                    "empty".into(),
+                    "Filtered view".into(),
+                    vec!["filtered".into()],
+                ),
             ],
         );
         graphics.items.remove("removed");

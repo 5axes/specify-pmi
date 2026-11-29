@@ -284,22 +284,20 @@ fn profiles_and_inside_rounds_keep_material_side_and_plain_descriptions() {
         p.features.push(pmi::Feature::Items(vec![pmi::Anchor::Face(
             pmi::FaceIndex(i),
         )]));
-        p.dimensions.push(pmi::Dimension {
-            kind: pmi::DimensionKind::Size {
+        let mut dimension = pmi::Dimension::new(
+            pmi::DimensionKind::Size {
                 feature,
                 kind,
                 path: None,
                 angle: None,
             },
-            nominal: Some(pmi::Value::length(
-                pmi::Decimal::parse(&radius.to_string()).unwrap(),
-                pmi::LengthUnit::Millimetre,
-            )),
-            tolerance: pmi::DimTolerance::None,
-            qualifier: None,
-            modifiers: vec![],
-            principle: None,
-        });
+            pmi::DimTolerance::None,
+        );
+        dimension.nominal = Some(pmi::Value::length(
+            pmi::Decimal::parse(&radius.to_string()).unwrap(),
+            pmi::LengthUnit::Millimetre,
+        ));
+        p.dimensions.push(dimension);
     }
     let doc = haecceity::p21::Document::parse(loaded.bytes.to_vec()).unwrap();
     let defs = haecceity::step::read_part_definitions(&loaded.bytes).unwrap();

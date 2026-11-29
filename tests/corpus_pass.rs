@@ -109,9 +109,6 @@ corpus_pass! {
 
 /// Known failures, by part and rule: each must still fail exactly that rule.
 const KNOWN: &[(&str, &str)] = &[
-    // The depth written on ten holes closes a chain with the file's own plane locations
-    // (add mode keeps NIST's dimensions as they are).
-    ("nist/nist_ctc_05_asme1_ap242#0", "closed chain"),
     // The accepted none decisions for datum A's flatness and datum B's control are dropped
     // on reopening: once datums A and B are written, the file's own tolerances state them.
     ("nist/nist_ctc_02_asme1_ap242#0", "resume"),
