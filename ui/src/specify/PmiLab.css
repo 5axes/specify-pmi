@@ -364,12 +364,13 @@
   .pmi-lab-show-bar label { min-height: 44px; gap: 8px; }
   .pmi-lab-show-bar input[type=checkbox] { width: 20px; height: 20px; }
 }
-/* Lift side overlays above the bottom show bar when a narrow 3D view wraps it onto multiple rows. */
+/* Lift side overlays above the bottom block when a narrow 3D view wraps it onto multiple rows: its
+   measured height (--pmi-lab-bottom-h, set by SpecifyReview), its 8px offset and a 6px gap. A view too
+   short for both keeps the pad inside it (about 130px tall) rather than lifting it out over the page. */
 @container (max-width: 760px) {
-  .pmi-lab-pad, .pmi-lab-partnotes { bottom: 68px; }
+  .pmi-lab-pad, .pmi-lab-partnotes { bottom: min(calc(var(--pmi-lab-bottom-h, 60px) + 14px), max(42px, calc(100cqh - 130px))); }
 }
 @container (max-width: 520px) {
-  .pmi-lab-pad, .pmi-lab-partnotes { bottom: 92px; }
   .pmi-lab-view-bar.with-tools { left: 10px; }
 }
 

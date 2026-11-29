@@ -207,6 +207,12 @@ export function createCadView(
     pinning: false, studioTool: false, zscaleTool: false, explodeTool: false,
     measureTools: true, selectTool: true, zebraTool: true, externalMeasurementBackend: false,
   });
+  // Without three-cad-viewer's stylesheet its tree is unstyled (not a flex column, no scroll box), so
+  // its rows get no height and none is drawn: say so, rather than leave an empty tree to be debugged.
+  const treeBox = container.querySelector('.tcv_cad_tree');
+  if (treeBox && getComputedStyle(treeBox).display !== 'flex') {
+    console.error("createCadView: three-cad-viewer's stylesheet is not loaded, so its tree draws no rows. Import three-cad-viewer's stylesheet (its \"/css\" export) or '@draftwright/specify-ui/style.css' in the host.");
+  }
   // Lit softly enough that a face's colour still reads.
   const options = { target: box.getCenter(new THREE.Vector3()).toArray(), up: 'Z' as const, control };
   const viewer: Viewer = new Viewer(display, options, change => {
@@ -232,9 +238,18 @@ export function createCadView(
   // part. Its Tools toggle opens them.
   const opened = setTimeout(() => {
     viewer.collapseNodes(CollapseState.ROOT, false);
-    if (container.clientWidth < 700) viewer.showToolsPanel(false);
+    // Not when the container has no size yet (made in a hidden tab): that is no phone.
+    if (container.clientWidth > 0 && container.clientWidth < 700) viewer.showToolsPanel(false);
+    drawTree();
   });
 
+  // The viewer's tree draws only the rows that are on screen, and only when told to (a scroll, a click):
+  // one laid out while hidden, or at no size, draws none and stays empty when it is shown. Told again
+  // after each resize, it draws the rows now visible.
+  const drawTree = () => { try { viewer.treeview?.update(); } catch { /* not rendered yet */ } };
+  // Also when the tree's own box changes size (its panel shown, its container laid out late), not only the view's.
+  const treeResized = new ResizeObserver(drawTree);
+  treeResized.observe(display.cadTreeScrollContainer);
   const canvas = viewer.getCanvas() as HTMLElement;
   // The canvas takes what the container has left after the viewer's own toolbar, margins and
   // borders, measured as drawn.
@@ -250,6 +265,7 @@ export function createCadView(
     }
     const [w, h] = size();
     viewer.resizeCadView(Math.max(w - chromeX, 200), 260, Math.max(h - chromeY, 160), true);
+    drawTree();
   };
   fit();
   const resized = new ResizeObserver(fit);
@@ -452,6 +468,7 @@ export function createCadView(
       cancelAnimationFrame(frame);
       for (const type of ['pointermove', 'pointerleave', 'pointerup']) container.removeEventListener(type, relight, true);
       resized.disconnect();
+      treeResized.disconnect();
       for (const { mesh } of drawn.values()) mesh.geometry.dispose();
       unlightGroup();
       viewer.dispose();

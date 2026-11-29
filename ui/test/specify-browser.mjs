@@ -292,6 +292,12 @@ try {
       const input = await label.locator('input').boundingBox();
       assert.ok(input && input.width >= 20, `Show checkbox "${name}" is drawn at touch size, got ${input?.width}`);
     }
+    // The pad (More view tools, roll, zoom) sits clear of the wrapped Show bar, whatever its height.
+    const bar = await page.locator('#specify-view .pmi-lab-show-bar').boundingBox();
+    const pad = await page.locator('#specify-view .pmi-lab-pad').boundingBox();
+    assert.ok(bar && pad, 'the Show bar and the pad are drawn');
+    assert.ok(pad.y + pad.height <= bar.y + 0.5 || pad.x + pad.width <= bar.x || pad.x >= bar.x + bar.width,
+      `the pad (y ${pad.y}..${pad.y + pad.height}) overlaps the Show bar (y ${bar.y}..${bar.y + bar.height}) on a phone`);
     await page.close();
   }
   // Many-plane part (CTC04) with General dimensions on in an 800x400 clipped viewer: view buttons
