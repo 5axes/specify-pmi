@@ -18,8 +18,8 @@ SIBLING = "pzfreo/draftwright"
 KERNEL = "pzfreo/quiddity"
 # Its name before the 2026-11-03 rename; GitHub redirects it, and released siblings still use it.
 FORMER_KERNEL = "pzfreo/quiddity-rust"
-# The reviewed kernel: release tag v0.7.0-rc.1.
-REQUIRED_PIN = ("tag", "v0.7.0-rc.1")
+# The reviewed kernel: release tag v0.7.0-rc.2.
+REQUIRED_PIN = ("tag", "v0.7.0-rc.2")
 
 
 def api(path):

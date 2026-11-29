@@ -17,7 +17,7 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (`Unchanged` rebinds through `face_map()`, `Symmetric` holds face answers back as the axisymmetric
   case did, `Changed` takes the changed-geometry path). Fingerprints saved by an earlier quiddity
   (`quiddity-rust/fingerprint/4`) now rebind. quiddity and haecceity are pinned to release tag
-  v0.7.0-rc.1 (`=0.7.0-rc.1`). Deleted from `src/resume.rs`: `tolerant_faces_match`,
+  v0.7.0-rc.2 (`=0.7.0-rc.2`). Deleted from `src/resume.rs`: `tolerant_faces_match`,
   `axisymmetric_ambiguous`, `unchanged_correspondence_map` (with `Unchanged`), the same-version
   fingerprint gate, the 0.01 mm `CENTROID_TOLERANCE_MM` and its helpers.
 - **`useSpecifyHost({ scene: true })` builds the 3D view's `drawn`**: the hook returns `drawn` and `sceneSemantic` (also in
