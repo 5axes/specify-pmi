@@ -1823,6 +1823,11 @@ fn raw_intent(
         })
         .transpose()?
         .or(stated_tolerance);
+    // The general dimensions are quiddity's plan, made at analysis from the part itself. An
+    // analysis from before the planner has none to give: it is read again, never trusted.
+    if tolerance.is_some() && ctx.analysis.get("dimensioning").is_none() {
+        return invalid(STALE_ANALYSIS);
+    }
     if let Some(metadata) = ctx.analysis.get("dimensioning")
         && metadata.get("applicable") != Some(&Value::Bool(false))
     {
@@ -1862,6 +1867,10 @@ fn raw_intent(
     }
     Ok(intent)
 }
+
+/// Why an analysis from before the dimensioning planner is refused once dimensions apply.
+pub const STALE_ANALYSIS: &str = "the analysis predates the dimensioning planner and has no \
+     general dimensions: analyse the part again (specify-pmi analyse STEP)";
 
 /// The kind of the intent rows for answers no question takes (see [`unasked`]).
 pub const UNASKED: &str = "unasked";

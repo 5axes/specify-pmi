@@ -125,21 +125,15 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             approved
         };
         let intent = rules::apply(&a, &approved(&a)).unwrap();
-        // Preserve the complete historical comparison on the legacy path. #75's
-        // live path adds planner metadata and removes generated drill-floor rows;
-        // it must still preserve every answered requirement and physical span.
+        // The legacy path (general.rs) is gone: an analysis from before the planner is read
+        // again, never applied (Paul's rule), so only the live plan is compared below.
         let mut legacy_analysis = a.clone();
         legacy_analysis
             .as_object_mut()
             .unwrap()
             .shift_remove("dimensioning");
-        legacy_analysis
-            .as_object_mut()
-            .unwrap()
-            .shift_remove("dimensioning_stated");
-        let mut legacy = rules::apply(&legacy_analysis, &approved(&legacy_analysis))
-            .unwrap()
-            .to_dict();
+        let refused = rules::apply(&legacy_analysis, &approved(&a)).unwrap_err();
+        assert!(refused.to_string().contains(rules::STALE_ANALYSIS));
         let remove_standalone_id = |row: &mut Map<String, Value>| {
             if row
                 .get("question")
@@ -149,9 +143,6 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                 row.shift_remove("question");
             }
         };
-        for row in legacy["general"].as_array_mut().unwrap() {
-            remove_standalone_id(row.as_object_mut().unwrap());
-        }
         let mut prior = base["intent"].clone();
         // Only identity fields change; literal notes and every other value stay exact.
         for list in ["requirements", "general"] {
@@ -163,32 +154,7 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                 }
             }
         }
-        legacy.as_object_mut().unwrap().shift_remove("binding");
         prior.as_object_mut().unwrap().shift_remove("binding");
-        let mut expected_legacy = prior.clone();
-        if name == "chamfer" {
-            // #216 claims plane 16 as the M2 floor. The legacy path now omits
-            // its floor-to-datum span too; the live planner already omitted it
-            // under #75. Pin that exact row and compare every remaining field.
-            assert!(
-                fs.iter()
-                    .find(|f| f.id == "holes:15.16")
-                    .unwrap()
-                    .faces
-                    .contains(&16)
-            );
-            assert_eq!(a["faces"][16]["kind"], "plane");
-            let rows = expected_legacy["general"].as_array_mut().unwrap();
-            let index = rows.iter().position(|r| r["faces"] == json!([16])).unwrap();
-            assert_eq!(
-                rows.remove(index),
-                json!({
-                    "kind":"location", "feature":"", "faces":[16], "reference":[7,11],
-                    "distance":5.0, "upper":0.1, "lower":-0.1, "general":true,
-                })
-            );
-        }
-        assert_eq!(legacy, expected_legacy, "{name}: complete legacy intent");
         assert_eq!(json!(intent.part), prior["part"]);
         assert_eq!(json!(intent.datums), prior["datums"]);
         let rows = |rs: &[Value], general: bool| {

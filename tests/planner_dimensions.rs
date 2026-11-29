@@ -366,34 +366,53 @@ fn stored_pattern_origin_is_a_specified_authority_not_a_second_origin() {
     );
 }
 
+/// An old intent: the rows a saved project kept from before planner metadata existed.
+fn without_planner(mut i: rules::Intent) -> rules::Intent {
+    for row in i.requirements.iter_mut().chain(i.general.iter_mut()) {
+        row.shift_remove("planner");
+    }
+    i
+}
+
+/// Paul's rule: an analysis from before the planner is read again, never trusted. Without the
+/// STEP at hand, applying it once dimensions apply is refused, saying to analyse again.
 #[test]
-fn an_old_general_only_analysis_is_upgraded_at_the_writer_boundary() {
+fn an_analysis_from_before_the_planner_is_refused_and_read_again() {
     let p = plate();
     let a = api::analyse(&p).unwrap();
     let mut old = a.clone();
     old.as_object_mut().unwrap().shift_remove("dimensioning");
     let given = json!({"part.general_tolerance":"ISO 2768-m"});
-    // P9 / D1: the general tolerance writes only its note, so a general-only intent from an
-    // old analysis has nothing to upgrade and the writer adds no dimension nobody approved.
-    let i = api::preview(&old, given.as_object().unwrap()).unwrap();
-    assert!(i.requirements.is_empty());
-    assert!(i.datums.is_empty());
-    assert!(i.general.is_empty());
+    let refused = api::preview(&old, given.as_object().unwrap()).unwrap_err();
+    assert!(
+        refused.to_string().contains(rules::STALE_ANALYSIS),
+        "{refused}"
+    );
+    // Without a general tolerance there are no dimensions to plan: nothing to refuse.
+    assert!(api::preview(&old, &serde_json::Map::new()).is_ok());
+    // Read again, the part's plan is there.
+    let all = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
+    assert!(!required(&api::preview(&a, &all).unwrap()).is_empty());
+}
+
+/// P9 / D1 at the writer boundary: an old intent (no planner rows) with every suggestion
+/// approved is upgraded to the current plan; with only the note, nothing is added.
+#[test]
+fn an_old_intent_is_upgraded_at_the_writer_boundary() {
+    let p = plate();
+    let a = api::analyse(&p).unwrap();
+    let given = json!({"part.general_tolerance":"ISO 2768-m"});
+    let i = without_planner(api::preview(&a, given.as_object().unwrap()).unwrap());
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
     let written = part::load_bytes("old-general.step", bytes).unwrap();
     assert!(model(&written).parts[0].dimensions.is_empty());
-    // Every suggestion approved: the old intent is upgraded to the current plan.
     let all = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
     let current = api::preview(&a, &all).unwrap();
     let expected = required(&current).len();
     assert!(expected > 0);
-    let all = rules::with_all_defaults(&old, given.as_object().unwrap()).unwrap();
-    let i = api::preview(&old, &all).unwrap();
-    assert!(required(&i).is_empty());
-    assert!(!i.general.is_empty());
+    let i = without_planner(current);
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
-    let written = part::load_bytes("old-general.step", bytes).unwrap();
-    let read = model(&written);
+    let read = model(&part::load_bytes("old-general.step", bytes).unwrap());
     assert_eq!(read.parts[0].dimensions.len(), expected);
     assert_eq!(
         read.parts[0]
@@ -405,21 +424,16 @@ fn an_old_general_only_analysis_is_upgraded_at_the_writer_boundary() {
     );
 }
 
-/// P9 / D1 at the writer boundary: an old intent (no planner input) that approves one hole's
-/// size is upgraded to that hole's dimensions only, never the planner's whole general set.
+/// P9 / D1 at the writer boundary: an old intent that approves one hole's size is upgraded to
+/// that hole's dimensions only, never the planner's whole general set.
 #[test]
 fn an_old_intent_is_upgraded_only_where_it_approves_general_dimensions() {
     let p = plate();
-    let mut old = api::analyse(&p).unwrap();
-    old.as_object_mut().unwrap().shift_remove("dimensioning");
+    let a = api::analyse(&p).unwrap();
     let given = json!({"part.general_tolerance":"ISO 2768-m", "hole.function:holes:9":"general"});
-    let i = api::preview(&old, given.as_object().unwrap()).unwrap();
+    let mut i = without_planner(api::preview(&a, given.as_object().unwrap()).unwrap());
+    i.general.retain(|r| r["faces"] == json!([9]));
     assert!(!i.general.is_empty());
-    assert!(
-        i.general.iter().all(|r| r["faces"] == json!([9])),
-        "{:?}",
-        i.general
-    );
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
     let written = part::load_bytes("old-hole.step", bytes).unwrap();
     // The file's whole PMI (ADR P11), the general tolerance's dimensions included.
@@ -441,30 +455,24 @@ fn an_old_intent_is_upgraded_only_where_it_approves_general_dimensions() {
 #[test]
 fn old_plan_upgrades_cannot_approve_other_lengths_sharing_a_holes_reference() {
     let p = plate();
-    let mut old = api::analyse(&p).unwrap();
-    old.as_object_mut().unwrap().shift_remove("dimensioning");
+    let a = api::analyse(&p).unwrap();
     let given = json!({"part.material": "steel"});
-    let mut answers = rules::with_all_defaults(&old, given.as_object().unwrap()).unwrap();
+    let mut answers = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
     answers.retain(|id, _| !id.starts_with("length:planes:") && !id.starts_with("location:holes:"));
-    // Standalone lengths and hole locations need approval before CLI write.
-    // A partial save exercises the upgrade with those approvals absent.
-    let review = api::review(&old, &answers).unwrap();
-    let intent = api::preview(&old, &answers).unwrap();
-    let lengths = [
-        "length:planes:0-5",
-        "length:planes:1-3",
-        "length:planes:2-4",
-    ];
-    assert_eq!(
-        review["open"],
-        json!([
-            "length:planes:0-5",
-            "length:planes:1-3",
-            "length:planes:2-4",
-            "location:holes:0-9",
-            "location:holes:1-9"
-        ])
-    );
+    // Standalone lengths and hole locations need approval before CLI write. A partial save of
+    // an old intent (no planner rows) exercises the upgrade with those approvals absent.
+    let open: Vec<String> = api::review(&a, &answers).unwrap()["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    let lengths: Vec<&String> = open
+        .iter()
+        .filter(|id| id.starts_with("length:planes:"))
+        .collect();
+    assert!(!lengths.is_empty());
+    let intent = without_planner(api::preview(&a, &answers).unwrap());
     let (bytes, _) = writer::write_bytes(&p, &intent, Some(&answers)).unwrap();
     let analysed = api::analyse(&part::load_bytes("old-plate.step", bytes).unwrap()).unwrap();
     for id in lengths {
@@ -472,7 +480,7 @@ fn old_plan_upgrades_cannot_approve_other_lengths_sharing_a_holes_reference() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["id"] == id)
+            .find(|row| row["id"] == *id)
             .unwrap_or_else(|| panic!("missing {id}"));
         assert_eq!(row["state"], "gap", "{id}");
     }
