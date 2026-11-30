@@ -168,6 +168,7 @@ fn a_part_is_analysed_as_before_from_one_read() {
     // Row 1.10 adds each hole record's `bore_faces`; quiddity stage23's planner input adds
     // sizes, contracts, positioned, inclined, step floors, hole carriers/ends/stage and end
     // tangents, and defers the pin's envelope per dimension.
+    // quiddity 8f87ce25 adds the planner input's `inclined_levels` (empty for both parts).
     let base: Value = serde_json::from_str(
         &std::fs::read_to_string(
             common::fixtures()
