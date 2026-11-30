@@ -686,14 +686,11 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
             .contains("⌖ ⌀0.3")
     );
     // #314: the plan now measures the flats from the turned diameter's tangent (a curved end),
-    // which 0.2 never asked: those three rows are new questions, approved here as suggested.
+    // which 0.2 never asked: those two rows are new questions, approved here as suggested.
     // (The turned envelope's 2.6-8 is conveyed by the file's stored 3 from plane 10 to 8,
-    // which reaches the planner as stated since decision 3.)
-    let curved = [
-        "length:planes:0.1-12",
-        "length:planes:0.1-4",
-        "length:planes:0.1-2.6",
-    ];
+    // which reaches the planner as stated since decision 3. Since quiddity 8979d52a's D8 fix,
+    // 12 is located once, by the file's stored 4.75 from 4: no 0.1-12 beside it.)
+    let curved = ["length:planes:0.1-4", "length:planes:0.1-2.6"];
     let mut answers = resumed.clone();
     for id in curved {
         assert_eq!(row(&before, id)["state"], "gap", "{id}");
