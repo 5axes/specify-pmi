@@ -787,7 +787,7 @@ fn locate(f: &Feature, all: &[Feature], size: &Size, placed: &BTreeMap<String, P
     if let Some(boss) = at.hosts.first().and_then(find)
         && let Some(q) = position(&boss.record)
     {
-        let (db, r) = (diameter(&boss.record), across(q));
+        let db = diameter(&boss.record);
         let bore = placed
             .get(&boss.id)
             .into_iter()
@@ -804,7 +804,8 @@ fn locate(f: &Feature, all: &[Feature], size: &Size, placed: &BTreeMap<String, P
                 None => format!("in the Ø{} boss", num(db)),
             },
         );
-        if r < 0.05 {
+        // On the boss's axis: quiddity's placement says so.
+        if at.coaxial_with.contains(&boss.id) {
             return Place {
                 on,
                 ..Place::default()
