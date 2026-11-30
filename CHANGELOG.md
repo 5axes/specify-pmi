@@ -6,6 +6,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Saved answers on holes that are now one set keep binding.** Equal through holes are one set
+  (one question, like the callout), so answers saved for each hole on its own (cgb217's two M8
+  clearance holes, `holes:26` and `holes:28`) are the set's answer when they agree. When they
+  differ, or only some of the holes were answered, the set's question is asked again and the
+  saved answers are reported with why, rather than left unused.
 - **A location to a curved end is asked even where holes open on that end**, and an answered
   position's basic dimensions are only those that locate its holes. GRM-01's shank width (13.55,
   flat to curved side, where its cross holes break out) and thickness (11) were basic dimensions of

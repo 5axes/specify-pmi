@@ -1409,7 +1409,8 @@ enum Matching<'a> {
 /// Match geometric supports, never feature list positions or dimensions. Defining faces
 /// can grow (e.g. a bore gaining its floor): allow a unique same-family superset, but never
 /// partial overlap, a family change or a choice between candidates. Collisions, even with
-/// equal values, require review rather than silently merging independently saved answers.
+/// equal values, require review rather than silently merging independently saved answers,
+/// except a hole set's members: one answer for each member, all the same, is the set's.
 pub fn rematch(answers: &Map<String, Value>, features: &[crate::features::Feature]) -> Resumed {
     rematch_by(answers, features, Matching::Support)
 }
@@ -1422,6 +1423,13 @@ fn rematch_by(
     let mut out = Resumed::default();
     let mut proposals: BTreeMap<String, Vec<(&str, Value)>> = BTreeMap::new();
     let mut sources: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    // Paul's hole-sets decision ("one set, like the callout"): equal through holes are one set,
+    // asked once. A saved answer on a hole that is now a member of a set is the set's to take.
+    let sets: Vec<(&crate::features::Feature, Vec<&str>)> = features
+        .iter()
+        .filter(|s| s.id.starts_with("hole_patterns.set:"))
+        .map(|s| (s, s.members.iter().map(String::as_str).collect()))
+        .collect();
     for (id, answer) in answers {
         let refuse = |reason: String| UnresolvedAnswer {
             id: id.clone(),
@@ -1552,6 +1560,10 @@ fn rematch_by(
             Matching::Mapped(_) => candidates,
         };
         if let [feature] = candidates.as_slice() {
+            let feature = sets
+                .iter()
+                .find(|(_, members)| members.contains(&feature.id.as_str()))
+                .map_or(*feature, |(set, _)| *set);
             sources.entry(&feature.id).or_default().insert(old);
             proposals
                 .entry(format!("{question}:{}", feature.id))
@@ -1578,6 +1590,70 @@ fn rematch_by(
     // Payload encoding is byte-sensitive: preserve the original answer insertion order.
     proposals.sort_by_key(|(_, old)| answers.keys().position(|id| id == old[0].0));
     for (new, old) in proposals {
+        let set = answer_feature(&new)
+            .and_then(|(_, feature)| sets.iter().find(|(set, _)| set.id == feature));
+        // The set's members' own answers: one for each member, all the same, are the set's.
+        // Answers that differ, or some members unanswered, ask the set's question again.
+        let members_given: BTreeSet<&str> = old
+            .iter()
+            .filter_map(|(id, _)| answer_feature(id).map(|(_, f)| f))
+            .collect();
+        let set_conflict = set.and_then(|(set, members)| {
+            let from_members = old
+                .iter()
+                .any(|(id, _)| answer_feature(id).is_some_and(|(_, f)| members.contains(&f)));
+            if !from_members {
+                return None;
+            }
+            let agree = old.iter().all(|(_, value)| *value == old[0].1);
+            let whole = members.iter().all(|m| members_given.contains(m))
+                || members_given.contains(set.id.as_str());
+            let given = || {
+                old.iter()
+                    .map(|(id, value)| format!("{id} = {value}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            if !agree {
+                Some(format!(
+                    "equal through holes are one set now ({}): their saved answers differ \
+                     ({}); answer the set's question",
+                    set.id,
+                    given()
+                ))
+            } else if !whole {
+                Some(format!(
+                    "equal through holes are one set now ({}): only {} saved; answer the \
+                     set's question",
+                    set.id,
+                    given()
+                ))
+            } else {
+                Some(String::new())
+            }
+        });
+        if let Some(reason) = set_conflict {
+            if reason.is_empty() {
+                let answer = old[0].1.clone();
+                out.answers.insert(new.clone(), answer);
+                for (id, _) in &old {
+                    if *id != new {
+                        out.migrated.push(((*id).into(), new.clone()));
+                    }
+                }
+            } else {
+                for (id, answer) in old {
+                    out.unresolved.push(UnresolvedAnswer {
+                        id: id.into(),
+                        feature: answer_feature(id).map(|(_, f)| f.into()),
+                        answer: answer.clone(),
+                        automatic: false,
+                        reason: reason.clone(),
+                    });
+                }
+            }
+            continue;
+        }
         let merged_features = answer_feature(&new)
             .and_then(|(_, feature)| sources.get(feature))
             .is_some_and(|sources| sources.len() > 1);
@@ -1637,6 +1713,64 @@ fn rematch_by(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn feature(id: &str, members: &[&str]) -> crate::features::Feature {
+        let faces = id
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .split('.')
+            .map(|f| f.parse().unwrap())
+            .collect();
+        crate::features::Feature {
+            id: id.into(),
+            family: id.split([':', '.']).next().unwrap().into(),
+            record: Map::new(),
+            faces,
+            members: members.iter().map(|m| (*m).into()).collect(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// Paul's hole-sets decision: equal through holes are one set. Each member's own saved
+    /// answer, all the same, is the set's; answers that differ, or a member left unanswered,
+    /// ask the set's question again, reported with both answers, never dropped.
+    #[test]
+    fn a_new_hole_sets_members_answers_become_the_sets_or_ask_it() {
+        let features = [
+            feature("holes:26", &[]),
+            feature("holes:28", &[]),
+            feature("hole_patterns.set:26.28", &["holes:26", "holes:28"]),
+        ];
+        let answers = |a: &str, b: Option<&str>| {
+            let mut m = Map::new();
+            m.insert("hole.function:holes:26".into(), json!(a));
+            if let Some(b) = b {
+                m.insert("hole.function:holes:28".into(), json!(b));
+            }
+            m
+        };
+        let out = rematch(&answers("clearance:M8", Some("clearance:M8")), &features);
+        assert_eq!(
+            out.answers.get("hole.function:hole_patterns.set:26.28"),
+            Some(&json!("clearance:M8"))
+        );
+        assert_eq!(out.answers.len(), 1);
+        assert_eq!(out.migrated.len(), 2);
+        assert!(out.unresolved.is_empty());
+        for (given, why) in [
+            (answers("clearance:M8", Some("clearance:M6")), "differ"),
+            (answers("clearance:M8", None), "only"),
+        ] {
+            let out = rematch(&given, &features);
+            assert!(out.answers.is_empty(), "{out:?}");
+            assert_eq!(out.unresolved.len(), given.len());
+            for u in &out.unresolved {
+                assert!(u.reason.contains("hole_patterns.set:26.28") && u.reason.contains(why));
+                assert_eq!(&u.answer, &given[&u.id]);
+            }
+        }
+    }
 
     #[test]
     fn text_chunks_require_the_marked_ordered_list() {
