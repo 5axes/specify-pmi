@@ -141,6 +141,39 @@ test('a PMI scene: each item\'s faces, and Specify\'s status and question where 
   assert.match(drawnFromScene({ ...scene(), pmi: null }).reason, /not a haecceity.pmi\/1/);
 });
 
+// #395: a datum target's symbol is shown as its datum is, on the faces the target lies on.
+test('a datum target\'s symbol takes its datum\'s status and question, on the faces Specify reports it on', () => {
+  const targets = {
+    pmi: {
+      schema: 'haecceity.pmi/1',
+      pmi: {
+        features: [{ id: 'features:f', value: { items: [{ face: 9 }] } }],
+        datums: [{ id: 'datum:B', value: { label: 'B', feature: null, targets: ['target:1', 'target:2'] } }],
+        // B1 is placed on a point (no face linked), B2 lies on the feature f.
+        datum_targets: [
+          { id: 'target:1', value: { number: 1, shape: 'point', on: null } },
+          { id: 'target:2', value: { number: 2, shape: 'point', on: 'features:f' } },
+        ],
+      },
+    },
+    presentation: doc({
+      items: { 'target:1': [{ ...graphic, id: 'step:8', name: 'B1' }], 'target:2': [{ ...graphic, id: 'step:9', name: 'B2' }] },
+      semantic_ids: ['datum:B', 'features:f', 'target:1', 'target:2'],
+    }),
+    specify: {
+      'datum:B': { status: 'decided_none', question: 'datum.B' },
+      'target:1': { status: 'decided_none', question: 'datum.B', datum: 'datum:B', faces: [6, 4] },
+      'target:2': { status: 'decided_none', question: 'datum.B', datum: 'datum:B' },
+    },
+  };
+  const read = drawnFromScene(targets);
+  assert.ok(read.ok, read.reason);
+  assert.deepEqual(read.value.links['target:1'], { faces: [4, 6], question: 'datum.B', status: 'decided_none' });
+  assert.deepEqual(read.value.links['target:2'], { faces: [9], question: 'datum.B', status: 'decided_none' });
+  // The datum itself is on its targets' faces.
+  assert.deepEqual(read.value.sceneItems.find((i) => i.id === 'datum:B').faces, [4, 6, 9]);
+});
+
 test('planes, plane ids and saved views read as stated; absent, none', () => {
   const read = readPresentation(doc({
     items: { 1: [{ ...graphic, id: 'step:9', plane_id: 'p1' }] },

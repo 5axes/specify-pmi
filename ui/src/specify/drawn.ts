@@ -496,6 +496,22 @@ function extractSceneItems(scene: Record<string, unknown>): {
     return typeof spec?.['notation'] === 'string' ? spec['notation'] : undefined;
   };
 
+  // A datum target's faces: those Specify reports it on (`specify[id].faces`: stated, or
+  // measured for a target placed on a point), else the features the file links it to.
+  const targetFaces = (tid: string): number[] => {
+    const spec = isObject(specify[tid]) ? specify[tid] as Record<string, unknown> : undefined;
+    const given = Array.isArray(spec?.['faces'])
+      ? (spec['faces'] as unknown[]).filter((f): f is number => typeof f === 'number')
+      : [];
+    if (given.length) return [...new Set(given)].sort((a, b) => a - b);
+    const target = targetById.get(tid);
+    const shape = isObject(target?.['shape']) ? target['shape'] as Record<string, unknown> : {};
+    const linked = new Set<number>(facesOf(target?.['on']));
+    for (const f of [...facesOf(shape['area']), ...facesOf(shape['curve'])]) linked.add(f);
+    return [...linked].sort((a, b) => a - b);
+  };
+  for (const tid of targetById.keys()) resolvedFaces.set(tid, targetFaces(tid));
+
   const dimFaces = new Map<string, number[]>();
   for (const d of arr('datums')) {
     const id = d['id'];
@@ -505,8 +521,7 @@ function extractSceneItems(scene: Record<string, unknown>): {
     const faces = new Set<number>(facesOf(val['feature']));
     if (!faces.size && Array.isArray(val['targets'])) {
       for (const tid of val['targets']) {
-        const target = typeof tid === 'string' ? targetById.get(tid) : undefined;
-        for (const f of facesOf(target?.['on'])) faces.add(f);
+        if (typeof tid === 'string') for (const f of targetFaces(tid)) faces.add(f);
       }
     }
     const sorted = [...faces].sort((a, b) => a - b);

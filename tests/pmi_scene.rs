@@ -1823,3 +1823,59 @@ fn a_change_of_a_stated_fit_draws_the_new_fit_unsaved() {
         "the file's H7 is not drawn beside it"
     );
 }
+
+/// #395: NIST CTC-02's datum target symbols are shown as their datums are, each on the faces
+/// haecceity reports its target on (A1 to A3 on 411, B1 to B4 on 4, 19, 6 and 13, C1 on 18, K1
+/// on 635): placed on points, A's, B's and C's targets name no face of their own.
+#[test]
+fn ctc02_datum_targets_show_with_their_datum_on_their_faces() {
+    let loaded = part::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/nist/nist_ctc_02_asme1_ap242.stp.gz"),
+        None,
+    )
+    .unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let answers = json!({"part.material":"6061-T6"})
+        .as_object()
+        .unwrap()
+        .clone();
+    for answers in [None, Some(&answers)] {
+        let scene = Scene::new(&loaded)
+            .unwrap()
+            .scene(&loaded, Some(&analysis), answers)
+            .unwrap();
+        let mut seen = Vec::new();
+        for d in scene["pmi"]["pmi"]["datums"].as_array().unwrap() {
+            let datum = &scene["specify"][d["id"].as_str().unwrap()];
+            for t in d["value"]["targets"].as_array().unwrap() {
+                let t = t.as_str().unwrap();
+                let meta = &scene["specify"][t];
+                assert_eq!(meta["datum"], d["id"], "{t}");
+                assert_eq!(meta["status"], datum["status"], "{t}");
+                assert_eq!(meta["question"], datum["question"], "{t}");
+                assert!(meta.get("number").is_none(), "{t}");
+                let target = scene["pmi"]["pmi"]["datum_targets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|x| x["id"] == t)
+                    .unwrap();
+                seen.push(format!(
+                    "{}{} {}",
+                    d["value"]["label"].as_str().unwrap(),
+                    target["value"]["number"],
+                    meta["faces"]
+                ));
+            }
+        }
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                "A1 [411]", "A2 [411]", "A3 [411]", "B1 [4]", "B2 [19]", "B3 [6]", "B4 [13]",
+                "C1 [18]", "K1 [635]"
+            ]
+        );
+    }
+}

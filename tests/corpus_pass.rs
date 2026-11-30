@@ -107,11 +107,7 @@ corpus_pass! {
 }
 
 /// Known failures, by part and rule: each must still fail exactly that rule.
-const KNOWN: &[(&str, &str)] = &[
-    // The accepted none decisions for datum A's flatness and datum B's control are dropped
-    // on reopening: once datums A and B are written, the file's own tolerances state them.
-    ("nist/nist_ctc_02_asme1_ap242#0", "resume"),
-];
+const KNOWN: &[(&str, &str)] = &[];
 
 /// Files too slow for pull requests: run with `SPECIFY_CORPUS_MAIN=1`.
 const MAIN_ONLY: &[&str] = &["corpus/cadgenbench_inputs/cgb202"];
@@ -465,6 +461,34 @@ fn locations(
         let pmi::DimensionKind::Location { from, to, .. } = &d.kind else {
             continue;
         };
+        // A location measured from a datum itself (`Feature::Datum`: NIST CTC-02's B, the
+        // centre plane its targets set up) is one end of a pair like any other: keyed by its
+        // datum (one per label), it must not repeat. It has no face support to chain (its
+        // origin is the datum's plane, which the face rules below do not read); the CTC-02
+        // feature-table test checks those locations (written from the file's DATUM, read back
+        // to their rows).
+        let datum_key = |f: &pmi::FeatureId| match pmi.features.get(f.0) {
+            Some(pmi::Feature::Datum(d)) => pmi
+                .datums
+                .get(d.0)
+                .map(|d| format!("datum:{}", d.label().as_str())),
+            _ => None,
+        };
+        if let (Some(_), _) | (_, Some(_)) = (datum_key(from), datum_key(to)) {
+            let end = |f: &pmi::FeatureId| {
+                datum_key(f).unwrap_or_else(|| format!("faces:{:?}", faces(pmi, *f)))
+            };
+            let (mut ka, mut kb) = (end(from), end(to));
+            if ka > kb {
+                std::mem::swap(&mut ka, &mut kb);
+            }
+            if !pairs.insert((ka.clone(), kb.clone())) && report {
+                errors
+                    .borrow_mut()
+                    .push(format!("duplicate pair: {} {ka} {kb}", at));
+            }
+            continue;
+        }
         let (mut a, mut b) = (faces(pmi, *from), faces(pmi, *to));
         let depth = claims.get(&dimension_index).filter(|r| matches!(&r.kind,
             quiddity::dimensioning::Kind::Size {kind:quiddity::dimensioning::SizeKind::Length, role,..} if role.ends_with(".depth")));

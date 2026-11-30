@@ -680,7 +680,8 @@ pub(crate) fn chosen_datums(
                         ));
                     }
                 }
-                // A datum whose faces form neither a plane nor an axis is not citable.
+                // A datum whose faces form neither a plane nor an axis is not citable, unless
+                // the file states its plane (a datum set up by targets on several faces).
                 if let Some(kind) = classify(ids, &ctx.faces)? {
                     out.push((
                         letter,
@@ -688,6 +689,17 @@ pub(crate) fn chosen_datums(
                             faces: ids.to_vec(),
                             kind,
                             existing: true,
+                            normal: None,
+                        },
+                    ));
+                } else if let Some(normal) = ctx.file_plane_normal(letter, ids) {
+                    out.push((
+                        letter,
+                        Datum {
+                            faces: ids.to_vec(),
+                            kind: DatumKind::Plane,
+                            existing: true,
+                            normal: Some(normal),
                         },
                     ));
                 }
@@ -720,6 +732,20 @@ pub(crate) fn chosen_datums(
             }
             ids.push(id);
         }
+        // The file's datum stated by its plane, given on its faces (the feature table's plan).
+        if let Some(normal) = ctx.file_plane_normal(letter, &ids) {
+            ids.sort_unstable();
+            out.push((
+                letter,
+                Datum {
+                    faces: ids,
+                    kind: DatumKind::Plane,
+                    existing: false,
+                    normal: Some(normal),
+                },
+            ));
+            continue;
+        }
         let kind = kind_of(&ids, &items, &ctx.faces).map_err(|e| match e {
             Error::Invalid(m) => Error::Invalid(format!("datum {letter}: {m}")),
             other => other,
@@ -731,6 +757,7 @@ pub(crate) fn chosen_datums(
                 faces: ids,
                 kind,
                 existing: false,
+                normal: None,
             },
         ));
     }
@@ -802,6 +829,9 @@ pub fn datum_control(letter: char, datums: &Datums, faces: &Faces) -> Result<Opt
 /// `_square`: planes by their normals; an axis to a plane when it runs along the normal.
 fn square(feature: &Datum, datum: &Datum, faces: &Faces) -> Result<bool> {
     let first = |d: &Datum| -> Result<[f64; 3]> {
+        if let Some(normal) = d.normal {
+            return Ok(normal);
+        }
         let Some(&i) = d.faces.first() else {
             return invalid("a datum needs at least one face");
         };

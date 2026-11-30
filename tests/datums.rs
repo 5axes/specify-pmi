@@ -373,6 +373,7 @@ fn a_bore_parallel_to_datum_a_gets_no_control() {
         faces,
         kind,
         existing: false,
+        normal: None,
     };
     let plane = datum(vec![0], DatumKind::Plane);
     let across = Datums(vec![

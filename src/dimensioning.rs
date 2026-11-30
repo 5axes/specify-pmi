@@ -327,14 +327,39 @@ pub(crate) fn apply(
     feature_table: bool,
 ) -> Result<(), String> {
     mark_threaded(&mut input, internal_threads(&intent.requirements));
+    let frame = input.frame;
     input.datums = intent
         .datums
         .iter()
         .filter_map(|r| {
-            Some(Datum::new(
-                r.get("letter")?.as_str()?.into(),
-                ids(r, "faces"),
-            ))
+            let label: String = r.get("letter")?.as_str()?.into();
+            let faces = ids(r, "faces");
+            // A datum the file states by its plane (haecceity's simulated datum of its
+            // targets), given in part coordinates: measured in the planning frame, as
+            // `Input::from_recognition` measures a stated plane.
+            let point = |key: &str| -> Option<[f64; 3]> {
+                let v = r.get("plane")?.get(key)?.as_array()?;
+                match v.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()?[..] {
+                    [x, y, z] => Some([x, y, z]),
+                    _ => None,
+                }
+            };
+            Some(match (point("point"), point("normal")) {
+                (Some(at), Some(normal)) => {
+                    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                    let local = [frame.x, frame.y, frame.z].map(|axis| dot(normal, axis));
+                    let mut d = Datum::with_plane(label, faces, frame.to_local(at), local);
+                    if let Some(p) = &mut d.plane {
+                        p.body = r
+                            .get("plane")
+                            .and_then(|p| p.get("body"))
+                            .and_then(Value::as_u64)
+                            .and_then(|b| usize::try_from(b).ok());
+                    }
+                    d
+                }
+                _ => Datum::new(label, faces),
+            })
         })
         .collect();
     // Owned, so the stages below can take the intent mutably.
