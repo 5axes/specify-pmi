@@ -273,8 +273,9 @@ pub fn is_requirement(id: &str) -> bool {
 
 /// The key, in the answers' metadata (`_specify`) and in the stored payload, listing the
 /// requirement answers that wrote no PMI: an approval the planner had nothing to write for (a
-/// general size on a datum's own faces). ADR P11 rule 2: such an answer is stored, as nothing
-/// in the file states it, so the feature-and-kind stays decided.
+/// hole's location left general). ADR P11 rule 2: such an answer is stored, as nothing in the
+/// file states it, so the feature-and-kind stays decided. Files saved before #339 also list a
+/// general size on a datum's own faces here; that approval reopens open (it is written now).
 pub const NO_PMI: &str = "no_pmi";
 
 /// The only nonempty requirement approval that can deliberately leave no PMI.

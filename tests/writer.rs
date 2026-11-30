@@ -804,8 +804,8 @@ fn a_finish_on_faces_is_not_a_second_default() {
     let pin = load(&fixture("pin"), None).unwrap();
     let out = dir.join("finishes.step");
     let report = write(&pin, &apply(&analysis, given), &out, None).unwrap();
-    // The pin's datum A is the only general dimension the writer omits.
-    assert_eq!(report.not_written, [common::PIN_DATUM_A_SIZE_OMISSION]);
+    // Every general dimension is written, the pin's datum A ⌀10 included (#339).
+    assert!(report.not_written.is_empty(), "{:?}", report.not_written);
     assert!(
         report
             .written
@@ -1139,8 +1139,8 @@ fn a_typed_thread_depth_is_written_and_read_back() {
         given.as_object(),
     )
     .unwrap();
-    // Reporting the general diameter omitted on datum A leaves the thread unchanged.
-    assert_eq!(report.not_written, [common::PIN_DATUM_A_SIZE_OMISSION]);
+    // Writing the general diameter on datum A (#339) leaves the thread unchanged.
+    assert!(report.not_written.is_empty(), "{:?}", report.not_written);
     let text = flat(&out);
     assert!(Regex::new(r"MEASURE_WITH_UNIT\(LENGTH_MEASURE\(5\.6\),#\d+\)REPRESENTATION_ITEM\('minimum full thread'\)").unwrap().is_match(&text));
     assert!(Regex::new(r"MEASURE_WITH_UNIT\(LENGTH_MEASURE\(8\.\),#\d+\)REPRESENTATION_ITEM\('tapping drill depth'\)").unwrap().is_match(&text));
