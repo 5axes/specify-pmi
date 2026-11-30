@@ -1029,12 +1029,12 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
             }));
             assert!(report.pmi.items.iter().any(|i| {
                 i.class == "removed"
-                    && i.old.as_deref() == Some("⌀6")
+                    && i.old.as_deref() == Some("4× ⌀6")
                     && i.faces.old.iter().map(|f| f.face).eq([8, 9, 11, 12])
             }));
             assert!(report.pmi.items.iter().any(|i| {
                 i.class == "added"
-                    && i.new.as_deref() == Some("⌀8")
+                    && i.new.as_deref() == Some("6× ⌀8")
                     && i.faces.new.iter().map(|f| f.face).eq([6, 7, 8, 9, 14, 19])
             }));
         }
@@ -1069,7 +1069,7 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
 }
 
 #[test]
-fn a_semantic_only_knurl_change_has_its_own_wording() {
+fn a_knurl_change_reads_as_its_callouts() {
     let bare = load("parts/pin.step");
     let analysis = api::analyse(&bare).unwrap();
     let question = api::questions(&analysis, &Map::new())
@@ -1093,20 +1093,15 @@ fn a_semantic_only_knurl_change_has_its_own_wording() {
         .iter()
         .find(|i| i.kind == "knurl" && i.class == "changed")
         .unwrap();
-    assert!(
-        knurl
-            .old
-            .as_ref()
-            .unwrap()
-            .starts_with("straight knurl, pitch "),
+    // The knurl has a callout (quiddity rc.7), so each revision reads as it is drawn.
+    assert_eq!(
+        knurl.old.as_deref(),
+        Some("⌀10 AFTER KNURL; STRAIGHT KNURL P1"),
         "{knurl:?}"
     );
-    assert!(
-        knurl
-            .new
-            .as_ref()
-            .unwrap()
-            .starts_with("diamond knurl, pitch "),
+    assert_eq!(
+        knurl.new.as_deref(),
+        Some("⌀10 AFTER KNURL; DIAMOND KNURL P1"),
         "{knurl:?}"
     );
 }
@@ -1119,7 +1114,7 @@ fn counterbores_grow_the_existing_pattern_requirements_instead_of_replacing_them
     let report = revision::diff(&old, &new).unwrap();
     // The pattern's pitches, bore diameter and locations keep their requirement: each pairs
     // with its grown support instead of being removed and added.
-    for text in ["42.426407", "⌀6", "50", "40"] {
+    for text in ["42.426407", "4× ⌀6", "50", "40"] {
         let paired: Vec<_> = report
             .pmi
             .items
@@ -1157,7 +1152,7 @@ fn counterbores_grow_the_existing_pattern_requirements_instead_of_replacing_them
     // quiddity 0.7.0-rc.2 gives the counterbore floor no step location of its own (0.5.5's
     // 7 mm from the opposite face): the counterbore's 3 mm depth already measures it.
     assert_eq!(added.len(), 2, "{added:?}");
-    for text in ["⌀12", "3"] {
+    for text in ["4× ⌀12", "3"] {
         assert!(
             added.iter().any(|item| item.new.as_deref() == Some(text)),
             "{added:?}"
