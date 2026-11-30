@@ -306,14 +306,24 @@ impl Case {
         if let Some(found) = made.lock().unwrap().get(&self.name) {
             return found.clone();
         }
-        let found = self.input().map(|input| {
+        let found = self.input().and_then(|input| {
+            // Python's loader listed a part Specify's does not: CTC-02's second part is a
+            // one-face SHELL, and haecceity reads the file as its one solid. That case's
+            // captured analysis stays as captured.
+            if let Some(k) = self.part() {
+                let file = specify_pmi::part::File::read(&input)
+                    .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+                if k >= file.definitions().len() {
+                    return None;
+                }
+            }
             let loaded = specify_pmi::part::load(&input, self.part())
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
             let candidates = specify_pmi::api::datum_candidates(&loaded, None)
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
             let faces = specify_pmi::features::describe_faces(&loaded)
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
-            serde_json::json!({"datum_candidates": candidates, "faces": faces})
+            Some(serde_json::json!({"datum_candidates": candidates, "faces": faces}))
         });
         made.lock()
             .unwrap()
