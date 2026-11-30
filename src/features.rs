@@ -192,7 +192,8 @@ pub const UNMEASURED_REASON: &str = "area_and_centroid_not_computable";
 /// The faces whose surface resolved but whose area and centroid haecceity cannot integrate
 /// (`Part::face_moments` gives none), for example a cylinder bounded by one closed circle, as
 /// some converters write a degenerate face. Ascending. Each is described without area or
-/// centroid ([`describe_faces`], `unmeasured`) and is left out of every feature ([`recognise`]); nothing is described for it, so no value is guessed.
+/// centroid ([`describe_faces`], `unmeasured`), and quiddity keeps no record that defines one,
+/// so it is in no feature ([`recognise`]): no value is guessed.
 /// A face whose surface did not resolve is not one of these: it has its own handling.
 pub fn unmeasured_faces(loaded: &LoadedPart) -> Vec<usize> {
     let part = &loaded.part;
@@ -315,8 +316,8 @@ const NOT_FEATURES: [&str; 3] = ["gusset_rib_patterns", "slot_patterns", "pocket
 
 /// The part's features (Python's `recognise`): every family's records from quiddity with their
 /// defining faces, hole patterns with their members, and sets of identical holes no pattern
-/// claims. A record whose faces include an unmeasured face ([`unmeasured_faces`]), and a
-/// pattern with such a member, is left out. Refused on a degraded part ([`LoadedPart::degraded`]).
+/// claims. quiddity keeps no record that defines an unmeasured face ([`unmeasured_faces`]).
+/// Refused on a degraded part ([`LoadedPart::degraded`]).
 pub fn recognise(loaded: &LoadedPart) -> Result<Vec<Feature>, FeatureError> {
     recognise_with_accounting(loaded, None).map(|(features, _)| features)
 }
@@ -355,11 +356,6 @@ pub(crate) fn recognise_with_accounting(
         return Err(records("every", "not a JSON object".into()));
     };
 
-    // Faces left out of the analysis (`unmeasured_faces`): no feature that uses one is
-    // described, whatever quiddity reports for it.
-    let unmeasured: BTreeSet<usize> = unmeasured_faces(loaded).into_iter().collect();
-    // Records dropped for one: a pattern of such a member is dropped too.
-    let mut dropped: BTreeSet<(&str, usize)> = BTreeSet::new();
     let mut features = Vec::new();
     // Each base family's feature ids, record by record (None where a record had no faces), so
     // patterns can name their members.
@@ -389,11 +385,6 @@ pub(crate) fn recognise_with_accounting(
             faces.dedup();
             // As Python: a record with no faces in the part is not a feature.
             if faces.is_empty() {
-                family_ids.push(None);
-                continue;
-            }
-            if faces.iter().any(|face| unmeasured.contains(face)) {
-                dropped.insert((family.as_str(), n));
                 family_ids.push(None);
                 continue;
             }
@@ -445,7 +436,6 @@ pub(crate) fn recognise_with_accounting(
                 })?;
             let mut members = Vec::new();
             let mut notes = Vec::new();
-            let mut member_dropped = false;
             // quiddity names each member's own record (`Record.members`, `holes/<k>`).
             for (i, member) in entry.members.iter().enumerate() {
                 let k = member
@@ -458,7 +448,6 @@ pub(crate) fn recognise_with_accounting(
                             format!("{id}: member {member} is not a {base} record"),
                         )
                     })?;
-                member_dropped |= dropped.contains(&(base, k));
                 match pool_ids.get(k).cloned().flatten() {
                     Some(id) => members.push(id),
                     None => notes.push(format!("member {i} has no faces in this part")),
@@ -470,9 +459,6 @@ pub(crate) fn recognise_with_accounting(
                 .map_or(0, Vec::len);
             for i in entry.members.len()..listed {
                 notes.push(format!("member {i} has no faces in this part"));
-            }
-            if member_dropped {
-                continue;
             }
             let mut faces: Vec<usize> = members
                 .iter()
@@ -710,8 +696,8 @@ fn object(family: &str, record: &Value) -> Result<Map<String, Value>, FeatureErr
 /// (`RecognitionDocument.hole_sets`: drilling direction, bore, bottom, blind depth and every
 /// step's and countersink's size, within quiddity's length tolerance; through holes whatever
 /// their length, as a drawing's callout groups them). They are specified together: one
-/// question, one position tolerance. A hole left out of the analysis (an unmeasured face) is
-/// left out of its set; a set left with fewer than two holes is none.
+/// question, one position tolerance. quiddity keeps no record that defines an unmeasured face,
+/// so no such hole is in a set.
 fn hole_sets(
     sets: &[quiddity::recognition::HoleSet],
     hole_ids: &[Option<String>],
@@ -874,8 +860,8 @@ mod tests {
     #[test]
     fn quiddity_hole_sets_keep_their_measured_members() {
         // quiddity groups the equal holes (`RecognitionDocument.hole_sets`, through holes
-        // whatever their length); Specify names its own features and leaves out a hole the
-        // analysis left out (an unmeasured face).
+        // whatever their length); Specify names its own features and leaves out a record
+        // that is no feature (one with no faces in the part).
         let features = vec![
             hole("holes:1", 5.5, [0.0, 0.0, -1.0]),
             hole("holes:2", 5.5, [0.0, 0.0, -1.0]),
