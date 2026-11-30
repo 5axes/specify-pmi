@@ -51,6 +51,23 @@ const SPLIT: &str = "the plan states the coplanar step and plane as two supports
 const ENVELOPE: &str = "the turned envelope's overall length (quiddity stage 2)";
 const ENVELOPE_CHAIN: &str = "plane 8 is stated by the turned envelope's overall length from \
     plane 3 (32), and plane 3 from datum B (14)";
+const CONTRACT_FROM_DATUMS: &str = "a length between two planes (the part's outline or a \
+    level), Basic only because the per-member position chain ran through it: a position is now \
+    a location contract whose Basic locations quiddity plans from the datum planes themselves \
+    (joint list 3.1, planner-3), so this length is an ordinary General one";
+const CONTRACT_COINCIDENT: &str = "the rectangle's position contract locates each station once \
+    for the holes on it (the coincident rows on 69.70.71.72.171.172 and 83.84.85.86.146.147, \
+    already in the census, cover 74.75.76.77.169.170 and 88.89.90.91.144.145); these were the \
+    per-member rows on the bores";
+const CONVEYED_663: &str = "D8 (quiddity 87b07404): the counterbore floor 663 is conveyed by \
+    its depth from the located entry 336, so it is not located from 134 as well";
+const MERGED_517: &str = "D8 (quiddity 87b07404): plane 517 merges with the step 423.429, so \
+    the one 43.75 from 381 on 423.429 (already in the census) states it";
+const DEPTH_SPAN: &str = "D8 (quiddity 87b07404): the counterbore depth conveys the span from \
+    68.73.82.87 to 393.400, so an inclined plane location no longer states it again";
+const SHOULDERS: &str = "quiddity stage 3 shoulder physical faces: the shoulders 393 and 400 \
+    each span two stations along X and along Y, and each station is located once on its own \
+    faces (they were unlocated)";
 
 /// Each listed difference: part, `lost` or `added`, the census entry, and why.
 const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
@@ -545,6 +562,180 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         "added",
         "location [111] from [97, 125] = 50.8000 [general  0.3 -0.3]",
         REROOT,
+    ),
+    (
+        "fixtures/parts/plate.step",
+        "lost",
+        "location [3] from [1] = 60.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/plate.step",
+        "added",
+        "location [3] from [1] = 60.0000 [general  0.3 -0.3]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/plate.step",
+        "lost",
+        "location [5] from [0] = 100.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/plate.step",
+        "added",
+        "location [5] from [0] = 100.0000 [general  0.3 -0.3]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/general_locations_plate.step",
+        "lost",
+        "location [3] from [1] = 80.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/general_locations_plate.step",
+        "added",
+        "location [3] from [1] = 80.0000 [general  0.3 -0.3]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/general_locations_plate.step",
+        "lost",
+        "location [5] from [0] = 120.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "fixtures/parts/general_locations_plate.step",
+        "added",
+        "location [5] from [0] = 120.0000 [general  0.3 -0.3]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [336] from [134] = 860.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [336] from [134] = 860.0000 [general  0.8 -0.8]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [419, 420] from [161] = 70.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [419, 420] from [161] = 70.0000 [general  0.3 -0.3]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [242] from [482] = 780.0000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [242] from [482] = 780.0000 [general  0.8 -0.8]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [131] from [0] = 482.6000 [basic]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "added",
+        "location [131] from [0] = 482.6000 [general  0.8 -0.8]",
+        CONTRACT_FROM_DATUMS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [69, 70] from [234] = 345.0000 [basic]",
+        CONTRACT_COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [74, 75] from [234] = 345.0000 [basic]",
+        CONTRACT_COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [83, 84] from [234] = 155.0000 [basic]",
+        CONTRACT_COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [88, 89] from [234] = 155.0000 [basic]",
+        CONTRACT_COINCIDENT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [663] from [134] = 852.0000 [general  0.8 -0.8]",
+        CONVEYED_663,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [517] from [381] = 43.7500 [general  0.3 -0.3]",
+        MERGED_517,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [393, 400] from [68, 73, 82, 87] = 20.0000 [general  0.2 -0.2]",
+        DEPTH_SPAN,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [393, 395, 400, 402] from [482] = 75.0000 [general  0.3 -0.3]",
+        SHOULDERS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [393, 398, 399, 400, 405, 406] from [482] = 225.0000 [general  0.5 -0.5]",
+        SHOULDERS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [393, 398] from [234] = 190.0000 [general  0.5 -0.5]",
+        SHOULDERS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [393, 399] from [234] = 120.0000 [general  0.3 -0.3]",
+        SHOULDERS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [400, 405] from [234] = 310.0000 [general  0.5 -0.5]",
+        SHOULDERS,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [400, 406] from [234] = 380.0000 [general  0.5 -0.5]",
+        SHOULDERS,
     ),
 ];
 
