@@ -159,8 +159,10 @@ fn ctc02_location_approval_is_not_stored_as_no_pmi() {
     let reopened = load(&output, None).unwrap();
     let after = api::analyse(&reopened).unwrap();
     assert_no_open(&after["table"], "CTC-02");
+    // Since #317 the file's datum A (its targets on face 411) is the plan's origin, so face
+    // 151 is located from A (22), no longer from D (face 1).
     assert_eq!(
-        row(&after["table"], "length:planes:1-151")["state"],
+        row(&after["table"], "length:planes:151-411")["state"],
         "stated"
     );
     assert_only_intentional_no_pmi(&reopened, &after, "CTC-02");
@@ -169,9 +171,9 @@ fn ctc02_location_approval_is_not_stored_as_no_pmi() {
         existing.iter().any(|item| {
             item["type"] == "Location_LinearDistance"
                 && common::near_json(&item["value"], 185.0)
-                && item["origin"] == "general_tolerance"
-                && item["faces"] == json!([1])
-                && [165, 166, 185, 186].iter().all(|f| {
+                && item["basic"] == true
+                && item["faces"] == json!([411])
+                && [169, 170, 189, 190].iter().all(|f| {
                     item["faces2"]
                         .as_array()
                         .is_some_and(|faces| faces.contains(&json!(f)))
@@ -180,7 +182,9 @@ fn ctc02_location_approval_is_not_stored_as_no_pmi() {
                     .iter()
                     .all(|f| !item["faces2"].as_array().unwrap().contains(&json!(f)))
         }),
-        "CTC-02: 185 must locate the unpositioned holes from datum D"
+        // Since #317 these holes are positioned in the frame A|C, so 185 is a basic location
+        // from the file's datum A (face 411), no longer a general-tolerance one from D.
+        "CTC-02: 185 must locate the positioned holes from datum A"
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
@@ -1589,9 +1593,8 @@ fn accepted_rows_keep_their_ids_across_save() {
         "parts/plate.step",
         "parts/GRM-02_shaft.step",
         "nist/nist_ctc_04_asme1_ap242.stp.gz",
-        // Not CTC-02: its file's datums A, B and C read with no faces, so its rows plan from
-        // D and the bore 40.60.497.498.502.524 until the Save writes A on 74 and B on 362,
-        // and the reopened plan locates the holes from those (a separate issue).
+        // Its datums A and C are set up by targets on faces 411 and 18 (#317).
+        "nist/nist_ctc_02_asme1_ap242.stp.gz",
         "nist/nist_ctc_01_asme1_ap242.stp.gz",
         "nist/nist_ctc_03_asme1_ap242.stp.gz",
         "nist/nist_ctc_05_asme1_ap242.stp.gz",
@@ -1734,4 +1737,115 @@ fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
         refused.contains("measure a distance from flat faces"),
         "{refused}"
     );
+}
+
+/// NIST CTC-02 sets up datums A, B, C and K by datum targets (#317). A's three point targets lie
+/// on face 411, C's on 18 and K's circle on 635, as haecceity reports them, so those are the
+/// file's datums on those faces: no default places them, frames cite them, and Save keeps the
+/// file's datums and targets. B's four targets lie on four faces (a datum plane no face carries)
+/// and it stays faceless and uncited. An accepted "none" for A's flatness survives reopening
+/// (#307).
+#[test]
+fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
+    let name = "nist/nist_ctc_02_asme1_ap242.stp.gz";
+    let part = fixture(name);
+    let analysis = api::analyse(&part).unwrap();
+    let datums = |analysis: &Value| -> Vec<(String, Value)> {
+        analysis["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e["kind"] == "datum" && ["A", "B", "C", "K"].contains(&e["type"].as_str().unwrap())
+            })
+            .map(|e| (e["type"].as_str().unwrap().to_string(), e["faces"].clone()))
+            .collect()
+    };
+    let stated = vec![
+        ("A".to_string(), json!([411])),
+        ("B".to_string(), json!([])),
+        ("C".to_string(), json!([18])),
+        ("K".to_string(), json!([635])),
+    ];
+    assert_eq!(datums(&analysis), stated);
+    let rows = analysis["table"]["rows"].as_array().unwrap();
+    // No default places A, B or C: before #317 the bare plan guessed A on 74 and B on 362
+    // (and C on 363, a face the plan may still measure from as a face, not as datum C). Now
+    // the plan locates from the file's A, and B, which no face carries, is cited nowhere.
+    let mut from_a = 0;
+    for r in rows {
+        let id = r["id"].as_str().unwrap();
+        if r["state"] != "gap" {
+            continue;
+        }
+        if let Some(from) = id.strip_prefix("location:holes:") {
+            let from = from.split('-').next().unwrap();
+            assert!(
+                !["74", "362"].contains(&from),
+                "{id} is located from a guess"
+            );
+            let suggestion = r["suggestion"].as_str().unwrap_or("");
+            assert!(
+                !suggestion.ends_with("from B") && !suggestion.ends_with("from C"),
+                "{r}"
+            );
+            from_a += usize::from(from == "411" && suggestion.ends_with("from A"));
+        }
+        if id.starts_with("hole.frame:") {
+            assert_eq!(r["suggestion"], "A|C", "{r}");
+        }
+    }
+    assert!(from_a > 0, "a hole is located from the file's datum A");
+    for letter in ["A", "B", "C"] {
+        assert_eq!(
+            row(&analysis["table"], &format!("datum.{letter}"))["state"],
+            "stated"
+        );
+    }
+
+    let answers = map(json!({"part.material":"6061-T6"}));
+    let scratch = scratch("ctc02-targets");
+    let output = scratch.join("saved.step");
+    cli_write(&part, &analysis, &answers, &output, true);
+    let entities = |bytes: &str| -> Vec<usize> {
+        [
+            "=DATUM(",
+            "=DATUM_FEATURE(",
+            "=PLACED_DATUM_TARGET_FEATURE(",
+            "=FEATURE_FOR_DATUM_TARGET_RELATIONSHIP(",
+            "=DATUM_SYSTEM(",
+        ]
+        .iter()
+        .map(|e| bytes.matches(e).count())
+        .collect()
+    };
+    let mut input = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(
+            &std::fs::read(common::fixtures().join(name)).unwrap()[..],
+        ),
+        &mut input,
+    )
+    .unwrap();
+    let saved = std::fs::read_to_string(&output).unwrap();
+    assert_eq!(entities(&input), [10, 6, 9, 9, 14]);
+    // The file's datums, datum features and targets are kept, with no datum feature made on
+    // 411 or 18; the one new datum system is the frame A|C the new positions cite.
+    assert_eq!(entities(&saved), [10, 6, 9, 9, 15]);
+
+    let reopened = load(&output, None).unwrap();
+    let after = api::analyse(&reopened).unwrap();
+    assert_eq!(datums(&after), stated);
+    assert_eq!(
+        row(&after["table"], "datum.A.flatness")["state"],
+        "decided_none"
+    );
+    let cited = after["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "Position" && e["datums"] == json!(["A", "C"]))
+        .count();
+    assert!(cited > 0, "the new positions cite the file's A and C");
+    std::fs::remove_dir_all(scratch).unwrap();
 }

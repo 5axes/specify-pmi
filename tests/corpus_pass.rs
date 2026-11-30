@@ -108,11 +108,7 @@ corpus_pass! {
 }
 
 /// Known failures, by part and rule: each must still fail exactly that rule.
-const KNOWN: &[(&str, &str)] = &[
-    // The accepted none decisions for datum A's flatness and datum B's control are dropped
-    // on reopening: once datums A and B are written, the file's own tolerances state them.
-    ("nist/nist_ctc_02_asme1_ap242#0", "resume"),
-];
+const KNOWN: &[(&str, &str)] = &[];
 
 /// Files too slow for pull requests: run with `SPECIFY_CORPUS_MAIN=1`.
 const MAIN_ONLY: &[&str] = &["corpus/cadgenbench_inputs/cgb202"];
