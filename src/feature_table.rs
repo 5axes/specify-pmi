@@ -1616,24 +1616,30 @@ fn set_aside(analysis: &Value, answers: &Map<String, Value>) -> (Value, Map<Stri
         .filter(|(id, _)| !id.starts_with('_'))
         .map(|(id, value)| (id.clone(), value.clone()))
         .collect();
-    for item in analysis["existing"].as_array().into_iter().flatten() {
-        if item["kind"] == "datum"
-            && let Some(letter) = item["type"].as_str()
-        {
-            let faces = faces_of(item, "faces");
-            let id = format!("datum.{letter}");
-            if !faces.is_empty() && !given.contains_key(&id) {
-                // A file datum the rules cannot take as an answer (faces that form no one
-                // datum feature, NIST FTC-09's E) still names its row; only its controls'
-                // faces fall back to the suggestion's.
-                let mut trial = given.clone();
-                trial.insert(id, Value::from(faces));
-                if crate::rules::Ctx::new(&bare)
-                    .and_then(|ctx| crate::rules::ordinary_questions_in(&ctx, &trial))
-                    .is_ok()
-                {
-                    given = trial;
-                }
+    // A letter listed with faces and without takes its faces.
+    let mut datums: Vec<(&str, Vec<usize>)> = analysis["existing"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["kind"] == "datum")
+        .filter_map(|item| Some((item["type"].as_str()?, faces_of(item, "faces"))))
+        .collect();
+    datums.sort_by_key(|(_, faces)| faces.is_empty());
+    for (letter, faces) in datums {
+        let id = format!("datum.{letter}");
+        if !given.contains_key(&id) {
+            // A file datum the rules cannot take as an answer (faces that form no one
+            // datum feature, NIST FTC-09's E) still names its row; only its controls'
+            // faces fall back to the suggestion's. One with no faces (NIST CTC-02's B,
+            // set up by targets on four faces) is given as none: the file names the
+            // letter, so no default places it, as the live rules cite it nowhere.
+            let mut trial = given.clone();
+            trial.insert(id, Value::from(faces));
+            if crate::rules::Ctx::new(&bare)
+                .and_then(|ctx| crate::rules::ordinary_questions_in(&ctx, &trial))
+                .is_ok()
+            {
+                given = trial;
             }
         }
     }
