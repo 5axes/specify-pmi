@@ -1,4 +1,3 @@
-import type { DrawnPmi } from './drawn';
 // Turning a part to show some of its faces: where to stand so they are in
 // sight, square on to a plane, a little off the axis of a hole or shaft.
 // Shared by the face picker and the /diff page.
@@ -201,25 +200,4 @@ export function outsideView(points: readonly THREE.Vector3[], camera: THREE.Came
     p.copy(q).project(camera);
     return Math.abs(p.x) > edge || Math.abs(p.y) > edge;
   });
-}
-
-/** Where each drawn item sits: its first graphic's plane and first text origin. */
-function placeOf(pmi: DrawnPmi): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [id, graphics] of Object.entries(pmi.presentation.items)) {
-    const g = graphics[0];
-    if (!g) continue;
-    out.set(id, `${g.planeId ?? ''}|${(g.textPlacements?.[0]?.origin ?? []).map((v) => v.toFixed(3)).join(',')}`);
-  }
-  return out;
-}
-
-/** Whether an item drawn in both layouts moved between them (new or removed items do not count). */
-export function movedItems(was: DrawnPmi, now: DrawnPmi): boolean {
-  const before = placeOf(was);
-  for (const [id, at] of placeOf(now)) {
-    const old = before.get(id);
-    if (old !== undefined && old !== at) return true;
-  }
-  return false;
 }

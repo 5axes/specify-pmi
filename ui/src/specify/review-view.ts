@@ -16,7 +16,7 @@ import { drawnGroup, partCentre, type DrawnPmi, type DrawnPoint, type DrawnView 
 import { createDrawnLayer } from './drawn-layer';
 import { chooseFaceRoute, faceSamples, withFaceRoute, type Box, type HostPointerEvent, type HostView, type Vec3 } from './host-view';
 import { toLabels, type PmiLabel } from './labels';
-import { createLook, movedItems, outsideView, viewpointOf } from './look';
+import { createLook, outsideView, viewpointOf } from './look';
 import type { Picker, PickerEvents } from './picker';
 import { expand, faceOfTriangle, indexAnalysis, sameBinding, toggle, type PickMode } from './selection';
 
@@ -324,25 +324,18 @@ export function createReviewView(
     setLabelsVisible: (on) => overlays?.annotations.setVisible(on),
     drawn(pmi, visible, labels, balloons) {
       if (!overlays) return;
-      // Laid out again: a callout already drawn now sits elsewhere (another plane or text origin), as
-      // after a Save that reopens the file. New callouts appearing (an answer given) are not.
-      const relaid = pmi !== null && drawnNow !== null && movedItems(drawnNow, pmi);
+      const relaid = pmi !== null && pmi !== drawnNow;
       drawnNow = pmi;
       // Turned on: framed once with its callouts, so none starts out of view.
       if (overlays.drawn(pmi, visible, labels, balloons)) {
         if (!moved) homeView();
         return;
       }
-      // Laid out again (after a Save, say) with a callout out of view: framed again to take it in.
-      // A view the person moved keeps its direction; only its framing widens to the callouts.
-      if (!relaid || !visible || !own) return;
-      const points = overlays.drawnLayer.tightPoints();
-      if (!outsideView(points, own.cad.camera)) return;
-      if (!moved) { homeView(); return; }
-      const camera = own.cad.camera;
-      const eye = new THREE.Vector3(...own.cad.viewer.getCameraPosition()).sub(new THREE.Vector3(...own.cad.viewer.getCameraTarget()));
-      const also = drawnBounds();
-      tightenFit(eye.toArray() as unknown as DrawnPoint, camera.up.toArray() as unknown as DrawnPoint, also ? partBox.clone().union(also) : partBox);
+      // Laid out again with a callout out of view: an unmoved view is framed again to take it in. A
+      // view the person moved is theirs: answers re-place callouts too, so reframing it would undo
+      // their zoom on every answer (review of #342).
+      if (!relaid || !visible || !own || moved) return;
+      if (outsideView(overlays.drawnLayer.tightPoints(), own.cad.camera)) homeView();
     },
     lightDrawn: (item) => overlays?.drawnLayer.light(item),
     drawnFilter: (show, farSide, reveal) => overlays?.drawnLayer.filter(show, farSide, reveal),

@@ -22,14 +22,3 @@ test('a callout point beyond the view (or in its edge margin) is outside it; poi
   assert.equal(outsideView([v(9, 3, -9)], camera), true, 'zoomed in, off the view');
   assert.equal(outsideView([], camera), false, 'nothing drawn');
 });
-
-test('callouts already drawn that moved are a re-layout; new or removed callouts are not', async () => {
-  const { movedItems } = await import('../src/specify/look.ts');
-  const g = (plane, x) => ({ planeId: plane, textPlacements: [{ origin: [x, 0, 0] }] });
-  const pmi = (items) => ({ presentation: { items, planes: [] }, links: {} });
-  const before = pmi({ a: [g('p1', 1)], b: [g('p2', 2)] });
-  assert.equal(movedItems(before, pmi({ a: [g('p1', 1)], b: [g('p2', 2)], c: [g('p3', 3)] })), false, 'an answer adds a callout');
-  assert.equal(movedItems(before, pmi({ a: [g('p1', 1)] })), false, 'a callout removed');
-  assert.equal(movedItems(before, pmi({ a: [g('p9', 1)], b: [g('p2', 2)] })), true, 'a callout on another plane (after a Save)');
-  assert.equal(movedItems(before, pmi({ a: [g('p1', 5)], b: [g('p2', 2)] })), true, 'a callout moved on its plane');
-});
