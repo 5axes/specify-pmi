@@ -981,3 +981,36 @@ fn a_positions_basic_dimensions_locate_its_holes_not_the_envelope() {
         assert_eq!(r.tolerance, Tolerance::General, "{envelope}");
     }
 }
+
+/// A location to a curved end measures to the part's bound, whatever holes also open on it
+/// there: GRM-01's width from flat A to the shank's curved side (end:6.7.12.13, where the ⌀8 and
+/// ⌀2.5 holes break out) is its own question, not one the holes' answers approve unasked.
+#[test]
+fn a_curved_end_location_is_asked_even_where_holes_open_on_the_end() {
+    let shank = part::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/GRM-01_shank.step.gz"),
+        None,
+    )
+    .unwrap();
+    let a = api::analyse(&shank).unwrap();
+    let id = "length:planes:0-6.7.12.13";
+    let none = serde_json::Map::new();
+    let q = rules::questions(&a, &none)
+        .unwrap()
+        .into_iter()
+        .find(|q| q.id == id)
+        .expect("the curved end's location is asked");
+    assert_eq!(q.default, Some(json!("13.55 ±0.2 from B")));
+    let end = "dim:plane:0/to/end:6.7.12.13:axis:0:max/0";
+    let holes_only = rules::with_all_defaults(&a, &none)
+        .unwrap()
+        .into_iter()
+        .filter(|(k, _)| !k.starts_with("length:") && !k.starts_with("location:"))
+        .collect();
+    let unasked = api::preview(&a, &holes_only).unwrap();
+    assert!(required(&unasked).iter().all(|r| r.id != end));
+    let mut approved = holes_only;
+    approved.insert(id.into(), q.default.unwrap());
+    let asked = api::preview(&a, &approved).unwrap();
+    assert!(required(&asked).iter().any(|r| r.id == end));
+}

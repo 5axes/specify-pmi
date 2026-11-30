@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A location to a curved end is asked even where holes open on that end**, and an answered
+  position's basic dimensions are only those that locate its holes. GRM-01's shank width (13.55,
+  flat to curved side, where its cross holes break out) and thickness (11) were basic dimensions of
+  the hole positions, written unasked; they are general dimensions now, the width a row of its own.
 - **A suggested general dimension shows its nominal as Save writes it** (six decimal places in mm,
   shortest form): the cast bearing unit's length was offered as 56.8553 but written as 56.855272, so
   the saved file read back another number and approving it again was an edit. Now it reads 56.855272

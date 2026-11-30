@@ -42,12 +42,26 @@ impl<'a> Owners<'a> {
 
     pub(crate) fn of(&self, row: &Dimension) -> impl Iterator<Item = &'a str> {
         let kind = kind(row);
+        // A location to a curved end measures to the part's bound, whatever bores also open
+        // on it there (GRM-01's ⌀8 and ⌀2.5 holes break out where the shank's side touches its
+        // bound): no hole question owns it, so it is asked as its own row.
+        let to_end = row
+            .get("planner")
+            .and_then(|p| p.get("supports"))
+            .and_then(Value::as_array)
+            .is_some_and(|supports| {
+                supports.iter().any(|s| {
+                    s.get("feature")
+                        .and_then(Value::as_str)
+                        .is_some_and(|f| f.starts_with("end:"))
+                })
+            });
         let on: BTreeSet<_> = face_ids(row, "faces")
             .chain(face_ids(row, "reference").filter(|_| kind == "location"))
             .collect();
         self.0
             .iter()
-            .filter(move |(k, _, faces)| *k == kind && !faces.is_disjoint(&on))
+            .filter(move |(k, _, faces)| !to_end && *k == kind && !faces.is_disjoint(&on))
             .map(|(_, id, _)| *id)
     }
 }
