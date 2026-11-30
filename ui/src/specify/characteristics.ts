@@ -423,3 +423,12 @@ export function toCsv(rows: readonly Characteristic[], skipped: ReadonlySet<stri
     ...(step ? [numbersUnit(r)] : []),
   ])].map((line) => line.map(cell).join(',')).join('\n') + '\n';
 }
+
+/** The planned dimension's own question of a preview general row, if it has one. */
+export const plannedQuestion = (g: { question?: unknown } | undefined): string | undefined =>
+  typeof g?.question === 'string' && /^(length:planes|location:holes):/.test(g.question) ? g.question : undefined;
+
+/** The key a general dimension's call-out is kept under: a planned length's own question, which outlasts the
+ * number it is given once called out (its row id, `unnumbered:general:N`, becomes `N`), else its row id. */
+export const callOutKey = (row: Pick<Characteristic, 'id'>, general: { question?: unknown } | undefined): string =>
+  plannedQuestion(general) ?? row.id;
