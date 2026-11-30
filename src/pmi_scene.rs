@@ -268,13 +268,50 @@ impl Scene {
             }
             // A patterned item's name says its count; its drawn text is haecceity's, as Save
             // writes it (#335: a count put in the text landed in a position frame's first cell).
+            // haecceity draws a patterned size with its count ("4× ⌀5.5 H11", rc.7) and names it
+            // so: it is not prefixed again. The count belongs on the size (ISO 129-1, ASME Y14.5
+            // §1.9.5), so a frame on a feature whose size shows it is not named with it either.
+            let faces = |f: pmi::FeatureId| crate::existing::faces_of(&semantic.pmi, &[f]);
+            let counted_sizes: Vec<Vec<usize>> = semantic.ids["dimensions"]
+                .iter()
+                .zip(&semantic.pmi.dimensions)
+                .filter_map(|(id, d)| match d.kind {
+                    pmi::DimensionKind::Size { feature, .. }
+                        if graphics.items.get(id).is_some_and(|items| {
+                            items.iter().any(|g| {
+                                g.name
+                                    .split_once('×')
+                                    .and_then(|(n, _)| n.trim().parse::<usize>().ok())
+                                    .is_some_and(|n| n > 1)
+                            })
+                        }) =>
+                    {
+                        Some(faces(feature))
+                    }
+                    _ => None,
+                })
+                .collect();
+            // A frame and a size are on one feature when they stand for the same faces (a
+            // position frame is on the holes' axes, the size on the pattern).
+            let frame_counted = |id: &String| {
+                semantic.ids["tolerances"]
+                    .iter()
+                    .zip(&semantic.pmi.tolerances)
+                    .any(|(tid, t)| {
+                        tid == id
+                            && matches!(&t.target, pmi::ToleranceTarget::Feature(f)
+                                if counted_sizes.contains(&faces(*f)))
+                    })
+            };
             for (id, count) in counts {
-                if !comparison
-                    && count > 1
-                    && let Some(items) = graphics.items.get_mut(&id)
-                {
+                if comparison || count <= 1 || frame_counted(&id) {
+                    continue;
+                }
+                if let Some(items) = graphics.items.get_mut(&id) {
                     for item in items {
-                        item.name = format!("{count}× {}", item.name);
+                        if !item.name.starts_with(&format!("{count}×")) {
+                            item.name = format!("{count}× {}", item.name);
+                        }
                     }
                 }
             }
