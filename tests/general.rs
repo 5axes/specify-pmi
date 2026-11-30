@@ -134,9 +134,11 @@ fn a_diameter_sized_otherwise_is_not_listed_again() {
         .map(|g| g["distance"].as_f64().unwrap())
         .collect();
     outline.sort_by(f64::total_cmp);
-    // The plate's 60 and 100 are the positioned pattern's Basic plane locations (its answered
-    // contract), not General rows: only the thickness is.
-    assert_eq!(outline, [10.0]);
+    // The outline's own lengths are General: the thickness 10 and the plate's 60 and 100.
+    // (The 60 and 100 were Basic only while the per-member position chain ran through those
+    // planes; the holes' location contract now states their Basic locations from the datum
+    // planes, so the outline lengths between two planes are General, as the census lists.)
+    assert_eq!(outline, [10.0, 60.0, 100.0]);
 }
 
 // test_general.py::test_listed_but_not_written (the rules side)
