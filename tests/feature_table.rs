@@ -686,11 +686,13 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
             .contains("⌖ ⌀0.3")
     );
     // #314: the plan now measures the flats from the turned diameter's tangent (a curved end),
-    // which 0.2 never asked: those three rows are new questions, approved here as suggested.
+    // which 0.2 never asked, and plane 8 from level 2.6 (the turned envelope): those four rows
+    // are new questions, approved here as suggested.
     let curved = [
         "length:planes:0.1-12",
         "length:planes:0.1-4",
         "length:planes:0.1-2.6",
+        "length:planes:2.6-8",
     ];
     let mut answers = resumed.clone();
     for id in curved {

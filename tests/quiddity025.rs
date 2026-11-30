@@ -274,6 +274,42 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             assert_eq!(removed.len(), 1);
             assert_eq!(removed[0]["distance"], 5.0);
             expected_general.retain(|r| r["faces"] != json!([16]));
+            // #314 and the turned envelope re-chain two spans through the turned diameter's
+            // tangent (faces 0, 1): the flats 12 and 4 each from it (6.375, 1.625) for their
+            // 4.75 apart, and plane 8 from datum-B level 2.6 (1.9) for 3.0 from 8 to 10, with
+            // 2.6 itself from the tangent (7.4). The same physical geometry: 6.375 - 1.625 =
+            // 4.75 and 4.9 - 1.9 = 3.0. These are the four rows v0.2.4 never asked (above).
+            for (faces, reference, distance) in [
+                (json!([10]), json!([8]), 3.0),
+                (json!([12]), json!([4]), 4.75),
+            ] {
+                let at = expected_general
+                    .iter()
+                    .position(|r| {
+                        (r["faces"] == faces && r["reference"] == reference)
+                            || (r["faces"] == reference && r["reference"] == faces)
+                    })
+                    .unwrap();
+                assert_eq!(expected_general.remove(at)["distance"], distance);
+            }
+            for (faces, reference, distance) in [
+                (json!([12]), json!([0, 1]), 6.375),
+                (json!([4]), json!([0, 1]), 1.625),
+                (json!([2, 6]), json!([0, 1]), 7.4),
+                (json!([8]), json!([2, 6]), 1.9),
+            ] {
+                let row = current["general"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| {
+                        (r["faces"] == faces && r["reference"] == reference)
+                            || (r["faces"] == reference && r["reference"] == faces)
+                    })
+                    .unwrap_or_else(|| panic!("{faces} from {reference}"));
+                assert!((row["distance"].as_f64().unwrap() - distance).abs() < 1e-9);
+                expected_general.push(row.clone());
+            }
             let unresolved: Vec<_> = intent
                 .requirements
                 .iter()
@@ -335,15 +371,15 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         );
         // A save of the file from its stored answers (ADR P11): the intent made on the file as
         // it is. The file's PMI stands, with its numbers, and only storable answers are stored.
-        // The three #314 tangent-end rows are new questions: approved as suggested.
-        let mut answers_now = answers.clone();
+        // The rows v0.2.4 never asked (above) are approved as suggested, as a person saving it does.
+        let mut approved = answers.clone();
         for q in rules::questions(&annotated, answers).unwrap() {
-            if q.id.starts_with("length:planes:0.1-") && !answers.contains_key(&q.id) {
-                answers_now.insert(q.id, q.default.unwrap());
+            if review["open"].as_array().unwrap().contains(&json!(q.id)) {
+                approved.insert(q.id, q.default.unwrap());
             }
         }
-        let saved = rules::apply(&annotated, &answers_now).unwrap();
-        let (bytes, _) = writer::write_bytes(&loaded, &saved, Some(&answers_now)).unwrap();
+        let saved = rules::apply(&annotated, &approved).unwrap();
+        let (bytes, _) = writer::write_bytes(&loaded, &saved, Some(&approved)).unwrap();
         let back = part::load_bytes("rewritten.step", bytes).unwrap();
         assert_eq!(resume::answers_for(&back).unwrap(), Some(stored));
         let expected = existing::read_existing(&loaded).unwrap();
@@ -371,6 +407,16 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             })
             .collect::<Vec<_>>();
         assert_eq!(legacy, expected);
+        // The approved new rows are the table's, stated.
+        let table = api::analyse(&back).unwrap()["table"]["rows"].clone();
+        for id in review["open"].as_array().unwrap() {
+            let row = table.as_array().unwrap().iter().find(|r| r["id"] == *id);
+            assert_eq!(
+                row.map(|r| &r["state"]),
+                Some(&json!("stated")),
+                "{name}: {id}"
+            );
+        }
 
         for evidence in [Some(&base["evidence"]), None] {
             let out = resume::rematch_answers(&loaded, &fs, answers, evidence, None).unwrap();
