@@ -474,7 +474,13 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
         let (expected_answers, expected_migrations) = rekey_answers(expected, moves);
         let migrations = resumed["migrated"].as_array().cloned().unwrap_or_default();
         assert_eq!(migrations.len(), moved, "{name}");
-        assert_eq!(migrations, expected_migrations, "{name}");
+        // As a set: resume lists the set's migrations together (ec267075), after the others.
+        let sorted = |v: &[Value]| {
+            let mut v: Vec<String> = v.iter().map(Value::to_string).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(sorted(&migrations), sorted(&expected_migrations), "{name}");
         let resumed_answers = resumed_of(&expected_answers, &snapshot["analysis"]);
         assert_eq!(resumed["answers"], json!(resumed_answers), "{name}");
         if name == "cgb217" {

@@ -1612,7 +1612,6 @@ fn a_pattern_on_no_faces_is_listed_and_the_rest_written() {
             "the size on hole_patterns.set:105.106.107.108.109.110",
             "the position tolerance on hole_patterns.set:105.106.107.108.109.110",
         ],
-        true,
     );
 }
 
