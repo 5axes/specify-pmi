@@ -24,6 +24,18 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   tolerance in millimetres, such as ±0.2"); both now use one reader, so the change writes ±0.05.
   A ± that is not a positive tolerance ("±0 mm") is refused with that reason; before, on a length
   the plan no longer plans, it reported "unchanged" and wrote nothing.
+- **Save writes new lengths in the file's own length unit.** An inch part's new dimensions,
+  deviations, limits, tolerance zones, thread and knurl values were all written in millimetres
+  beside its inch PMI (NIST STEP File Analyzer on CTC-05: "Dimensions use both MM and INCH
+  units"). They are now stated in inches (or the file's other unit), converted exactly from the
+  millimetre value's text: 101.6 mm is `4.` in, 1.27 mm `0.05`; a value with no exact decimal in
+  the unit (a metric 10 mm is 0.3937007874… in) is rounded to 1e-9 of the unit. The questions,
+  answers and their values stay in millimetres, and a millimetre part is written as before, byte
+  for byte. The feature table, and the `expect` value a change is checked against, show such a
+  file's PMI as stated, in its unit (CTC-05's M10 clearance hole `⌀0.421901575 H11`): a host
+  comparing row values with millimetre answers must allow for the unit. Re-sending the same
+  answers to a saved inch file changes nothing (a general dimension's default is the length the
+  file states, compared in millimetres).
 - **Default datums follow the datums you choose.** A datum you give on a flat face is kept, and the others are chosen
   around it by the stated rule (B the largest flat face square to A, C the largest square to A and B); a datum whose
   default face you gave to another letter is chosen again, never left empty, and no default takes a face another
