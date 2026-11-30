@@ -1,11 +1,10 @@
 // The 3D view's PMI as the review draws it, shared by the local app and the useSpecifyHost hook so there is one copy:
 // the engine's exact scene for the person's answers and held edits, with Specify's un-asked defaults drawn as
-// "Suggested by Specify", read for the review and laid out on its annotation planes. No React here.
+// "Suggested by Specify", read for the review and drawn as the engine presents it (the placement Save writes). No React here.
 import type { WorkerClient } from '../../engine/rpc.ts';
 import type { EngineFile } from '../../engine/save.ts';
 import type { PmiAnalysis, PmiAnswers, PmiMesh, PmiQuestion } from '../../types/pmi.ts';
 import type { DrawnPmi } from '../drawn.ts';
-import { normalizeDraftingPmi } from '../drafting-layout.ts';
 import { asEngineTakes, isDimensionQuestion } from '../edits/adapter.ts';
 import type { PendingEdits } from '../edits/pending.ts';
 import { readSceneSemanticLabels, reviewDrawnFromScene, type SceneSemanticLabel } from '../one-view.ts';
@@ -58,11 +57,11 @@ export function sceneStateFor(
   return { answers: asEngineTakes(sceneAnswers), auto, suggested: auto };
 }
 
-/** The engine's exact scene of ``file`` for ``state``, read for the review and laid out on its annotation planes
- * (``drawn`` null when the scene cannot be read). The engine refusing the state rejects. */
-export async function drawnScene(client: Pick<WorkerClient, 'request'>, file: EngineFile, state: SceneState, analysis: PmiAnalysis, mesh: PmiMesh): Promise<DrawnScene> {
+/** The engine's exact scene of ``file`` for ``state``, read for the review and drawn as the engine presents it
+ * (``drawn`` null when the scene cannot be read). The engine refusing the state rejects. ``mesh``: unused, kept
+ * for the signature. */
+export async function drawnScene(client: Pick<WorkerClient, 'request'>, file: EngineFile, state: SceneState, analysis: PmiAnalysis, _mesh?: PmiMesh): Promise<DrawnScene> {
   const raw = await client.request('scene', { ...file, state, exact: true });
   const read = reviewDrawnFromScene(raw, analysis);
-  const semantic = readSceneSemanticLabels(raw);
-  return { drawn: read.ok ? normalizeDraftingPmi(read.value, raw, analysis, mesh, semantic) : null, semantic };
+  return { drawn: read.ok ? read.value : null, semantic: readSceneSemanticLabels(raw) };
 }

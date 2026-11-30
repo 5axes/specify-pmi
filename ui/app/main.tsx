@@ -30,7 +30,7 @@ import { EditBar } from './EditBar';
 import { asEngineTakes, forEngine, forScreens, isDimensionQuestion, type StatedRows } from '../src/specify/edits/adapter';
 import { readAnalysis, type HostRead } from '../src/specify/host/compose';
 import { drawnScene, NO_SEMANTIC, sceneStateFor } from '../src/specify/host/scene';
-import { findStatedOrigin } from '../src/specify/drafting-layout';
+import { findStatedOrigin } from '../src/specify/origin';
 import type { OneViewPending, OneViewRow, SceneSemanticLabel } from '../src/specify/one-view';
 import type { FeatureTable, PanelModel } from '../src/specify/edits/table';
 

@@ -604,7 +604,6 @@ pub(super) fn applied_pmi(
         Mode::Replace
     };
     let mut lines = crate::writer::Lines::default();
-    let mut unwritten = Map::new();
     let mut pmi = if given.is_empty() {
         PartPmi::default()
     } else {
@@ -646,27 +645,6 @@ pub(super) fn applied_pmi(
             || table
                 .row("part.general_tolerance")
                 .is_some_and(|r| r.state == State::Stated);
-        if has_general_tolerance {
-            for (id, value) in &given {
-                if crate::feature_table::is_datum_size_approval(id, value)
-                    && let Some(row) = table.row(id)
-                    && intent.datums.iter().any(|d| {
-                        let mut faces: Vec<_> = d
-                            .get("faces")
-                            .and_then(Json::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Json::as_u64)
-                            .map(|f| f as usize)
-                            .collect();
-                        faces.sort_unstable();
-                        faces == row.faces
-                    })
-                {
-                    lines.datum_sizes.insert(id.clone());
-                }
-            }
-        }
         let unwritten_ids: Vec<&String> = given
             .keys()
             .filter(|id| {
@@ -697,7 +675,7 @@ pub(super) fn applied_pmi(
                 let deferred_diameter = has_general_tolerance
                     && id.starts_with("diameter.fit:")
                     && given[*id] == "general";
-                !(written || deferred_diameter || lines.datum_sizes.contains(*id))
+                !(written || deferred_diameter)
             })
             .collect();
         let mut failing: Vec<Failure> = Vec::new();
@@ -800,10 +778,8 @@ pub(super) fn applied_pmi(
             &mut |_, _, r| made.push(r.clone()),
         )
         .map_err(|e| whole(e.to_string()))?;
-        let datum_sizes = std::mem::take(&mut lines.datum_sizes);
         let waiting = std::mem::take(&mut lines.waiting);
         lines = planned;
-        lines.datum_sizes.extend(datum_sizes);
         lines.waiting = waiting;
         keep_untouched(
             &mut pmi,
@@ -873,9 +849,7 @@ pub(super) fn applied_pmi(
             &BTreeSet::new(),
             &intent.general,
         ) {
-            if lines.record_unwritten_approval(&id, &approved[&id]) {
-                unwritten.insert(id.clone(), approved[&id].clone());
-            }
+            lines.record_unwritten_approval(&id, &approved[&id]);
         }
         pmi
     };
@@ -917,7 +891,6 @@ pub(super) fn applied_pmi(
     for (id, value) in &none {
         saved.insert(id.clone(), value.clone());
     }
-    saved.extend(unwritten);
     // Saved answers this part did not reuse are carried on, never replaced by the edit, unless
     // the edit names them.
     // (An attribute kept intact above already carries them.)
