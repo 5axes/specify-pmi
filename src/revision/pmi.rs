@@ -553,12 +553,28 @@ fn rotate_roles(items: &mut [Item], rotation: &[[f64; 3]; 3]) {
 // the same hole can support both a member pitch and a location to the whole pattern.
 // Stated measurement roles distinguish bore/counterbore sizes and location axes;
 // values, generated ids and fresh characteristic numbers are never growth evidence.
+//
+// A dimension with no stated role (a general plane length) grows only on one side, the other
+// side exactly its mapped faces: the same measurement from a support that gained a face, such
+// as a curved end the chamfer now also touches (gramil's end:0 to end:0.1, #314).
 fn support_growth(was: &Item, now: &Item, faces: &BTreeMap<usize, Bind>) -> bool {
-    if !compatible(was, now)
-        || was.dimension_role.is_none()
-        || was.dimension_role != now.dimension_role
-    {
+    if !compatible(was, now) || was.dimension_role != now.dimension_role {
         return false;
+    }
+    if was.dimension_role.is_none() {
+        let exact = |old: &[usize], new: &[usize]| {
+            !old.is_empty() && mapped(old, faces).is_some_and(|m| m == new)
+        };
+        let grown = |old: &[usize], new: &[usize]| {
+            mapped(old, faces).is_some_and(|m| {
+                !m.is_empty() && m.len() < new.len() && m.iter().all(|f| new.contains(f))
+            })
+        };
+        return was.kind == "dimension"
+            && ((exact(&was.on_faces, &now.on_faces)
+                && grown(&was.reference_faces, &now.reference_faces))
+                || (grown(&was.on_faces, &now.on_faces)
+                    && exact(&was.reference_faces, &now.reference_faces)));
     }
     let subset = |old: &[usize], new: &[usize]| {
         mapped(old, faces).is_some_and(|mapped| {

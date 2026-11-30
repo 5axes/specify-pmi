@@ -961,7 +961,11 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
         ("complex_moved", [5, 12, 1, 0]), // The pattern's bore Ø6 → Ø7 H11, its pitches and locations re-supported; its position new.
         ("complex_pattern", [0, 6, 2, 3]), // Changed pattern structure replaces requirements.
         ("complex_remodelled", [0, 0, 4, 4]), // Each file's defaults locate the split halves from other faces: never paired across.
-        ("gramil_shaft", [0, 1, 4, 4]), // The end chamfer moves datum B and the lengths' references: new measurements.
+        // The end chamfer moves datum B and the B lengths' references: new measurements (5 and
+        // 5, with the 7.4 from the trimmed flats). The two lengths from the curved end pair
+        // across it as changed: the chamfer joins the end's support (end:0 to end:0.1, #314),
+        // the same 6.375 and 1.625 from the same tangent.
+        ("gramil_shaft", [2, 2, 5, 5]),
         ("hole_added", [0, 9, 4, 0]), // The new hole's four requirements; existing holes stay themselves.
         ("hole_removed", [0, 9, 0, 4]), // The removed hole's four requirements go.
         ("named_plate", [1, 0, 7, 7]), // Thickness 8 → 11; the datums and hole locations move to other faces.
