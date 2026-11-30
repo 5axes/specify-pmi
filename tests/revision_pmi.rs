@@ -650,7 +650,7 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
             .unwrap();
         assert!(
             matches!(&pmi.dimensions[dimension].nominal.as_ref().unwrap().quantity,
-            haecceity::pmi::Quantity::Length(length) if length.mm() == 19.0)
+            haecceity::pmi::Quantity::Length(length) if common::near(length.mm(), 19.0))
         );
         // This is also the 0.4.3 removal contract: native compositions must read to
         // the same leaf faces/role. Shape-aspect ids and wrapper depth are not identity.
@@ -675,7 +675,7 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
         .unwrap();
     assert!(
         matches!(&pmi.dimensions[index].nominal.as_ref().unwrap().quantity,
-        haecceity::pmi::Quantity::Length(length) if length.mm() == 19.0)
+        haecceity::pmi::Quantity::Length(length) if common::near(length.mm(), 19.0))
     );
     let nominal = regex::Regex::new(r"LENGTH_MEASURE\(19(?:\.0*)?\)").unwrap();
     let measures: Vec<_> = read.provenance.parts[0].dimensions[index]

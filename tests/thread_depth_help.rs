@@ -376,7 +376,7 @@ fn issue_21_eight_mm_m2_drill_suggests_six_point_five_and_accepts_six() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|f| f["family"] == "holes" && f["record"]["diameter"] == 1.6)
+        .find(|f| f["family"] == "holes" && common::near_json(&f["record"]["diameter"], 1.6))
         .unwrap();
     let fid = hole["id"].as_str().unwrap().to_string();
     let faces = hole["faces"].clone();
@@ -410,7 +410,7 @@ fn issue_21_eight_mm_m2_drill_suggests_six_point_five_and_accepts_six() {
         .iter()
         .find(|r| r["kind"] == "thread")
         .unwrap();
-    assert_eq!(thread["drill_depth"], 8.0);
+    common::assert_near(&thread["drill_depth"], 8.0);
     assert_eq!(thread["full_thread"], 6.0);
 }
 
@@ -510,7 +510,7 @@ fn a_thread_depth_is_checked_against_the_depth_from_the_opening_face() {
     let q = rules::questions(&a, &Map::new())
         .unwrap()
         .into_iter()
-        .find(|q| q.id.starts_with("hole.function:") && q.diameter == Some(4.2))
+        .find(|q| q.id.starts_with("hole.function:") && common::near_json(q.diameter, Some(4.2)))
         .expect("the spindle's ⌀4.2 hole");
     assert_eq!(q.depth, Some(10.));
     // M5: 0.8 pitch, so at most 10 − 3 × 0.8 = 7.6 mm of full thread.

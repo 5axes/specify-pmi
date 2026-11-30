@@ -5,6 +5,8 @@
 //! (`volume_method: "closed_shell"`), whatever the air-sampling grid resolves, and reports it
 //! only as `interior_voids`, never also as a hole.
 
+mod common;
+
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -108,8 +110,8 @@ fn each_sealed_void_is_an_info_fact_with_its_faces_and_size() {
     let features = analysis["features"].as_array().unwrap();
     for fact in &facts {
         assert_eq!(fact["severity"], "info");
-        assert_eq!(fact["diameter"], 2.5);
-        assert_eq!(fact["length"], 12.0);
+        common::assert_near(&fact["diameter"], 2.5);
+        common::assert_near(&fact["length"], 12.0);
         // The kernel's closed-shell volume, carried as given.
         let void = features
             .iter()

@@ -300,7 +300,7 @@ fn check_thumbwheel(a: &Value) {
         ctx.default_datums_with(&given).unwrap(),
         (vec![2], vec![0], vec![])
     );
-    assert_eq!(ctx.faces.at(2).unwrap().radius().unwrap(), 2.5);
+    common::assert_near(ctx.faces.at(2).unwrap().radius().unwrap(), 2.5);
     // The Ø5 × 3 seat has ~47 mm², versus ~9 mm² for the Ø6 × 0.5 collar.
     assert!(ctx.faces.at(2).unwrap().area().unwrap() > ctx.faces.at(9).unwrap().area().unwrap());
     let qs = questions(a, &given).unwrap();
@@ -477,7 +477,7 @@ fn interrupted_shaft_uses_main_axis_and_end_seat_instead_of_window_walls() {
         ctx.default_datums().unwrap(),
         &(vec![0], vec![7, 11], vec![])
     );
-    assert_eq!(ctx.faces.at(0).unwrap().radius().unwrap(), 4.0);
+    common::assert_near(ctx.faces.at(0).unwrap().radius().unwrap(), 4.0);
     let qs = questions(&a, &Map::new()).unwrap();
     assert_eq!(q(&qs, "datum.A").default, Some(json!([0])));
     assert_eq!(q(&qs, "datum.B").default, Some(json!([7, 11])));

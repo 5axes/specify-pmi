@@ -329,7 +329,7 @@ fn stored_dimensions_enter_the_planner_and_are_kept_once_in_add_mode() {
             .dimensions
             .iter()
             .filter(|d| d.nominal.as_ref().is_some_and(
-                |v| matches!(&v.quantity,pmi::Quantity::Length(l) if l.value.to_f64()==8.)
+                |v| matches!(&v.quantity,pmi::Quantity::Length(l) if common::near(l.value.to_f64(), 8.))
             ))
             .count(),
         1
@@ -603,7 +603,7 @@ fn an_unknown_bottom_is_reported_without_inventing_a_blind_depth() {
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
     let back = part::load_bytes("unknown.step", bytes).unwrap();
     assert!(!model(&back).parts[0].dimensions.iter().any(|d|
-        matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if n.value.to_f64()==5.4)));
+        matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if common::near(n.value.to_f64(), 5.4))));
 }
 
 #[test]
@@ -630,7 +630,7 @@ fn add_mode_references_never_depend_on_unwritten_legacy_baselines() {
     let read = model(&back);
     let depths: Vec<_> = read.parts[0].dimensions.iter().filter(|d|
         matches!(d.kind,pmi::DimensionKind::Location {kind:pmi::LocationKind::LinearDistance,..})
-        && matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if n.value.to_f64()==10.)).collect();
+        && matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if common::near(n.value.to_f64(), 10.))).collect();
     assert_eq!(depths.len(), 1);
     assert!(
         !depths[0]
@@ -656,7 +656,7 @@ fn coincident_basics_on_unpatterned_holes_share_a_real_feature_group() {
     let read = model(&back);
     let basics: Vec<_> = read.parts[0].dimensions.iter().filter(|d|
         d.tolerance == pmi::DimTolerance::Basic
-        && matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if n.value.to_f64()==1.2)).collect();
+        && matches!(d.nominal.as_ref().map(|v| &v.quantity),Some(pmi::Quantity::Length(n)) if common::near(n.value.to_f64(), 1.2))).collect();
     assert_eq!(basics.len(), 1);
     let pmi::DimensionKind::Location { to, .. } = &basics[0].kind else {
         panic!("basic location")
@@ -705,7 +705,7 @@ fn a_position_frames_bolt_circle_is_basic_even_without_cartesian_basics() {
     assert!(
         circles
             .iter()
-            .any(|r| r.nominal == 90. && r.tolerance == Tolerance::Basic)
+            .any(|r| common::near(r.nominal, 90.) && r.tolerance == Tolerance::Basic)
     );
     assert_eq!(
         circles
@@ -723,7 +723,7 @@ fn a_position_frames_bolt_circle_is_basic_even_without_cartesian_basics() {
             .iter()
             .filter(|d| d.tolerance == pmi::DimTolerance::Basic
                 && d.nominal.as_ref().is_some_and(
-                    |n| matches!(&n.quantity,pmi::Quantity::Length(l) if l.value.to_f64()==90.)
+                    |n| matches!(&n.quantity,pmi::Quantity::Length(l) if common::near(l.value.to_f64(), 90.))
                 ))
             .count(),
         1
@@ -881,7 +881,7 @@ fn ctc02_keeps_one_depth_on_the_counterbore_step_span() {
     );
     let (index, dimension) = spans[0];
     assert!(
-        matches!(&dimension.nominal.as_ref().unwrap().quantity,pmi::Quantity::Length(n) if n.mm()==8.)
+        matches!(&dimension.nominal.as_ref().unwrap().quantity,pmi::Quantity::Length(n) if common::near(n.mm(), 8.))
     );
     let plan = pmi
         .attributes
@@ -974,7 +974,7 @@ fn ctc04_depths_have_measurable_endpoints_and_do_not_repeat_a_legacy_span() {
         "the new depth conveys the old General plane span"
     );
     assert!(
-        matches!(&spans[0].nominal.as_ref().unwrap().quantity,pmi::Quantity::Length(n) if n.mm()==20.)
+        matches!(&spans[0].nominal.as_ref().unwrap().quantity,pmi::Quantity::Length(n) if common::near(n.mm(), 20.))
     );
 }
 

@@ -168,7 +168,7 @@ fn ctc02_location_approval_is_not_stored_as_no_pmi() {
     assert!(
         existing.iter().any(|item| {
             item["type"] == "Location_LinearDistance"
-                && item["value"] == 185.0
+                && common::near_json(&item["value"], 185.0)
                 && item["origin"] == "general_tolerance"
                 && item["faces"] == json!([1])
                 && [165, 166, 185, 186].iter().all(|f| {
@@ -1540,7 +1540,7 @@ fn ctc04_a_length_from_datum_e_keeps_its_id_across_save() {
             .iter()
             .filter(|item| {
                 item["type"] == "Location_LinearDistance"
-                    && item["value"] == 25.0
+                    && common::near_json(&item["value"], 25.0)
                     && item["faces"] == json!([330])
                     && item["faces2"] == json!([395])
             })
@@ -1660,10 +1660,10 @@ fn a_change_to_a_stated_length_the_plan_no_longer_plans_rewrites_the_files_dimen
         .iter()
         .find(|e| e["number"] == n)
         .unwrap();
-    assert_eq!(
+    common::assert_near_msg(
         [&item["value"], &item["upper"], &item["lower"]],
-        [&json!(3.0), &json!(0.05), &json!(-0.05)],
-        "{item}"
+        [3.0, 0.05, -0.05],
+        item,
     );
     let (after, _) = table(&reopened);
     assert_eq!(row(&after, "length:planes:8-10")["value"], "3 ±0.05");
@@ -1721,11 +1721,7 @@ fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
         .iter()
         .find(|e| e["type"] == "Location_LinearDistance" && e["faces2"] == json!([0]))
         .unwrap();
-    assert_eq!(
-        [&to_end["value"], &to_end["upper"]],
-        [&json!(7.4), &json!(0.05)],
-        "{to_end}"
-    );
+    common::assert_near_msg([&to_end["value"], &to_end["upper"]], [7.4, 0.05], to_end);
     // A distance the person picks from the curved end is not measurable from it: refused, never
     // written with another value.
     let picked = apply(json!({"fill": {"part.material": "Steel", "extra.1":

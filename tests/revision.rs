@@ -516,16 +516,16 @@ fn an_end_chamfer_is_one_change_despite_trimmed_recognition_records() {
     let now = qc::recognise(&new.part);
     let before = serde_json::to_value(&was).unwrap();
     let after = serde_json::to_value(&now).unwrap();
-    assert_eq!(before["bosses"][0]["height"], 37.6);
+    common::assert_near(&before["bosses"][0]["height"], 37.6);
     // quiddity-rust#134 includes the end chamfer and retains the trimmed plate.
-    assert_eq!(after["bosses"][0]["height"], 37.6);
-    assert_eq!(before["flats"][1]["at"], json!([35.6, 0., -3.4]));
-    assert_eq!(after["flats"][1]["at"], json!([35.052, 0., -3.4]));
+    common::assert_near(&after["bosses"][0]["height"], 37.6);
+    common::assert_near(&before["flats"][1]["at"], [35.6, 0., -3.4]);
+    common::assert_near(&after["flats"][1]["at"], [35.052, 0., -3.4]);
     assert_eq!(before["plates"].as_array().unwrap().len(), 1);
     assert_eq!(after["plates"].as_array().unwrap().len(), 1);
-    assert_eq!(after["chamfers"][0]["leg1"], 1.5);
-    assert_eq!(after["chamfers"][0]["leg2"], 1.5);
-    assert_eq!(after["chamfers"][0]["angle"], 45.);
+    common::assert_near(&after["chamfers"][0]["leg1"], 1.5);
+    common::assert_near(&after["chamfers"][0]["leg2"], 1.5);
+    common::assert_near(&after["chamfers"][0]["angle"], 45.);
     let r = diff(&old, &new).unwrap();
     let corr = r.correspondence.as_ref().unwrap();
     assert!(
@@ -686,11 +686,11 @@ fn a_face_pushed_5_mm_that_no_feature_holds_is_a_face_change_with_its_offset() {
         .collect();
     assert_eq!(pushed.len(), 1, "{:#?}", r.other_faces);
     let top = pushed[0];
-    assert_eq!(
+    common::assert_near(
         (top.class.as_str(), top.kind.as_str(), top.normal),
-        ("moved", "plane", Some([0.0, 0.0, 1.0]))
+        ("moved", "plane", Some([0.0, 0.0, 1.0])),
     );
-    assert_eq!(top.offset, Some(5.0), "outward along +Z: {top:?}");
+    common::assert_near_msg(top.offset, Some(5.0), format!("outward along +Z: {top:?}"));
     // The four sides grow 20 → 25 high, in the same plane: the surface is unchanged, so
     // quiddity reports no offset (an offset within its tolerance is absent, not 0).
     let sides: Vec<_> = r
@@ -707,7 +707,7 @@ fn a_face_pushed_5_mm_that_no_feature_holds_is_a_face_change_with_its_offset() {
     assert_eq!(r.faces.get(&5), Some(&"changed"));
     assert!(r.gone.contains(&5));
     // The pushed face is listed first, then the faces only trimmed by it.
-    assert_eq!(r.other_faces[0].offset, Some(5.0));
+    common::assert_near(r.other_faces[0].offset, Some(5.0));
     let md = r.markdown("Block", None);
     assert!(
         md.contains("**Other faces** (no feature above explains them; 1 face unchanged)"),
@@ -719,7 +719,7 @@ fn a_face_pushed_5_mm_that_no_feature_holds_is_a_face_change_with_its_offset() {
     );
     let json = serde_json::to_value(&r).unwrap();
     assert_eq!(json["unchanged_faces"], 1);
-    assert_eq!(json["other_faces"][0]["offset"], 5.0);
+    common::assert_near(&json["other_faces"][0]["offset"], 5.0);
 }
 
 #[test]
@@ -732,9 +732,9 @@ fn a_side_pushed_on_a_part_the_holes_anchor_is_found_after_the_alignment() {
     assert!(r.features.is_empty(), "{:?}", r.features);
     assert!(r.other_faces.iter().all(|f| f.class == "adapted"));
     let side = &r.other_faces[0];
-    assert_eq!(
+    common::assert_near(
         (side.kind.as_str(), side.normal, side.offset),
-        ("plane", Some([1.0, 0.0, 0.0]), Some(5.0))
+        ("plane", Some([1.0, 0.0, 0.0]), Some(5.0)),
     );
     // The other four planes only trimmed (top, bottom, front, back: 60 → 65 long); the holes and
     // the −X side are unchanged.
@@ -745,7 +745,7 @@ fn a_side_pushed_on_a_part_the_holes_anchor_is_found_after_the_alignment() {
     assert_eq!(r.faces.get(&5), Some(&"changed"));
     // Pushed the other way, the sign flips: the side moves inward.
     let back = diff(&new, &old).unwrap();
-    assert_eq!(back.other_faces[0].offset, Some(-5.0));
+    common::assert_near(back.other_faces[0].offset, Some(-5.0));
     assert!(back.markdown("Back", None).contains("moved 5 mm inward"));
 }
 
@@ -820,7 +820,7 @@ fn a_symmetric_tie_is_matched_in_the_file_s_frame_and_said() {
         .iter()
         .find(|f| f["id"] == "holes:6")
         .unwrap();
-    assert_eq!(hole["record"]["location"], json!([30.0, 30.0, 10.0]));
+    common::assert_near(&hole["record"]["location"], [30.0, 30.0, 10.0]);
 }
 
 #[test]

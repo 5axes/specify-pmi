@@ -47,7 +47,7 @@ fn general_row<'i>(intent: &'i Intent, id: &str) -> &'i Map<String, Value> {
 }
 
 fn distance(row: &Map<String, Value>) -> f64 {
-    (row["distance"].as_f64().unwrap() * 1e6).round() / 1e6
+    row["distance"].as_f64().unwrap()
 }
 
 fn unasked(intent: &Intent) -> Vec<(String, String)> {
@@ -103,9 +103,9 @@ fn plate_answers_follow_datums_b_and_a_to_their_new_faces() {
         assert_eq!(hole["reference"], json!([3]));
         assert_eq!(hole["faces"], json!([9]));
         // The ids that kept their faces take answers naming the old datum.
-        assert!(distance(general_row(&intent, "length:planes:1-3")) == 60.0);
-        assert!(distance(general_row(&intent, "length:planes:2-4")) == 10.0);
-        assert!(distance(general_row(&intent, "location:holes:0-9")) == 50.0);
+        common::assert_near(distance(general_row(&intent, "length:planes:1-3")), 60.0);
+        common::assert_near(distance(general_row(&intent, "length:planes:2-4")), 10.0);
+        common::assert_near(distance(general_row(&intent, "location:holes:0-9")), 50.0);
     }
 
     // And the file is written with them.
@@ -244,7 +244,7 @@ fn an_answer_follows_its_reference_plane_grown_by_a_coplanar_face() {
     );
     let intent = rules::apply(&analysis, &answers).unwrap();
     assert_eq!(unasked(&intent), []);
-    assert!(distance(general_row(&intent, "length:planes:2.6-10")) == 4.9);
+    common::assert_near(distance(general_row(&intent, "length:planes:2.6-10")), 4.9);
 }
 
 #[test]

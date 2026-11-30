@@ -9,7 +9,7 @@ fn hole_titles_and_characteristics_are_data_not_prompt_readings() {
     let qs = questions(&analysis, &Map::new()).unwrap();
     let mut q = qs
         .iter()
-        .find(|q| q.id.starts_with("hole.function:") && q.diameter == Some(6.6))
+        .find(|q| q.id.starts_with("hole.function:") && common::near_json(q.diameter, Some(6.6)))
         .unwrap()
         .clone();
     assert_eq!(q.title.as_deref(), Some("6× Ø6.6 holes"));

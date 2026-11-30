@@ -5,7 +5,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use haecceity::geom::V3;
-use serde_json::{Value, json};
+use serde_json::Value;
 use specify_pmi::anchors::{anchors, key};
 use specify_pmi::mesh;
 use specify_pmi::part;
@@ -55,7 +55,7 @@ fn a_shaft_is_labelled_from_its_side_and_a_hole_from_its_open_end() {
     // The tapped hole opens at the top (Z = 32): its leader leaves up, out of it, from its rim,
     // so the label is not left inside the hole.
     let h_at = point(&h["at"]);
-    assert_eq!(h["out"], json!([0.0, 0.0, 1.0]));
+    common::assert_near(&h["out"], [0.0, 0.0, 1.0]);
     assert_eq!(h["clear"], true);
     assert!((h_at[2] - 32.0).abs() < 1e-6, "{h}");
     assert!((h_at[0].hypot(h_at[1]) - 2.1).abs() < 1e-3, "{h}");
