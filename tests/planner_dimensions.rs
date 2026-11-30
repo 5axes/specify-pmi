@@ -496,11 +496,21 @@ fn old_plan_upgrades_cannot_approve_other_lengths_sharing_a_holes_reference() {
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
+    // The plan's own lengths and both hole locations stay open (recorded on quiddity 8979d52a).
+    assert_eq!(
+        open,
+        [
+            "location:holes:0-9",
+            "length:planes:0-5",
+            "location:holes:1-9",
+            "length:planes:1-3",
+            "length:planes:2-4",
+        ]
+    );
     let lengths: Vec<&String> = open
         .iter()
         .filter(|id| id.starts_with("length:planes:"))
         .collect();
-    assert!(!lengths.is_empty());
     let intent = without_planner(api::preview(&a, &answers).unwrap());
     let (bytes, _) = writer::write_bytes(&p, &intent, Some(&answers)).unwrap();
     let analysed = api::analyse(&part::load_bytes("old-plate.step", bytes).unwrap()).unwrap();
