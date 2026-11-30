@@ -268,6 +268,10 @@ fn a_diff_reads_the_faces_after_the_unmeasured_one_by_their_own_index() {
 #[test]
 fn location_axes_follow_the_reference_face_after_the_unmeasured_one() {
     // Written with the wall first and last, the same rows name the same measurement axes.
+    // Since the planner owns dimensions (quiddity 0.7.0), the unmeasured wall leaves the part
+    // without a frame to plan in, so neither write has a dimension with an origin; each write
+    // reports why ("dimensions not planned", the review's `dimensions_not_planned` problem is
+    // checked above), nothing is dropped silently, and the two writes still agree.
     let parameters = |path: &std::path::Path| {
         let loaded = part::load(path, Some(0)).unwrap();
         let analysis = api::analyse(&loaded).unwrap();
@@ -277,8 +281,17 @@ fn location_axes_follow_the_reference_face_after_the_unmeasured_one() {
         )
         .unwrap();
         let intent = api::apply(&analysis, &answers, true).unwrap();
-        let (bytes, _) =
+        let (bytes, report) =
             specify_pmi::writer::write_bytes(&loaded, &intent, Some(&answers)).unwrap();
+        let face = skipped(&loaded);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("dimensions not planned") && w.contains(&face.to_string())),
+            "{:?}",
+            report.warnings
+        );
         let written = part::load_bytes("origins.step", bytes).unwrap();
         let read = haecceity::pmi::read(
             &haecceity::p21::Document::parse(written.bytes.to_vec()).unwrap(),
@@ -300,10 +313,7 @@ fn location_axes_follow_the_reference_face_after_the_unmeasured_one() {
         out
     };
     let last = parameters(&fixture("unmeasured_face_closed.step"));
-    assert!(
-        last.iter().any(|p| p.starts_with("location.length.")),
-        "{last:?}"
-    );
+    assert!(last.is_empty(), "{last:?}");
     let first = parameters(&wall_first("axes"));
     assert_eq!(first, last);
 }
