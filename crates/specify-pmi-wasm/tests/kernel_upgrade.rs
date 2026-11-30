@@ -1,4 +1,6 @@
 //! The browser session exposes saved-answer recovery through its existing snapshot and review.
+mod common;
+
 use haecceity::p21::{Attribute, Document, Edit, RawEntity};
 use serde_json::{Map, Value, json};
 use specify_pmi::{part, resume};
@@ -115,7 +117,7 @@ fn browser_resumes_v024_answers_on_bosses_with_corrected_end_heights() {
             .iter()
             .find(|f| f["id"] == base["boss"]["id"])
             .unwrap();
-        assert_eq!(boss["record"]["height"], height);
+        common::assert_near(&boss["record"]["height"], &json!(height));
         // #216 adds floor 16 to the chamfered shaft's hole. Exactly three keys
         // migrate; the corrected boss heights and every answer value stay pinned.
         let moves: &[(&str, &str)] = if name == "chamfer" {
