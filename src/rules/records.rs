@@ -608,7 +608,12 @@ impl<'a> Ctx<'a> {
     /// outside any mouth chamfer or countersink (quiddity's planned `Hole::depth`, the depth
     /// the writer writes). A thread or step depth answer is checked against it (#316). The
     /// record's own depth (below a mouth chamfer) only where the plan has no such hole.
+    /// A hole whose record has no depth (its bottom is not known) has none: the plan's depth
+    /// for it is only the measured extent, never a blind depth to check a thread against.
     pub fn hole_depth(&self, hole: &Feature<'_>) -> Result<Option<f64>> {
+        let Some(recorded) = hole.optional_number("depth")? else {
+            return Ok(None);
+        };
         let faces = hole.faces().unwrap_or(&[]);
         let planned = self
             .analysis
@@ -625,10 +630,7 @@ impl<'a> Ctx<'a> {
             })
             .and_then(|h| h.get("depth"))
             .and_then(Value::as_f64);
-        match planned {
-            Some(depth) => Ok(Some(depth)),
-            None => hole.optional_number("depth"),
-        }
+        Ok(Some(planned.unwrap_or(recorded)))
     }
 
     /// The feature `id`; the analysis is expected to have it (a pattern's member).

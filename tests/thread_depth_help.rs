@@ -379,7 +379,20 @@ fn issue_21_eight_mm_m2_drill_suggests_six_point_five_and_accepts_six() {
         .find(|f| f["family"] == "holes" && f["record"]["diameter"] == 1.6)
         .unwrap();
     let fid = hole["id"].as_str().unwrap().to_string();
+    let faces = hole["faces"].clone();
     hole["record"]["depth"] = json!(8.0);
+    // #316: a blind depth is the plan's, from the face the hole opens on; the reported 8 mm
+    // drill is that depth.
+    for planned in a["dimensioning"]["holes"].as_array_mut().unwrap() {
+        if planned["support"]["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| faces.as_array().unwrap().contains(f))
+        {
+            planned["depth"] = json!(8.0);
+        }
+    }
     let id = format!("hole.full_thread:{fid}");
     let q = rules::questions(&a, &Map::new())
         .unwrap()
