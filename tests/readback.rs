@@ -248,7 +248,7 @@ fn cases(kind: &str) -> Vec<Case> {
                             "nominal": 8.0,
                         }),
                     ),
-                    "M8×1.25-6g LH ↧ 5",
+                    "M8×1.25-6g LH; 5 THREAD LENGTH",
                 ),
             ]
         }

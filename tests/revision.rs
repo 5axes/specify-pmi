@@ -387,7 +387,7 @@ fn a_real_part_s_report_names_what_a_person_changed() {
     // holes' middles moving as they deepen.
     assert_eq!(r.check.len(), 1, "{:?}", r.check);
     assert!(
-        md.contains("- pattern of 2 × Ø9 × 13 through holes: depth 11 → 13; diameter 10 → 9, so its ⌀9 H11 requirement may no longer fit.\n"),
+        md.contains("- pattern of 2 × Ø9 × 13 through holes: depth 11 → 13; diameter 10 → 9, so its 2× ⌀9 H11 requirement may no longer fit.\n"),
         "{md}"
     );
 }
