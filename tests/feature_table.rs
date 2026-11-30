@@ -1735,3 +1735,45 @@ fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
         "{refused}"
     );
 }
+
+/// Datum A given on a face other than its default: the defaults for B and C are taken square to
+/// that A (B square to A, C square to A and B), never on A's own face, so Accept all saves
+/// (before, C kept its default face 0 when A was given face 0, and Save was refused:
+/// "datum_feature.WR1: 2 relationships to a datum").
+#[test]
+fn defaults_for_b_and_c_follow_a_datum_the_person_gave() {
+    let part = plate();
+    let analysis = api::analyse(&part).unwrap();
+    let defaults = specify_pmi::rules::with_all_defaults(&analysis, &Map::new()).unwrap();
+    assert_eq!(defaults["datum.C"], json!([0]), "the plate's default C");
+    let given = map(json!({"part.material": "6061-T6", "datum.A": [0]}));
+    let all = specify_pmi::rules::with_all_defaults(&analysis, &given).unwrap();
+    let faces = |x: &str| -> Vec<i64> {
+        all[&format!("datum.{x}")]
+            .as_array()
+            .unwrap_or_else(|| panic!("datum.{x}: {all:?}"))
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect()
+    };
+    let (a, b, c) = (faces("A"), faces("B"), faces("C"));
+    assert_eq!(a, [0]);
+    assert!(
+        !b.is_empty() && !c.is_empty(),
+        "B and C still defaulted: {all:?}"
+    );
+    for (x, y) in [(&a, &b), (&a, &c), (&b, &c)] {
+        assert!(
+            x.iter().all(|f| !y.contains(f)),
+            "one datum per face: {all:?}"
+        );
+    }
+    // Written and read back: three datums on three faces.
+    let bytes = write(&part, &all, true);
+    let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
+    for (x, f) in [("A", &a), ("B", &b), ("C", &c)] {
+        let r = row(&t, &format!("datum.{x}"));
+        assert_eq!(r["state"], "stated", "datum.{x}: {r}");
+        assert_eq!(r["faces"], json!(f), "datum.{x}: {r}");
+    }
+}

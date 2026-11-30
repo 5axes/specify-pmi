@@ -421,6 +421,74 @@ pub(crate) fn datum_a_doubt(candidates: &DatumCandidates) -> String {
     )
 }
 
+/// The faces a person gave datum `letter`, when they gave any.
+fn given_faces(answers: &Map<String, Value>, letter: char) -> Option<Vec<i64>> {
+    let ids: Vec<i64> = answers
+        .get(&format!("datum.{letter}"))?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_i64)
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
+/// The defaults again, from the datums the person gave: B is the largest flat face square to
+/// A, and C the largest square to A and B, whichever faces A and B are; no default takes a
+/// face another datum was given (one datum per face).
+fn respecting_given(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    (a, b, c): DefaultDatums,
+) -> Result<DefaultDatums> {
+    let given: Vec<(char, Vec<i64>)> = ['A', 'B', 'C']
+        .into_iter()
+        .filter_map(|x| given_faces(answers, x).map(|f| (x, f)))
+        .collect();
+    if given.is_empty() {
+        return Ok((a, b, c));
+    }
+    let of = |x: char| given.iter().find(|(y, _)| *y == x).map(|(_, f)| f.clone());
+    let flats = flats(&ctx.candidates);
+    // A datum's flat group, by any of its faces: None for an axis or a face no flat holds.
+    let group = |ids: &[i64]| flats.iter().find(|f| ids.contains(&f.id)).map(|f| f.group);
+    let (mut b, mut c) = (b, c);
+    if turned_seat(ctx, answers)?.is_none() {
+        let a_faces = of('A').unwrap_or_else(|| a.clone());
+        if let Some(ga) = group(&a_faces) {
+            if of('A').is_some() && of('B').is_none() {
+                b = largest(flats.iter().copied().filter(|p| {
+                    !a_faces.contains(&p.id) && measure::perpendicular(p.group.normal, ga.normal)
+                }))
+                .map(|p| vec![p.id])
+                .unwrap_or_default();
+            }
+            let b_faces = of('B').unwrap_or_else(|| b.clone());
+            if of('C').is_none()
+                && (of('A').is_some() || of('B').is_some())
+                && let Some(gb) = group(&b_faces)
+            {
+                c = largest(flats.iter().copied().filter(|p| {
+                    !a_faces.contains(&p.id)
+                        && !b_faces.contains(&p.id)
+                        && measure::perpendicular(p.group.normal, ga.normal)
+                        && measure::perpendicular(p.group.normal, gb.normal)
+                }))
+                .map(|p| vec![p.id])
+                .unwrap_or_default();
+            }
+        }
+    }
+    // Whatever the part's shape: a default never takes a face another datum was given.
+    let free = |x: char, d: Vec<i64>| {
+        let taken = given
+            .iter()
+            .filter(|(y, _)| *y != x)
+            .any(|(_, f)| d.iter().any(|id| f.contains(id)));
+        if taken { Vec::new() } else { d }
+    };
+    Ok((free('A', a), free('B', b), free('C', c)))
+}
+
 /// `_datum_questions`: the letters in `propose`, A to C with their defaults (a letter beyond C
 /// asked empty); any letter the person has given or removed, always. A file with datums has its
 /// frame: only the letters it lacks are asked, and none is proposed.
@@ -461,7 +529,7 @@ pub(crate) fn datum_questions(
     let mut defaults: Vec<(char, Vec<i64>)> = Vec::new();
     let mut resting = String::new();
     if !propose.is_empty() && ctx.in_file.is_empty() {
-        let (a, b, c) = &ctx.default_datums_with(answers)?;
+        let (a, b, c) = &respecting_given(ctx, answers, ctx.default_datums_with(answers)?)?;
         for (x, d) in [('A', a), ('B', b), ('C', c)] {
             if propose.contains(x) {
                 defaults.push((x, d.clone()));

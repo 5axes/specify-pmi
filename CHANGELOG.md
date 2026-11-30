@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Defaults for datums B and C follow a datum A you choose.** B defaults to the largest flat face square to A, and C
+  to the largest square to A and B, whichever faces A and B are, and no default takes a face another datum was given.
+  On the plate, choosing face 0 for A left C on its default face 0, so Accept all could not be saved
+  ("datum_feature.WR1: 2 relationships to a datum"); B and C now default to faces square to that A.
 - **An analysis from before the dimensioning planner is refused whatever the general tolerance**, with
   "the analysis predates the dimensioning planner and has no general dimensions: analyse the part
   again (specify-pmi analyse STEP)". Before, it was refused only when a general tolerance applied;
