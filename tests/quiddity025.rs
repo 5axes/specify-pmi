@@ -89,9 +89,15 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         let unchanged = revision::diff(&loaded, &loaded).unwrap();
         assert!(unchanged.pmi.items.is_empty(), "{:?}", unchanged.pmi.items);
         assert!(unchanged.check.is_empty());
+        // #314: the plan measures from the round's tangent ends (faces 0, 1), which 0.2.4 never
+        // asked: those rows are new questions; every other row the file answered stays bound.
         let review = api::review(&a, answers).unwrap();
         assert!(
-            review["open"].as_array().unwrap().is_empty(),
+            review["open"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|id| id.as_str().unwrap().starts_with("length:planes:0.1-")),
             "{name}: open {}",
             review["open"]
         );
