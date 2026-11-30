@@ -18,7 +18,9 @@ pub(super) fn specified_rows(
     hole_requirements: &[Required],
     group_supports: &[Support],
     authorities: &mut BTreeMap<String, Map<String, Value>>,
-) {
+) -> Vec<Map<String, Value>> {
+    // Stated locations the planner gives no direction (two holes off one principal axis).
+    let mut undirected = Vec::new();
     for r in &intent.requirements {
         let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
         // Answered hole locations are contracts (`Input::contracts`), not specified rows.
@@ -90,13 +92,19 @@ pub(super) fn specified_rows(
             let to = support(input, &faces, group_supports);
             let from = support(input, &ids(r, "reference"), group_supports);
             match (from, to) {
-                (Some(from), Some(to)) => Some(location(
-                    input,
-                    from,
-                    to,
-                    r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
-                    contract(r),
-                )),
+                (Some(from), Some(to)) => {
+                    let located = location(
+                        input,
+                        from,
+                        to,
+                        r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+                        contract(r),
+                    );
+                    if located.is_none() {
+                        undirected.push(r.clone());
+                    }
+                    located
+                }
                 _ => None,
             }
         };
@@ -142,6 +150,7 @@ pub(super) fn specified_rows(
             input.specified.push(s.clone());
         }
     }
+    undirected
 }
 
 pub(super) fn retained_rows(
@@ -186,13 +195,15 @@ pub(super) fn retained_rows(
         if !input.planes.iter().any(|p| p.support == from) {
             continue;
         }
-        let mut s = location(
+        let Some(mut s) = location(
             input,
             from,
             to,
             r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
             contract(r),
-        );
+        ) else {
+            continue;
+        };
         s.id = format!("retained:{}", s.id);
         retained.insert(s.id.clone());
         input.specified.push(s);

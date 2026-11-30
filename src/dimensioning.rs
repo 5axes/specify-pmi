@@ -173,53 +173,17 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         })
 }
 
-/// The direction a stated location from `from` to `to` measures along: the normal of the plane
-/// it measures from (or to, for an inclined plane), else the principal axis of the larger
-/// offset.
-fn direction(input: &Input, from: &Support, to: &Support) -> shared::Point {
-    let principal = |s: &Support| {
-        input
-            .planes
-            .iter()
-            .find(|p| p.support == *s)
-            .map(|p| shared::axis_direction(p.axis))
-    };
-    let inclined = |s: &Support| {
-        input
-            .inclined
-            .iter()
-            .find(|p| p.support == *s)
-            .map(|p| p.direction)
-    };
-    principal(from)
-        .or_else(|| inclined(from))
-        .or_else(|| inclined(to))
-        // GUESS, to go: with no plane at either end (hole to hole), the principal axis of the
-        // larger offset. quiddity is adding the stated location's direction (no snapping);
-        // switch to it when it lands.
-        .unwrap_or_else(|| {
-            shared::axis_direction(
-                (0..3)
-                    .max_by(|&a, &b| {
-                        (to.at[a] - from.at[a])
-                            .abs()
-                            .total_cmp(&(to.at[b] - from.at[b]).abs())
-                    })
-                    .unwrap_or(0),
-            )
-        })
-}
-
 /// A stated location from `from` to `to`, named as the planner names its own
-/// (`dim:<from>/to/<to>/<axis or normal>`).
+/// (`dim:<from>/to/<to>/<axis or normal>`), along the direction the planner's rule gives
+/// (`Input::location_direction`); `None` when it gives none.
 fn location(
     input: &Input,
     from: Support,
     to: Support,
     nominal: f64,
     tolerance: Tolerance,
-) -> Required {
-    let direction = direction(input, &from, &to);
+) -> Option<Required> {
+    let direction = input.location_direction(&from, &to)?;
     let label = (0..3)
         .find(|&k| direction == shared::axis_direction(k))
         .map_or_else(|| "normal".to_owned(), |k| k.to_string());
@@ -235,7 +199,7 @@ fn location(
         tolerance,
     );
     required.covers = vec![to.feature];
-    required
+    Some(required)
 }
 
 /// Complete lowering information travels with a row, including support coordinates and the
@@ -313,7 +277,7 @@ pub(crate) fn apply(
         .steps
         .shoulders
         .retain(|p| !p.support.feature.starts_with("plane:"));
-    specified::specified_rows(
+    let undirected = specified::specified_rows(
         &mut input,
         intent,
         &without_levels,
@@ -393,6 +357,15 @@ pub(crate) fn apply(
         &mut unresolved,
     )?;
     intent.requirements.extend(unresolved);
+    // A stated location the planner gives no direction is reported, not written by guess.
+    intent.requirements.retain(|r| !undirected.contains(r));
+    intent.general.extend(undirected.into_iter().map(|mut r| {
+        r.insert(
+            "not_written_reason".into(),
+            json!("the shared planner gives this location no direction (its ends are off one principal axis)"),
+        );
+        r
+    }));
     Ok(())
 }
 
