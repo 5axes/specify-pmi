@@ -1012,6 +1012,17 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
         let counts = ["changed", "renumbered", "added", "removed"]
             .map(|class| report.pmi.items.iter().filter(|i| i.class == class).count());
         assert_eq!(counts, expected, "{case}: {:?}", report.pmi.items);
+        // One row per paired requirement: no id is both `changed` and `renumbered` (a change and
+        // its renumbering are one row). An added and a removed item may share an id.
+        let paired: Vec<_> = report
+            .pmi
+            .items
+            .iter()
+            .filter(|i| i.class == "changed" || i.class == "renumbered")
+            .map(|i| &i.id)
+            .collect();
+        let ids: std::collections::BTreeSet<_> = paired.iter().collect();
+        assert_eq!(ids.len(), paired.len(), "{case}: {:?}", report.pmi.items);
         if case == "complex_many" {
             assert!(report.pmi.items.iter().any(|i| {
                 i.class == "removed" && i.faces.old.iter().map(|f| f.face).eq([3, 17])

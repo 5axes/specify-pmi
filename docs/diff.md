@@ -162,7 +162,8 @@ source measurement role must agree. Location targets and references are checked 
 preserving pitch endpoints and measuring planes. The match must be unique in both directions
 among unmatched items. This keeps a pattern's existing pitches, bore diameter and locations
 when counterbores add supporting faces, without letting a new counterbore diameter consume the
-bore requirement. These pairs report `changed` with reason `support changed`.
+bore requirement. These pairs report `changed` with reason `support changed` (followed by
+`; characteristic number #a → #b` when the pair was also renumbered).
 
 Comparison uses haecceity's full semantic notation and frame cells, including
 material and datum modifiers, diameter zones, fits, qualifiers and note text.
