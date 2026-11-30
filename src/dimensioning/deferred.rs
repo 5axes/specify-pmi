@@ -1,12 +1,11 @@
 //! Rows the planner does not own, kept as they are rather than stated to it: rows with no
 //! faces, sizes off holes (a turned fit), locations on a part whose envelope is a later-slice
-//! owner's or without a plane the planner locates at each end (a draft face), and rows on
-//! faces quiddity defers. These are answered, stored and extra rows, and an old intent's
-//! General rows at the writer's upgrade.
+//! owner's or without a plane the planner locates at each end (a draft face). These are
+//! answered, stored and extra rows, and an old intent's General rows at the writer's upgrade.
 use quiddity::dimensioning::Input;
 use serde_json::{Map, Value};
 
-use super::{ids, on_holes, overlaps};
+use super::{ids, on_holes};
 
 pub(super) fn deferred(input: &Input, r: &Map<String, Value>) -> bool {
     let faces = ids(r, "faces");
@@ -49,5 +48,9 @@ pub(super) fn deferred(input: &Input, r: &Map<String, Value>) -> bool {
     {
         return true;
     }
-    input.deferred.iter().any(|d| overlaps(&faces, &d.faces))
+    // A deferred family's planes are not deferred levels: quiddity locates every interior
+    // principal plane level at its station (stage 2), so a location between two physical
+    // principal planes is the planner's whatever family owns them (a stored 3 from a channel
+    // plane on the spindle reaches it as stated, and joins its chain).
+    false
 }
