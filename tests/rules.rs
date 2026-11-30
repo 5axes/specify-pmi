@@ -239,9 +239,32 @@ fn hundreds_of_holes_take_seconds() {
             .count(),
         251
     );
-    let intent =
-        apply_with_defaults(&analysis, &answers(json!({"part.material": "steel"})), true).unwrap();
-    assert!(intent.requirements.len() > 500);
+    let base = answers(json!({"part.material": "steel"}));
+    let intent = apply_with_defaults(&analysis, &base, true).unwrap();
+    // Every hole is specified, or is a general hole: a general hole's size and locations are
+    // the planner's General dimensions (none here: a synthetic analysis has no plan), and
+    // answered locations are contracts the planner states, not per-member rows.
+    let defaults = specify_pmi::rules::with_all_defaults(&analysis, &base).unwrap();
+    let covered: std::collections::BTreeSet<&str> = intent
+        .requirements
+        .iter()
+        .filter_map(|r| r["feature"].as_str())
+        .flat_map(|f| f.split(','))
+        .collect();
+    let mut specified = 0;
+    for feature in analysis["features"].as_array().unwrap() {
+        let id = feature["id"].as_str().unwrap();
+        if covered.contains(id) {
+            specified += 1;
+        } else {
+            assert_eq!(
+                defaults.get(&format!("hole.function:{id}")),
+                Some(&json!("general")),
+                "{id} is neither specified nor general"
+            );
+        }
+    }
+    assert!(specified > 400, "{specified}");
     specify_pmi::problems::problems(&analysis, &Map::new()).unwrap();
     let elapsed = started.elapsed().as_secs_f64();
     println!("500 holes: {elapsed:.2} s");
