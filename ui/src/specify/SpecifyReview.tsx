@@ -9,6 +9,7 @@ import { appliedByRule, chosenForYou, type Chosen } from './chosen';
 import { datumChips, freeLetter, removal } from './datums';
 import { bestDrawnView, drawnGroupOf, drawnShown, drawnViews, partCentre, splitDrawnViews, withoutNotesBlock, type DrawnPmi, type PartOrigin } from './drawn';
 import { optionHint, waitingHint } from './hints';
+import { notWrittenRow } from './host/waiting';
 import { resolveStatedOrigin } from './origin';
 import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, notesAsWritten, plannedQuestion, ranges, toCsv } from './characteristics';
 import { as9102 } from './as9102';
@@ -57,7 +58,7 @@ function asError(error: unknown): PmiLabError {
   return { code: 'failed', message: String(error) };
 }
 
-export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, onExport, inspectionIntent, inspectionExports = true, gated, after, onPick, showFaces, tints, externalAnswers, externalReview, disabled, focusRequest, toReview, onKeep, kept, drawn: drawnPmi = null, datums = true, readOnly = false, oneView, partOrigin = null, view: hostView = null, stated: statedRows, addedByYou = true, callOutDimension, otherPmi, lengthUnit = 'mm', calledOutDimensions, calledOutNumbers, takenKeys, waiting }: {
+export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, onExport, inspectionIntent, inspectionExports = true, gated, after, onPick, showFaces, tints, externalAnswers, externalReview, disabled, focusRequest, toReview, onKeep, kept, drawn: drawnPmi = null, datums = true, readOnly = false, oneView, partOrigin = null, view: hostView = null, stated: statedRows, addedByYou = true, callOutDimension, otherPmi, lengthUnit = 'mm', calledOutDimensions, calledOutNumbers, takenKeys, waiting, notWritten }: {
   engine: SpecifyEngine; session: PmiLabSession; slots: SpecifySlots;
   /** The question the queue's selected row is about: what the question slot shows. */
   slotQuestion?: string | null;
@@ -103,6 +104,9 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
    * ``waiting``): shown on the question and its row ("Waits for the general tolerance"), and gone once
    * the answer is written or what it waits for is answered. */
   waiting?: readonly { id: string; waits_for: string[]; message?: string }[];
+  /** What the last save did not write, each in the write report's own words (its ``not_written``, from
+   * ``notWrittenOf``): shown on the row it belongs to (``notWrittenRow``), the rest above the rows, until the next save. */
+  notWritten?: readonly { message: string; question?: string }[];
   /** @deprecated Ignored: the 3D view draws haecceity's presentation as it is (#335). */
   sceneSemantic?: ReadonlyMap<string, SceneSemanticLabel>;
   /** Explicit coordinate system or datum origin stated by the file, rendered as an x/y/z triad. */
@@ -847,6 +851,15 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       : groups.find((g) => g.questions.some((q) => q.id === about))?.key ?? null);
   const problemsIn = (key: string) => problems.filter((p) => rowOf(p.about) === key);
   const generalProblems = problems.filter((p) => rowOf(p.about) === null);
+  // What the last save did not write: on its row, or (the part's, or no row's) above the rows.
+  const unwritten = (notWritten ?? []).map((n) => ({ ...n, row: notWrittenRow(n, groups) }));
+  const notWrittenLines = (key: string | null) => unwritten
+    .filter((n) => (key === null ? n.row === null || n.row === 'part' : n.row === key))
+    .map((n, i) => (
+      <div key={`not-written:${i}:${n.message}`} className="problem warning pmi-lab-not-written" role="status" data-not-written={n.row ?? ''}>
+        Not written: {n.message}
+      </div>
+    ));
   const problemLines = (key: string) => problemsIn(key).map((p) => (
     <button
       key={`${p.about}:${p.message}`} type="button" className={`problem ${p.severity}`} data-problem={`${p.about}:${p.message}`}
@@ -1244,7 +1257,8 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     // Folded, a row shows its choices still standing as cards, to keep or change.
     const cards = open || readOnly ? [] : g.questions.flatMap((q) => chosenById.get(q.id) ?? []);
     const rowProblems = problemLines(g.key);
-    if (onlySuggestions && !open && !cards.length && !rowProblems.length && state !== 'required') return null;
+    const rowUnwritten = notWrittenLines(g.key);
+    if (onlySuggestions && !open && !cards.length && !rowProblems.length && !rowUnwritten.length && state !== 'required') return null;
     return (
       <section key={g.key} className={`pmi-lab-row ${state}${open ? ' current' : ''}`}>
         <button
@@ -1267,6 +1281,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
         </button>
         {rowProblems}
         {g.questions.map((q) => { const w = waitingOn(q.id); return w && <div key={`waits:${q.id}`} className="hint pmi-lab-waiting" role="status" data-waiting={q.id}><b>{labelName(q.label ?? q.prompt, lengthUnit)}</b> {w}</div>; })}
+        {rowUnwritten}
         {extra}
         {cards.length > 0 && <div className="pmi-lab-cards">{cards.map(card)}</div>}
         {/* Not twice: the current question shown in its queue row is answered there. */}
@@ -1557,6 +1572,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
               ))}
             </div>
           )}
+          {notWrittenLines(null).length > 0 && <div className="pmi-lab-problems">{notWrittenLines(null)}</div>}
           {(partGroup || stated.length > 0) && (
             <section className="pmi-lab-fields">
               {stated.map(([key, value]) => (
@@ -1675,7 +1691,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
               })}
             </section>
           )}
-          {addedByYou && (!onlySuggestions || draft || problemsIn('added').length > 0) && (
+          {addedByYou && (!onlySuggestions || draft || problemsIn('added').length > 0 || notWrittenLines('added').length > 0) && (
           <section className={`pmi-lab-row ${added.length ? 'set' : 'ok'}${draft ? ' current' : ''}`}>
             <button
               type="button" className="pmi-lab-row-head" aria-expanded={unfolded === 'added' || Boolean(draft)}
@@ -1716,6 +1732,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
               />
             )}
             {problemLines('added')}
+            {notWrittenLines('added')}
           </section>
           )}
           {renderRow(datumGroup, unfolded === 'datums' || here === datumGroup || adding ? (

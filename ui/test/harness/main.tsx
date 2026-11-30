@@ -3,7 +3,7 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  createIntentEngine, drawnFromScene, type HostPointerEvent, type HostView, hasGraphics, SpecifyReview, StepDiff, withoutNotesBlock, type DrawnPmi, type PmiAnswers, type StepFile,
+  createIntentEngine, drawnFromScene, type HostPointerEvent, type HostView, hasGraphics, notWrittenOf, type NotWritten, SpecifyReview, StepDiff, withoutNotesBlock, type DrawnPmi, type PmiAnswers, type StepFile,
 } from '../../src/index';
 import { stepBytes } from '../../src/model/diff';
 
@@ -19,6 +19,8 @@ declare global {
     __parts: (string | null)[];
     __setAnswers(answers: unknown): void;
     __setPart(name: string | null): void;
+    /** With ?specify=1: hands the panel a save's write report, as a host does after Save (its not_written lines). */
+    __saveReport(report: unknown): void;
     /** With ?host=1: what the component asked of the stand-in host view, and a way to send it pointer events. */
     __host: { calls: [string, unknown][]; pointer(event: HostPointerEvent): void };
   }
@@ -106,6 +108,8 @@ function SpecifyHost() {
   const [slots, setSlots] = useState<{ view: HTMLElement; panel: HTMLElement; exports: HTMLElement } | null>(null);
   useEffect(() => setSlots({ view: view.current!, panel: panel.current!, exports: exports.current! }), []);
   const [kept, setKept] = useState<readonly string[]>([]);
+  const [notWritten, setNotWritten] = useState<NotWritten[]>([]);
+  window.__saveReport = (report) => setNotWritten(notWrittenOf(report, 0));
   // Sign-in gates can hold an export action while the person continues editing.
   const deferred = useRef<(() => void)[]>([]);
   const onKeep = (ids: readonly string[]) => { window.__calls.push(`onKeep:${ids.join(',')}`); setKept((was) => [...was, ...ids]); };
@@ -163,7 +167,7 @@ function SpecifyHost() {
       {open && slots && (
         <SpecifyReview
           engine={open.engine} session={open.session} slots={slots} readOnly={readOnly} drawn={open.drawn}
-          externalAnswers={noAnswers} externalReview={open.review} disabled={false}
+          externalAnswers={noAnswers} externalReview={open.review} disabled={false} notWritten={notWritten}
           onExport={action => { if (query.has('defer')) deferred.current.push(action); else action(); }} {...(hostKeeps ? { onKeep, kept } : {})}
         />
       )}

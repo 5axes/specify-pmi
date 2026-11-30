@@ -358,6 +358,29 @@ try {
     }
     await page.close();
   }
+  // #344: what a save did not write is shown, in the report's words: on its question's row, and a line for the
+  // part above the rows; until the next save's report.
+  {
+    const page = await openPage(false);
+    const heads = panel(page).locator('.pmi-lab-row-head[data-questions]');
+    const ids = (await heads.evaluateAll((all) => all.map((h) => h.dataset.questions.split(' ')[0])));
+    const id = ids.find((x) => x && !/^(part|bom|datum)\./.test(x));
+    assert.ok(id, `a feature row on the spindle (${ids.join(', ')})`);
+    const onRow = `answer ${id} ('1.625'): the plan supplied no writable PMI on this feature; remains open`;
+    const general = 'part notes Deburr: the file already states it; not written again';
+    await check(panel(page).locator('.pmi-lab-not-written')).toHaveCount(0);
+    await page.evaluate((lines) => window.__saveReport({ written: [], not_written: lines, warnings: [] }), [onRow, general]);
+    const row = panel(page).locator('section.pmi-lab-row').filter({ has: page.locator(`.pmi-lab-row-head[data-questions~="${id}"]`) });
+    await check(row.locator('.pmi-lab-not-written')).toHaveText(`Not written: ${onRow}`);
+    const top = panel(page).locator('.pmi-lab-problems .pmi-lab-not-written');
+    await check(top).toHaveText(`Not written: ${general}`);
+    await check(panel(page).locator('.pmi-lab-not-written')).toHaveCount(2);
+    if (process.env.NOT_WRITTEN_SHOT) await page.screenshot({ path: process.env.NOT_WRITTEN_SHOT, fullPage: true });
+    // The next save's report replaces it: nothing left unwritten, nothing shown.
+    await page.evaluate(() => window.__saveReport({ written: [], not_written: [], warnings: [] }));
+    await check(panel(page).locator('.pmi-lab-not-written')).toHaveCount(0);
+    await page.close();
+  }
   assert.deepEqual(problems, [], 'no page errors');
   console.log('specify-browser passed');
 } finally {
