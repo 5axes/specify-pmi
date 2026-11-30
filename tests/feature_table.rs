@@ -224,7 +224,7 @@ fn ctc04_writes_the_position_and_shared_locations_for_unpositioned_holes() {
     let scratch = scratch("ctc04");
     let output = scratch.join("ctc04.step");
     let pattern = "hole_patterns.linear:11.12.13.14.15.16.17.18.19.20";
-    let location = "location:holes:316.330.372-25.26";
+    let location = "location:holes:330-25.26";
     assert_eq!(row(&analysis["table"], location)["open"], true);
     for kind in ["hole.frame", "hole.position"] {
         assert_eq!(

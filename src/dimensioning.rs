@@ -189,6 +189,18 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         .chain(input.planes.iter().map(|p| &p.support))
         .chain(input.inclined.iter().map(|p| &p.support))
         .find(|s| !faces.is_empty() && faces.iter().all(|i| s.faces.contains(i)))
+        .or_else(|| {
+            // A step shoulder at one station (CTC-04's 394 with 400 at x 130): its face spans
+            // several stations, so only the station's exact faces, as the writer writes them.
+            let mut sorted = faces.to_vec();
+            sorted.sort_unstable();
+            input
+                .steps
+                .shoulders
+                .iter()
+                .map(|p| &p.support)
+                .find(|s| !sorted.is_empty() && s.faces == sorted)
+        })
         .cloned()
         .or_else(|| {
             let members: BTreeSet<_> = input
