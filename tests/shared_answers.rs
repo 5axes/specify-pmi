@@ -85,39 +85,43 @@ fn answers_with_their_evidence_migrate_as_answers_stored_in_the_step_do() {
     // so the migrated answers still leave their newly measurable spans open too.
     // Quiddity 0.7.0 plans the step levels itself: the floors of the patterned holes' steps
     // (114.117.120.123, 131.133.135.137, 139.141.143.145) are measured by their step depths.
-    // rc.3 plans 24.31.97 as a step height on its exact station, ahead of the shoulders.
+    // quiddity 8f87ce25 (rc.4) locates the two rounded X ends (their tangent stations) as
+    // the overall length and from C, and states each station once: 24.31.97 from A, 165 from
+    // B and 206 from C are each conveyed by a hole's location on the same station and class
+    // ("same physical span and tolerance class; stated once"). No saved answer is on any of
+    // these rows, so the answers above bind as before; only the open rows and their (plan)
+    // order change.
     let review = api::review(&analysis, &out.answers).unwrap();
     assert_eq!(
         review["open"],
         json!([
-            "length:planes:24.31.97-172",
-            "length:planes:172-184.185",
-            "length:planes:165-213",
-            "length:planes:163-213",
-            "length:planes:169.171-213",
-            "length:planes:113-162",
-            "length:planes:113-166",
-            "length:planes:113-187",
-            "length:planes:107-113",
-            "length:planes:113-206",
-            "length:planes:113-170",
-            "length:planes:113-186",
-            "length:planes:113-167",
-            "length:planes:113-203",
-            "length:planes:113-168",
+            "length:planes:36.40.109.128-64.66.126.127",
             "location:holes:115.116-121.122-0",
             "location:holes:115.116-124.125-2",
+            "length:planes:64.66.126.127-113",
             "location:holes:113-115.116.118.119.121.122.124.125",
+            "length:planes:107-113",
             "length:planes:111-113",
             "length:planes:113-129",
+            "length:planes:113-162",
+            "length:planes:113-166",
+            "length:planes:113-167",
+            "length:planes:113-168",
+            "length:planes:113-170",
+            "length:planes:113-186",
+            "length:planes:113-187",
+            "length:planes:113-203",
             "length:planes:113-205",
             "length:planes:113-212",
             "length:planes:23-113",
             "length:planes:110.112-172",
             "length:planes:164-172",
+            "length:planes:172-184.185",
             "length:planes:20.22.207-172",
             "length:planes:172-210",
             "length:planes:108.211-213",
+            "length:planes:163-213",
+            "length:planes:169.171-213",
             "length:planes:173-213",
             "length:planes:204-213",
             "length:planes:209-213",
