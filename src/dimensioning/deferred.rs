@@ -40,14 +40,24 @@ pub(super) fn deferred(input: &Input, r: &Map<String, Value>) -> bool {
     {
         return true;
     }
-    input.deferred.iter().any(|d| overlaps(&faces, &d.faces))
-        // Bounded shoulder stations need a point/edge-specific PMI aspect. Keep
-        // their old physical-plane witnesses until that lowering is supported.
-        || input.planes.iter().any(|p| overlaps(&faces,&p.support.faces)
-            && input.steps.shoulders.iter().any(|s| s.axis == p.axis && s.body == p.body
-                && (s.support.at[p.axis]-p.support.at[p.axis]).abs() <= 0.00051))
-        || input.steps.heights.iter().any(|s| overlaps(&faces,&s.faces)
-            && plane_mismatch(input,s,input.steps.axis))
+    // A deferred family's planes are not deferred levels: quiddity locates every interior
+    // principal plane level at its station (stage 2), so a location between two physical
+    // principal planes is the planner's whatever family owns them (a stored 3 from a channel
+    // plane on the spindle reaches it as stated, and joins its chain).
+    // Bounded shoulder stations need a point/edge-specific PMI aspect. Keep
+    // their old physical-plane witnesses until that lowering is supported.
+    input.planes.iter().any(|p| {
+        overlaps(&faces, &p.support.faces)
+            && input.steps.shoulders.iter().any(|s| {
+                s.axis == p.axis
+                    && s.body == p.body
+                    && (s.support.at[p.axis] - p.support.at[p.axis]).abs() <= 0.00051
+            })
+    }) || input
+        .steps
+        .heights
+        .iter()
+        .any(|s| overlaps(&faces, &s.faces) && plane_mismatch(input, s, input.steps.axis))
 }
 fn plane_mismatch(input: &Input, s: &Support, axis: usize) -> bool {
     if !s.plane || s.faces.is_empty() {

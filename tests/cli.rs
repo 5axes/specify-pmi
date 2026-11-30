@@ -129,10 +129,12 @@ fn grm05_write_accepts_every_listed_default() {
     );
 }
 
+// The plan states plane 8 by the turned envelope's overall length from plane 3 (32), not a
+// second length from datum B (2-8, 18).
 const GRM05_LENGTHS: [(&str, u64, f64, &str); 3] = [
     ("length:planes:2-3", 3, 14.0, "14 ±0.2 from B"),
     ("length:planes:2-5", 5, 5.0, "5 ±0.1 from B"),
-    ("length:planes:2-8", 8, 18.0, "18 ±0.2 from B"),
+    ("length:planes:3-8", 8, 32.0, "32 ±0.3 from face 3"),
 ];
 
 struct Grm05 {
