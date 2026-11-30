@@ -228,22 +228,23 @@ fn an_answer_with_nothing_left_to_measure_is_reported() {
 
 #[test]
 fn an_answer_follows_its_reference_plane_grown_by_a_coplanar_face() {
-    // As a planner that took face 26 alone for the plane faces 26 and 27 share (mfcad 10092's
-    // `length:planes:17-35`, now `length:planes:5.17-35`).
-    let analysis = analysis("general_locations_plate");
+    // As a planner that took face 2 alone for the plane GRM-02's flats 2 and 6 share (mfcad
+    // 10092's `length:planes:17-35` was `5.17-35` the same way). general_locations_plate's
+    // 4-26.27 is no longer a row: its counterbore floor is conveyed by the depth.
+    let analysis = analysis("GRM-02_shaft");
     let mut answers = accepted(&analysis);
-    let value = answers.shift_remove("length:planes:4-26.27").unwrap();
-    assert_eq!(value, "8 ±0.2 from A");
-    answers.insert("length:planes:4-26".into(), value);
+    let value = answers.shift_remove("length:planes:2.6-10").unwrap();
+    assert_eq!(value, "4.9 ±0.1 from faces 2, 6");
+    answers.insert("length:planes:2-10".into(), value);
     assert_eq!(
-        question(&analysis, &answers, "length:planes:4-26.27")
+        question(&analysis, &answers, "length:planes:2.6-10")
             .follows
             .as_deref(),
-        Some("length:planes:4-26")
+        Some("length:planes:2-10")
     );
     let intent = rules::apply(&analysis, &answers).unwrap();
     assert_eq!(unasked(&intent), []);
-    assert!(distance(general_row(&intent, "length:planes:4-26.27")) == 8.0);
+    assert!(distance(general_row(&intent, "length:planes:2.6-10")) == 4.9);
 }
 
 #[test]
