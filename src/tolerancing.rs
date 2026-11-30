@@ -79,6 +79,10 @@ pub fn default_path_answers(
         }
         if id == LOCATING {
             added.insert(id.into(), editor_default(question));
+        } else if id.starts_with("hole.function:") && question["default"].is_null() {
+            // A hole with no default is one whose "general" Save cannot write (no dimensions
+            // planned): it stays open.
+            continue;
         } else if is_hole_or_diameter(id) {
             let default = text(question.get("default"));
             if !FACT_OPTIONS
@@ -424,6 +428,7 @@ mod tests {
             json!({"id": "hole.function:b", "default": "tapped:M6"}),
             json!({"id": "diameter.fit:c", "default": "knurl:straight"}),
             json!({"id": "diameter.fit:d", "default": null}),
+            json!({"id": "hole.function:e", "default": null}),
             json!({"id": "part.material", "default": null}),
         ];
         let added = default_path_answers(&questions, &map(json!({"hole.function:a": "fit:H7"})));

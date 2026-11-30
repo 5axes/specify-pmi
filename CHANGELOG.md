@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Accept all saves a part whose dimensions are not planned.** Where a face cannot be measured
+  the part has no planner frame, and a hole left "general" writes nothing, so Save refused the
+  whole list. Such a hole is no longer offered "general": its purpose stays an open gap, with the
+  reason ("dimensions not planned: …"), and accepting the other suggestions saves them.
 - **Call Out of a planned length writes that dimension, as planned.** It answers the length's own
   question with the tolerance, so Save writes the planned row with its supports and nominal. The
   gramil shaft's 7.4 to its curved end was written as 3.4 (measured again, to the axis), and the

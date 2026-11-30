@@ -121,15 +121,34 @@ pub(crate) fn is_unmeasured_frame(reason: &str) -> bool {
 
 /// What the report and the review say when dimensions are not planned for that reason.
 pub(crate) fn unplanned_note(loaded: &crate::part::LoadedPart) -> String {
-    let faces: Vec<String> = crate::features::unmeasured_faces(loaded)
-        .iter()
-        .map(usize::to_string)
-        .collect();
+    unplanned_text(&crate::features::unmeasured_faces(loaded))
+}
+
+/// [`unplanned_note`] for the unmeasured `faces`.
+pub(crate) fn unplanned_text(faces: &[usize]) -> String {
+    let faces: Vec<String> = faces.iter().map(usize::to_string).collect();
     format!(
         "dimensions not planned: the part frame needs every face's area (face {} cannot be \
          measured)",
         faces.join(", ")
     )
+}
+
+/// The [`unplanned_note`] of an analysis whose dimensions are not planned because a face
+/// cannot be measured; None where they are planned, or not planned for another reason.
+pub(crate) fn unplanned_in(analysis: &Map<String, Value>) -> Option<String> {
+    let reason = analysis.get("dimensioning")?.get("reason")?.as_str()?;
+    if !is_unmeasured_frame(reason) {
+        return None;
+    }
+    let faces: Vec<usize> = analysis
+        .get("unmeasured_faces")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["face"].as_u64().and_then(|n| usize::try_from(n).ok()))
+        .collect();
+    Some(unplanned_text(&faces))
 }
 
 fn ids(r: &Map<String, Value>, key: &str) -> Vec<usize> {
