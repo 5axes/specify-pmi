@@ -6,6 +6,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
+  `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
+  location axis, only that both face orders write the same origins.
 - **Test: rows new since an earlier save are numbered after its rows** (#319). Checked, not
   reproduced: a reopened file keeps every stored characteristic number and new rows take numbers
   above them (GRM-02 saved without its curved-end locations, then saved with them: #1–#13 kept,

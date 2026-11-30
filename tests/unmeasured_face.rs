@@ -362,8 +362,8 @@ fn a_diff_reads_the_faces_after_the_unmeasured_one_by_their_own_index() {
 }
 
 #[test]
-fn location_axes_follow_the_reference_face_after_the_unmeasured_one() {
-    // Written with the wall first and last, the same rows name the same measurement axes.
+fn written_dimension_origins_agree_whichever_face_comes_first() {
+    // Written with the wall first and last, the same dimensions carry the same origins.
     // Since the planner owns dimensions (quiddity 0.7.0), the unmeasured wall leaves the part
     // without a frame to plan in, so the only dimension with an origin is the answered hole's
     // clearance size (its bore diameter); each write reports why ("dimensions not planned", the
