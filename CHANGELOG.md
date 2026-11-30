@@ -13,8 +13,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   millimetre value's text: 101.6 mm is `4.` in, 1.27 mm `0.05`; a value with no exact decimal in
   the unit (a metric 10 mm is 0.3937007874… in) is rounded to 1e-9 of the unit. The questions,
   answers and their values stay in millimetres, and a millimetre part is written as before, byte
-  for byte. The feature table shows such a file's new PMI as stated, in its unit (CTC-05's M10
-  clearance hole `⌀0.421901575 H11`).
+  for byte. The feature table, and the `expect` value a change is checked against, show such a
+  file's PMI as stated, in its unit (CTC-05's M10 clearance hole `⌀0.421901575 H11`): a host
+  comparing row values with millimetre answers must allow for the unit. Re-sending the same
+  answers to a saved inch file changes nothing (a general dimension's default is the length the
+  file states, compared in millimetres).
 - **An analysis from before the dimensioning planner is refused whatever the general tolerance**, with
   "the analysis predates the dimensioning planner and has no general dimensions: analyse the part
   again (specify-pmi analyse STEP)". Before, it was refused only when a general tolerance applied;

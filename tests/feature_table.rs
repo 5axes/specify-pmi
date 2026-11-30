@@ -1911,3 +1911,29 @@ fn plate_new_lengths_stay_in_millimetres() {
         );
     }
 }
+
+/// A host re-sending its stored answers to an inch file Specify saved writes nothing: the
+/// file states its general dimensions in inches (`11` for 279.4 mm), and approving the same
+/// default is no change (before, every such row was refused: "the file already states 11").
+#[test]
+fn reapplying_the_same_answers_to_a_saved_inch_file_changes_nothing() {
+    let part = fixture("nist/nist_ctc_05_asme1_ap242.stp.gz");
+    let analysis = api::analyse(&part).unwrap();
+    let mut answers = map(json!({"part.material": "6061-T6"}));
+    for r in analysis["table"]["rows"].as_array().unwrap() {
+        if r["state"] == "gap"
+            && !r["suggestion"].is_null()
+            && (r["open"] == true || specify_pmi::feature_table::is_none_value(&r["suggestion"]))
+        {
+            answers.insert(r["id"].as_str().unwrap().into(), r["suggestion"].clone());
+        }
+    }
+    let scratch = scratch("ctc05-reapply");
+    let first = scratch.join("ctc05.step");
+    cli_write(&part, &analysis, &answers, &first, false);
+    let saved = load(&first, None).unwrap();
+    let reopened = api::analyse(&saved).unwrap();
+    let again = scratch.join("ctc05.again.step");
+    let report = cli_write(&saved, &reopened, &answers, &again, false);
+    assert_eq!(report["unchanged"], true, "{report}");
+}
