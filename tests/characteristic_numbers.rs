@@ -929,10 +929,10 @@ fn first_shaft_walk_uses_front_shoulders_then_end_on_holes_and_side_width() {
         &written,
         &[
             // A thread carries its drill. Locations require real face supports;
-            // the drill floor is not an independent part length (#75).
-            // #314 and the turned envelope: the flats 12 and 4 and level 2.6 are measured
-            // from the turned diameter's tangent (faces 0, 1), and plane 8 from level 2.6,
-            // where the walk had 12 from 4 (4.75 = 6.375 - 1.625) and 8 from 10.
+            // the drill floor is not an independent part length (#75). The plan locates
+            // planes 10 and 8 from the flats 2, 6 (4.9, 1.9), the curved end (faces 0, 1, at
+            // its tangent, #314) 7.4 from the flats, and planes 12 and 4 from that end (6.375,
+            // 1.625), where general.rs measured 12 from 4.
             ("datum", "A", &[0], &[]),
             ("datum", "B", &[7, 11], &[]),
             ("dimension", "Location_LinearDistance", &[10], &[2, 6]),
