@@ -55,6 +55,12 @@ print(sorted(z.namelist()))`, path]).toString();
   assert.ok(!workbookFiles([{ name: 'S', rows: [['x\uffffy\u0001']] }])[5][1].match(/[\uffff\u0001]/), 'characters XML cannot hold are dropped');
 });
 
+test('a preview row\'s CSV nominal is the six-decimal number Save writes', () => {
+  const noisy = [row(1, '10.4 from datum B', { nominal: 10.400000000000002 }), row(2, '4.9 from 2 bottom faces', { nominal: 4.8999999999999995 }), row(3, '1.2345678', { nominal: 1.2345678 })];
+  const nominals = toCsv(noisy).trimEnd().split('\n').slice(1).map((line) => line.split(',')[4]);
+  assert.deepEqual(nominals, ['10.4', '4.9', '1.234568']);
+});
+
 test('stored IDs round-trip CR, LF, CRLF, tabs, commas and quotes through CSV and XLSX', () => {
   const ids = ['A\r9', 'A\n9', 'A\r\n9', 'A\t9', 'A,9', 'A"9', 'A\r\n\t,"9"'];
   const chars = ids.map((id, i) => row(0, 'Stored requirement', { id, identifier: id, numbering: 'step', source: `stored:${i}` }));

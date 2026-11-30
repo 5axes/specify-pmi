@@ -415,8 +415,11 @@ export function toCsv(rows: readonly Characteristic[], skipped: ReadonlySet<stri
   const step = rows.some((r) => r.numbering === 'step');
   const file = step ? rowsUnit(rows) : 'mm';
   const number = (v: number | null) => (v === null || !step ? v : clean(v));
+  // A preview's nominal is the planner's own number; Save writes it to six decimals (as the dimension's text), so the
+  // CSV says what the file will: 10.4, not 10.400000000000002.
+  const nominal = (v: number | null) => (v === null || step ? number(v) : Number(v.toFixed(6)));
   return [[...head, ...(step ? ['Unit'] : [])], ...rows.filter((r) => !skipped.has(inspectKey(r))).map((r) => [
-    r.identifier ?? (r.numbering === 'step' ? (r.n || '') : r.n), r.sub || '', labelName(r.feature, file), step ? exportText(r) : r.text, number(r.nominal), number(r.upper), number(r.lower), r.datums, r.basic ? 'yes' : '', '',
+    r.identifier ?? (r.numbering === 'step' ? (r.n || '') : r.n), r.sub || '', labelName(r.feature, file), step ? exportText(r) : r.text, nominal(r.nominal), number(r.upper), number(r.lower), r.datums, r.basic ? 'yes' : '', '',
     ...(step ? [numbersUnit(r)] : []),
   ])].map((line) => line.map(cell).join(',')).join('\n') + '\n';
 }
