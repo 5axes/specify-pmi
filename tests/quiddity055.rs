@@ -17,16 +17,14 @@ fn edit(part: &part::LoadedPart, list: Value) -> writer::apply::Applied {
 }
 
 #[test]
-fn mfcad_10127_gets_a_length_on_the_y_level() {
+fn mfcad_10127_conveys_the_y_level_by_the_holes_depth() {
+    // The Y level 8.17 is the floor of hole 10.11.16 (face 8 is on its axis), entered from
+    // the located plane 4.9. Since quiddity stage 2 (no silent drops) the plan conveys the
+    // level by that depth instead of a length from B (was length:planes:5-8.17, 15.0278).
     let Some(part) = corpus_part("mfcadpp/10127.step") else {
         return;
     };
     let analysis = api::analyse(&part).unwrap();
-    let id = "length:planes:5-8.17";
-    let row = rows(&analysis)
-        .iter()
-        .find(|r| r["id"] == id)
-        .expect("10127: missing length:planes:5-8.17 on the Y level");
     assert!(
         analysis["features"]
             .as_array()
@@ -34,15 +32,64 @@ fn mfcad_10127_gets_a_length_on_the_y_level() {
             .iter()
             .any(|f| f["id"] == "step_levels:8.17" && f["record"]["height_axis"] == "y")
     );
-    assert_eq!(row["state"], "gap");
-    assert_eq!(row["faces"], json!([8, 17]));
-    assert_eq!(row["suggestion"], "15.0278 ±0.2 from B");
-    let written = edit(&part, json!({"accept_suggestions": [id]}));
-    let saved = api::analyse(&part::load_bytes("10127.step", written.bytes).unwrap()).unwrap();
     assert!(
-        rows(&saved)
+        !rows(&analysis)
             .iter()
-            .any(|r| r["id"] == id && r["state"] == "stated")
+            .any(|r| r["id"] == "length:planes:5-8.17")
+    );
+    let input: quiddity::dimensioning::Input =
+        serde_json::from_value(analysis["dimensioning"].clone()).unwrap();
+    let (required, conveyed) = quiddity::dimensioning::plan(&input);
+    let depth = "dim:hole:10.11.16/bore.depth";
+    let level = conveyed
+        .iter()
+        .find(|c| c.id.ends_with("/to/plane:8.17/1"))
+        .expect("10127: the Y level is neither stated nor conveyed");
+    assert_eq!(level.by, [depth]);
+    assert_eq!(
+        level.why,
+        "a depth measures it: a floor of the hole, entered from a located face"
+    );
+    // The depth, from plane 4.9 to the floor: 17.2399 - 11.5125 = 5.7274 (haecceity), published
+    // to 0.01 mm as the hole's depth.
+    let planned = required.iter().find(|r| r.id == depth).unwrap();
+    let between = |a, b| {
+        haecceity::measure::between(&part.part, &[a], &[b])
+            .unwrap()
+            .distance
+    };
+    assert!(
+        (planned.nominal - between(4, 8)).abs() < 0.005,
+        "{}",
+        planned.nominal
+    );
+    assert!((between(4, 8) - between(9, 17)).abs() < 1e-9);
+    // Both ends are on the drawing: the hole's row (its depth) and the entry plane's length.
+    let open = |id: &str| {
+        rows(&analysis)
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("10127: no row {id}"))
+            .clone()
+    };
+    let entry = open("length:planes:4.9-5");
+    assert_eq!(entry["suggestion"], "20.7552 ±0.2 from B");
+    open("hole.function:holes:10.11.16");
+    let ids = ["hole.function:holes:10.11.16", "length:planes:4.9-5"];
+    let written = edit(&part, json!({"accept_suggestions": ids}));
+    let saved = api::analyse(&part::load_bytes("10127.step", written.bytes).unwrap()).unwrap();
+    for id in ids {
+        assert!(
+            rows(&saved)
+                .iter()
+                .any(|r| r["id"] == id && r["state"] == "stated"),
+            "{id}"
+        );
+    }
+    assert!(
+        !rows(&saved)
+            .iter()
+            .any(|r| r["id"] == "length:planes:5-8.17")
     );
 }
 
