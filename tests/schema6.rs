@@ -687,7 +687,9 @@ fn merged_families_keep_the_frozen_oriented_feature_geometry() {
         let Some(path) = case.input() else { continue };
         let loaded = part::load(&path, case.meta["part"].as_u64().map(|p| p as usize)).unwrap();
         let found = specify_pmi::features::recognise(&loaded).unwrap();
-        let old = case.artifact("analysis").unwrap();
+        // The frozen capture itself, not `artifact`'s fresh analysis of a pre-planner capture:
+        // its oriented families are the geometry this test compares against.
+        let old = common::read_json_gz(&case.dir.join("analysis.json.gz"));
         for old in old["features"].as_array().unwrap().iter().filter(|f| {
             ["oriented_chamfers", "oriented_slots"].contains(&f["family"].as_str().unwrap())
         }) {

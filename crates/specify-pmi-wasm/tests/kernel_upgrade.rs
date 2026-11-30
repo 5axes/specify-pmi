@@ -387,7 +387,7 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
     let mut total = 0;
     for (name, count, moved) in [
         ("golden_oriented_slots", 13, 0),
-        ("cgb217", 37, 5),
+        ("cgb217", 37, 9),
         ("ctc02_ap242", 34, 17),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -411,6 +411,11 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
         let moves: &[(&str, &str)] = match name {
             "golden_oriented_slots" => &[],
             "cgb217" => &[
+                // Equal through holes are one set (the hole-sets decision): the answers saved
+                // on each M8 clearance hole (function and position, holes:26 and holes:28)
+                // agree, so they are the set's (ec267075).
+                ("holes:26", "hole_patterns.set:26.28"),
+                ("holes:28", "hole_patterns.set:26.28"),
                 (
                     "hole_patterns.rectangle:10.13.16.19",
                     "hole_patterns.rectangle:10.11.13.14.16.17.19.20",
@@ -513,6 +518,17 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
                 .iter()
                 .find(|f| f["id"] == new)
                 .unwrap();
+            // A member's answer moved to its new set: the set's members name the hole.
+            if before["family"] == "holes" && after["family"] == "hole_patterns" {
+                assert!(
+                    after["record"]["members"]
+                        .as_array()
+                        .is_some_and(|m| m.contains(&json!(old))),
+                    "{name}: {old} -> {new}: {}",
+                    after["record"]
+                );
+                continue;
+            }
             assert_eq!(before["family"], after["family"]);
             let old_faces = before["faces"].as_array().unwrap();
             let new_faces = after["faces"].as_array().unwrap();
