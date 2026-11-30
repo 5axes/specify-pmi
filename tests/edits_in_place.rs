@@ -2370,9 +2370,9 @@ fn general_length_suggestions_can_be_accepted_declined_and_removed() {
     };
     let part = load(&corpus.join("gramel/GRM-05_depth_lock_bolt.step"), None).unwrap();
     let declined = "length:planes:2-3";
-    // The plan states plane 8 by the overall length from plane 3 (quiddity's turned envelope),
-    // not a second length from datum B (2-8).
-    let accepted = ["length:planes:2-5", "length:planes:3-8"];
+    // Nothing cites the shoulder (2), so it is not datum B and the lengths run from the flat end
+    // face 3; the plan states plane 8 by the overall length from it (quiddity's turned envelope).
+    let accepted = ["length:planes:3-5", "length:planes:3-8"];
     let offered: Vec<Value> = table(&part)["rows"]
         .as_array()
         .unwrap()

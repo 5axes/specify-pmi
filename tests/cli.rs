@@ -131,9 +131,11 @@ fn grm05_write_accepts_every_listed_default() {
 
 // The plan states plane 8 by the turned envelope's overall length from plane 3 (32), not a
 // second length from datum B (2-8, 18).
+// Nothing on GRM-05 cites its shoulder (face 2), so it is not datum B and the lengths run from
+// the flat end face 3, quiddity's origin on an axis with no datum plane.
 const GRM05_LENGTHS: [(&str, u64, f64, &str); 3] = [
-    ("length:planes:2-3", 3, 14.0, "14 ±0.2 from B"),
-    ("length:planes:2-5", 5, 5.0, "5 ±0.1 from B"),
+    ("length:planes:2-3", 2, 14.0, "14 ±0.2 from face 3"),
+    ("length:planes:3-5", 5, 19.0, "19 ±0.2 from face 3"),
     ("length:planes:3-8", 8, 32.0, "32 ±0.3 from face 3"),
 ];
 
@@ -170,7 +172,8 @@ impl Grm05 {
                 (q.id, value)
             })
             .collect();
-        assert_eq!(answers.len(), 17);
+        // No datum.B.control: B is not proposed, as nothing cites the shoulder.
+        assert_eq!(answers.len(), 16);
         answers
     }
 
@@ -203,14 +206,13 @@ fn grm05_row<'a>(analysis: &'a Value, id: &str) -> &'a Value {
 }
 
 fn grm05_written(analysis: &Value, face: u64, nominal: f64) -> bool {
-    // Each length is written from its row's first face (`length:planes:<from>-<face>`): the
-    // 32 from face 3, the others from 2 (B).
+    // Each length is written from the other face its row names (`length:planes:<a>-<b>`):
+    // every one from the end face 3.
     let (id, ..) = GRM05_LENGTHS.iter().find(|l| l.1 == face).unwrap();
     let from: u64 = id["length:planes:".len()..]
         .split('-')
-        .next()
-        .unwrap()
-        .parse()
+        .map(|f| f.parse::<u64>().unwrap())
+        .find(|&f| f != face)
         .unwrap();
     analysis["existing"].as_array().unwrap().iter().any(|item| {
         item["type"] == "Location_LinearDistance"
@@ -329,7 +331,8 @@ fn grm05_reopening_a_file_with_one_length_shows_it_as_stated() {
         );
     }
     let stated = grm05_row(&reopened, approved);
-    assert_eq!(stated["requirements"][0]["faces"], json!([2, 3]));
+    // From the end face 3 to the shoulder 2.
+    assert_eq!(stated["requirements"][0]["faces"], json!([3, 2]));
 
     // The next approval uses the same path the panel uses when it keeps one suggestion.
     let loaded = specify_pmi::part::load(&next, None).unwrap();
@@ -356,7 +359,7 @@ fn grm05_reopening_a_file_with_one_length_shows_it_as_stated() {
     assert!(grm05_written(&isolated, face, nominal), "{second}");
     assert_eq!(
         grm05_row(&isolated, second)["requirements"][0]["text"],
-        "5 ±0.1"
+        "19 ±0.2"
     );
     assert!(isolated["part"]["general_tolerance"].is_null());
 }

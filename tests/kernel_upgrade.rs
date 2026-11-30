@@ -605,15 +605,16 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
                 .iter()
                 .map(|r| r["number"].clone())
                 .collect();
-            assert_eq!(json!(numbers), json!([12, 13, 1, 2, 14, 15]));
+            // No datum B (nothing cites GRM-02's end seat, the norm): one number fewer.
+            assert_eq!(json!(numbers), json!([11, 12, 1, 13, 14]));
             // Rotated Z coordinates separate the end-on holes and side flat that
-            // coincide in the original right view. Datums A/B remain first. With nine
+            // coincide in the original right view. Datum A remains first. With nine
             // General rows the moved pose now takes the same numbers 12..15, in another order.
             for (row, number) in expected_readback
                 .as_array_mut()
                 .unwrap()
                 .iter_mut()
-                .zip([12, 14, 1, 2, 13, 15])
+                .zip([11, 13, 1, 12, 14])
             {
                 row["number"] = json!(number);
             }

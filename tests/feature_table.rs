@@ -2140,11 +2140,16 @@ fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
             .requirements
             .len()
     };
-    let (seat, shoulder) = (base["datum.A"].clone(), base["datum.B"].clone());
+    // Nothing on GRM-02 cites its shoulder, so B is not proposed (the norm); the shoulder is
+    // still the candidate B, and the swap is of the seat and that candidate.
+    let ctx = specify_pmi::rules::records::Ctx::new(&analysis).unwrap();
+    let (_, candidate, _) = ctx.default_datums_with(&material).unwrap();
+    let (seat, shoulder) = (base["datum.A"].clone(), json!(candidate));
+    assert_eq!(base["datum.B"], json!([]), "{base:?}");
     assert!(
         seat.as_array().is_some_and(|f| !f.is_empty())
             && shoulder.as_array().is_some_and(|f| !f.is_empty()),
-        "GRM-02 defaults a seat and a shoulder: {base:?}"
+        "GRM-02 has a seat and a candidate shoulder: {base:?}"
     );
     for (given, a, b) in [
         ("datum.B", shoulder.clone(), seat.clone()),

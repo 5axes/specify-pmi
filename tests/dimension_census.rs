@@ -71,8 +71,48 @@ const SHOULDERS: &str = "quiddity stage 3 shoulder physical faces: the shoulders
     each span two stations along X and along Y, and each station is located once on its own \
     faces (they were unlocated)";
 
+const UNCITED_SHOULDER: &str = "a turned shoulder no geometric tolerance cites is not datum B \
+    (Paul, 30 Nov: the norm), so the axis has no datum plane and quiddity's origin is its flat end \
+    (the minimum end when flat): the same planes are located from that end instead of the shoulder";
+
 /// Each listed difference: part, `lost` or `added`, the census entry, and why.
 const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
+    (
+        "fixtures/parts/pin.step",
+        "lost",
+        "location [2] from [1] = 20.0000 [general  0.2 -0.2]",
+        UNCITED_SHOULDER,
+    ),
+    (
+        "fixtures/parts/pin.step",
+        "added",
+        "location [2] from [6] = 12.0000 [general  0.2 -0.2]",
+        UNCITED_SHOULDER,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "lost",
+        "location [3] from [2] = 14.0000 [general  0.2 -0.2]",
+        UNCITED_SHOULDER,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "lost",
+        "location [5] from [2] = 5.0000 [general  0.1 -0.1]",
+        UNCITED_SHOULDER,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "added",
+        "location [2] from [3] = 14.0000 [general  0.2 -0.2]",
+        UNCITED_SHOULDER,
+    ),
+    (
+        "corpus:gramel/GRM-05_depth_lock_bolt.step",
+        "added",
+        "location [5] from [3] = 19.0000 [general  0.2 -0.2]",
+        UNCITED_SHOULDER,
+    ),
     (
         "fixtures/parts/GRM-02_shaft.step",
         "lost",

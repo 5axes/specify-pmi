@@ -197,7 +197,9 @@ fn each_part_has_its_own_pmi_and_answers() {
     .map(|c| c[1].to_string())
     .collect();
     letters.sort();
-    assert_eq!(letters, ["A", "A", "B", "B", "C"]);
+    // The plate's A, B, C and the pin's A: nothing on the pin cites its shoulder, so it has no
+    // datum B (the norm).
+    assert_eq!(letters, ["A", "A", "B", "C"]);
     let (plate, pin) = (pmi_of(&out, PLATE), pmi_of(&out, PIN));
     assert!(
         plate
@@ -271,8 +273,9 @@ fn written_again_its_pmi_is_replaced() {
         .collect();
     let again = dir.join("again.step");
     write_all(&out, &analyses, &again).unwrap();
-    assert_eq!(datum_count(&again), 5);
-    assert_eq!(datum_count(&out), 5);
+    // The plate's three and the pin's A (its shoulder is cited by nothing, so is not B).
+    assert_eq!(datum_count(&again), 4);
+    assert_eq!(datum_count(&out), 4);
     for k in [PLATE, PIN] {
         assert_eq!(
             answers_for(&load(&again, Some(k)).unwrap()).unwrap(),

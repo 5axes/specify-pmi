@@ -164,6 +164,16 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         !from_11 && !on_hole
     });
     assert_eq!(before - dimensions.len(), 7, "the baseline rows replaced");
+    // Nothing cites the bearing's end face 11, so it is not datum B (Paul, 30 Nov: the norm)
+    // and the four groove lengths run from the axis's flat end, face 9, not from 11.
+    let regrooved = dimensions.len();
+    dimensions.retain(|d| {
+        d["kind"]["location"]["from"] != json!([{"face": 11}])
+            || ![1, 3, 5, 7]
+                .iter()
+                .any(|&f| d["kind"]["location"]["to"] == json!([{"face": f}]))
+    });
+    assert_eq!(regrooved - dimensions.len(), 4, "the lengths from face 11");
     dimensions.extend([
         location(19, 17, "1.4"),
         location(19, 15, "0.7"),
@@ -174,9 +184,17 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         diameter(&[10], "16.4"),
         diameter(&[16], "11.2"),
         diameter(&[12], "11.2"),
+        location(9, 1, "25.5"),
+        location(9, 3, "24.2"),
+        location(9, 5, "4.8"),
+        location(9, 7, "3.5"),
     ]);
-    // Two more diameters than the baseline (21 characteristics).
-    expected["characteristic_count"] = json!(23);
+    expected["datums"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|d| d["label"] != "B");
+    // Two more diameters than the baseline (21 characteristics), and no datum B.
+    expected["characteristic_count"] = json!(22);
     expected["dimensions"]
         .as_array_mut()
         .unwrap()
