@@ -766,7 +766,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       const row = chars.find((r) => r.source === `general:${i}`);
       if (!row) return;
       const ok = callOutDimension({
-        id: row.id, what: `${row.feature} ${row.text}`, kind: g.kind === 'size' ? 'size' : 'distance', faces: g.faces,
+        id: callOutKey(row, g), what: `${row.feature} ${row.text}`, kind: g.kind === 'size' ? 'size' : 'distance', faces: g.faces,
         reference: Array.isArray(g['reference']) ? g['reference'] as number[] : [],
         ...(plannedQuestion(g) ? { question: plannedQuestion(g) } : {}),
       }, value);
@@ -914,6 +914,11 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
 
   // What the general tolerance covers, one line per dimension (its first instance).
   const generalDims = byBalloon(chars.filter((r) => r.source.startsWith('general:'))).flatMap((g) => g.slice(0, 1));
+  // The table finds a call-out's number by its row; the host keeps it by the call-out's key.
+  const calledOutByRow = useMemo(() => calledOutNumbers && new Map(chars.filter((r) => r.source.startsWith('general:')).flatMap((r) => {
+    const n = calledOutNumbers.get(callOutKey(r, r.source.startsWith('general:existing:') ? undefined : preview?.general?.[Number(r.source.slice('general:'.length))]));
+    return n === undefined ? [] : [[r.id, n] as const];
+  })), [calledOutNumbers, chars, preview]);
   const lightFor = (id: string | null) => {
     const match = id ? [...oneFile.labels.values()].find((label) => label.question === id) : undefined;
     picker.current?.lightDrawn?.(match?.sceneItem ?? null);
@@ -1513,7 +1518,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           {view === 'table' ? (
             <CharacteristicsTable
               file={lengthUnit}
-              rows={chars} selected={selectedChar} onSelect={showChar} onDownload={downloadCsv} planned={plannedNumbers} calledOutNumbers={calledOutNumbers}
+              rows={chars} selected={selectedChar} onSelect={showChar} onDownload={downloadCsv} planned={plannedNumbers} calledOutNumbers={calledOutByRow}
               exportable={inspectionExports}
               skipped={skipped} onSkip={skip} onEdit={readOnly ? () => null : editChar}
               onCallOut={(row) => (!readOnly && row.source.startsWith('general:') && (callOutDimension || !row.source.startsWith('general:existing:'))
