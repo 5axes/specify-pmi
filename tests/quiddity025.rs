@@ -11,6 +11,49 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The 0.2.4 general spans quiddity's plan no longer states (`lost`) or adds (`added`), per
+/// case, as the normalised row, with why.
+const ORIGIN_2_6: &str = "plane 8 is located from the axis origin, flats 2 and 6 (1.9), as plane 10 is (4.9): the same station, not a second chain";
+const TANGENT_END: &str = "#314: planes 4 and 12 (the slot's sides) and the flats are located from the round's tangent end (faces 0, 1), quiddity's origin on that axis; 0.2.4 gave the slot width 12 from 4";
+const PLAN_DIFFERENCES: &[(&str, &str, &str, &str)] = &[
+    (
+        "chamfer",
+        "lost",
+        r#"{"kind":"location","faces":[10],"reference":[8],"distance":3.0,"upper":0.1,"lower":-0.1,"general":true}"#,
+        ORIGIN_2_6,
+    ),
+    (
+        "chamfer",
+        "lost",
+        r#"{"kind":"location","faces":[12],"reference":[4],"distance":4.75,"upper":0.1,"lower":-0.1,"general":true}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[12],"distance":6.375,"reference":[0,1],"general":true,"upper":0.2,"lower":-0.2}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[2,6],"distance":7.400000000000004,"reference":[0,1],"general":true,"upper":0.2,"lower":-0.2}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[4],"distance":1.6249999999999996,"reference":[0,1],"general":true,"upper":0.1,"lower":-0.1}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[8],"distance":1.9,"reference":[2,6],"general":true,"upper":0.1,"lower":-0.1}"#,
+        ORIGIN_2_6,
+    ),
+];
+
 #[test]
 fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections() {
     for (name, old_height, height) in [("chamfer", 36.1, 37.6), ("round", 18.5, 20.)] {
@@ -241,15 +284,12 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             );
         } else {
             // Quiddity classifies the round boss cap (face 3) as supporting evidence and plans
-            // no location to it. Its old 24 mm location is still in the file PMI.
+            // no location to it. Its old 24 mm location is still the file's (#6): other PMI, or
+            // the stated row of a plan that takes the file's location as specified.
+            let table = annotated["table"].to_string();
             assert!(
-                annotated["table"]["file_pmi"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|r| r["number"] == "#6"
-                        && r["faces"] == json!([8, 3])
-                        && r["text"] == "24")
+                table.contains(r##""number":"#6""##) && table.contains(r#""text":"24""#),
+                "{table}"
             );
             let cap = expected_general
                 .iter()
@@ -270,15 +310,35 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             .filter(|r| r.get("not_written_reason").is_none())
             .cloned()
             .collect();
+        // The general rows are quiddity's plan now (joint list 2.1-2.4), not 0.2.4's baseline
+        // set: every span it does not state, and every one it adds, is listed with its reason.
+        let (now, then) = (rows(&written_general, true), rows(&expected_general, true));
+        let text = |r: &Value| r.to_string();
+        let lost: Vec<String> = then.iter().filter(|r| !now.contains(r)).map(text).collect();
+        let added: Vec<String> = now.iter().filter(|r| !then.contains(r)).map(text).collect();
+        let listed = |change: &str| -> Vec<String> {
+            PLAN_DIFFERENCES
+                .iter()
+                .filter(|(n, c, _, _)| *n == name && *c == change)
+                .map(|(_, _, row, _)| row.to_string())
+                .collect()
+        };
         assert_eq!(
-            rows(&written_general, true),
-            rows(&expected_general, true),
-            "{name}: all independent physical spans"
+            (lost, added),
+            (listed("lost"), listed("added")),
+            "{name}: physical spans the plan changes"
         );
         // A save of the file from its stored answers (ADR P11): the intent made on the file as
         // it is. The file's PMI stands, with its numbers, and only storable answers are stored.
-        let saved = rules::apply(&annotated, answers).unwrap();
-        let (bytes, _) = writer::write_bytes(&loaded, &saved, Some(answers)).unwrap();
+        // The three #314 tangent-end rows are new questions: approved as suggested.
+        let mut answers_now = answers.clone();
+        for q in rules::questions(&annotated, answers).unwrap() {
+            if q.id.starts_with("length:planes:0.1-") && !answers.contains_key(&q.id) {
+                answers_now.insert(q.id, q.default.unwrap());
+            }
+        }
+        let saved = rules::apply(&annotated, &answers_now).unwrap();
+        let (bytes, _) = writer::write_bytes(&loaded, &saved, Some(&answers_now)).unwrap();
         let back = part::load_bytes("rewritten.step", bytes).unwrap();
         assert_eq!(resume::answers_for(&back).unwrap(), Some(stored));
         let expected = existing::read_existing(&loaded).unwrap();
