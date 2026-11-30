@@ -38,9 +38,12 @@ pub(super) fn planned_states(
     // hole, the file's thread standing in Add mode), is not shown to be the file's own; nor is
     // a tolerance given to a stated length the plan no longer plans (the spindle's 8-10, its
     // 2.6-8 since decision 3), which the rules give none: it is written on the file's own
-    // dimension, never "unchanged" while it would do nothing.
+    // dimension, never "unchanged" while it would do nothing. Nor is a ± that does not read as
+    // a tolerance ("±0 mm"): the change refuses it, with the reason Call Out gives.
     let toleranced = crate::rules::general_rows::is_id(id)
-        && crate::rules::general_rows::called_out(value).is_some();
+        && value
+            .as_str()
+            .is_some_and(|text| text.trim_start().starts_with('±'));
     if (!asked && toleranced)
         || (asked && states.iter().all(|(what, _)| what.starts_with("datum ")))
     {

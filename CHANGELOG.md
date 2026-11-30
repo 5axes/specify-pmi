@@ -6,6 +6,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A change to a stated length reads its tolerance as Call Out does.** "±0.05 mm", with its unit,
+  was accepted by Call Out but refused by a change to a stated length ("give a positive ±
+  tolerance in millimetres, such as ±0.2"); both now use one reader, so the change writes ±0.05.
+  A ± that is not a positive tolerance ("±0 mm") is refused with that reason; before, on a length
+  the plan no longer plans, it reported "unchanged" and wrote nothing.
 - **Default datums follow the datums you choose.** A datum you give on a flat face is kept, and the others are chosen
   around it by the stated rule (B the largest flat face square to A, C the largest square to A and B); a datum whose
   default face you gave to another letter is chosen again, never left empty, and no default takes a face another

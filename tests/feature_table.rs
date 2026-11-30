@@ -1676,6 +1676,49 @@ fn a_change_to_a_stated_length_the_plan_no_longer_plans_rewrites_the_files_dimen
     assert!(refused.is_err(), "an id with no stated length is refused");
 }
 
+/// A change to a stated length reads its tolerance as Call Out does (#319): "±0.05 mm", with its
+/// unit, writes the same ±0.05 as "±0.05"; a tolerance Call Out refuses is refused here too,
+/// with the reason.
+#[test]
+fn a_change_to_a_stated_length_reads_the_tolerance_as_call_out_does() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/spindle_pmi_after.step.gz"),
+    )
+    .unwrap();
+    let mut step = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut step).unwrap();
+    let loaded = load_bytes("spindle.step", step).unwrap();
+    let change = |to: &str| {
+        let list = json!({"change": {"length:planes:8-10": {"to": to, "expect": "3"}}});
+        specify_pmi::writer::apply::apply(
+            &loaded,
+            &specify_pmi::edits::read(&list.to_string()).unwrap(),
+        )
+    };
+    for to in ["±0.05 mm", "± 0.05mm", "±0.05"] {
+        let applied = change(to).unwrap_or_else(|f| panic!("{to}: refused {f:?}"));
+        assert!(!applied.unchanged, "{to}: the change does something");
+        let (after, _) = table(&load_bytes("spindle.step", applied.bytes).unwrap());
+        assert_eq!(
+            row(&after, "length:planes:8-10")["value"],
+            "3 ±0.05",
+            "{to}"
+        );
+    }
+    for to in ["±0 mm", "±-0.05", "± mm", "±abc"] {
+        let failures = match change(to) {
+            Ok(a) => panic!("{to}: applied {} {:?}", a.unchanged, a.report),
+            Err(f) => f,
+        };
+        assert!(
+            failures.iter().any(|f| f
+                .reason
+                .contains("give a positive ± tolerance in millimetres")),
+            "{to}: {failures:?}"
+        );
+    }
+}
+
 /// Call Out of a planned length tolerances that dimension in place: the planned row is written
 /// with its own supports (the curved end's tangent point and face, #314) and planned nominal,
 /// under the tolerance called out, never measured again between flat faces. The gramil shaft's
