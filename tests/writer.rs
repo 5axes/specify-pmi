@@ -1485,7 +1485,7 @@ fn writing_twice_gives_identical_bytes() {
 /// `faces: []` is reconciled by stable recognition identity where possible. Truly unbound
 /// requirements remain Q17 diagnostics; unsupported planner quantities are reported too.
 /// Every writable requirement is verified by reading back. Skipped without the corpus.
-fn write_the_rest(name: &str, faceless: &[&str]) {
+fn write_the_rest(name: &str, faceless: &[&str], frozen: bool) {
     let case = common::case(name);
     let Some(input) = case.input() else {
         return;
@@ -1494,8 +1494,13 @@ fn write_the_rest(name: &str, faceless: &[&str]) {
     let loaded = load(&input, None).unwrap();
     // Retain the frozen radius-filter evidence. The shared input supplies exact
     // recognition identities, so generated answered bores can recover their supports.
-    let mut analysis = case.artifact("analysis").unwrap();
-    analysis["dimensioning"] = specify_pmi::api::analyse(&loaded).unwrap()["dimensioning"].clone();
+    let live = specify_pmi::api::analyse(&loaded).unwrap();
+    let mut analysis = if frozen {
+        case.artifact("analysis").unwrap()
+    } else {
+        live.clone()
+    };
+    analysis["dimensioning"] = live["dimensioning"].clone();
     let intent =
         specify_pmi::rules::apply_with_defaults(&analysis, given.as_ref().unwrap(), true).unwrap();
     let dir = temp(&name.replace('/', "_"));
@@ -1579,14 +1584,17 @@ fn a_pattern_on_no_faces_is_listed_and_the_rest_written() {
             "the size on hole_patterns.set:105.106.107.108.109.110",
             "the position tolerance on hole_patterns.set:105.106.107.108.109.110",
         ],
+        true,
     );
 }
 
 #[test]
 fn a_recognised_bore_recovers_its_answered_supports_instead_of_becoming_q17() {
-    // Its H11 size, two basics and position were previously lost to an exact
-    // radius comparison. Stable face-derived identity makes them writable (#75).
-    write_the_rest("corpus/mfcadpp/1004", &[]);
+    // Its H11 size, two basics and position were once lost to an exact radius comparison.
+    // quiddity's exact bore faces (HoleRecord.bore_faces, joint list 1.10) now give the
+    // rules every bore, so the live analysis keeps them all; the frozen analysis predates
+    // bore_faces.
+    write_the_rest("corpus/mfcadpp/1004", &[], false);
 }
 
 #[test]
