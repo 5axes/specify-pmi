@@ -256,11 +256,8 @@ fn an_assembly_is_written_together_and_again_through_the_service() {
         "{:?}",
         report.written
     );
-    // The pin's general diameter is omitted on datum A and named with its part.
-    assert_eq!(
-        report.not_written,
-        [format!("pin: {}", common::PIN_DATUM_A_SIZE_OMISSION)]
-    );
+    // The pin's general diameter on datum A is written too (#339).
+    assert!(report.not_written.is_empty(), "{:?}", report.not_written);
     // test_each_part_resumes_its_own_answers
     let listed = api::parts(&out).unwrap();
     assert_eq!(
@@ -336,8 +333,8 @@ fn an_intent_made_before_parts_were_told_apart_still_writes() {
     assert_eq!(api::intent_part(&intent).unwrap(), 0);
     let report =
         common::whole_intent::write_file(&pin, &intent, &dir.join("old.step"), None).unwrap();
-    // The pin's datum A keeps its existing size omission, now visible in the report.
-    assert_eq!(report.not_written, [common::PIN_DATUM_A_SIZE_OMISSION]);
+    // The pin's datum A size is written (#339): nothing is left out.
+    assert!(report.not_written.is_empty(), "{:?}", report.not_written);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

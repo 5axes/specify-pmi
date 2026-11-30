@@ -1047,7 +1047,7 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
 
 /// ADR P11 rule 2 is checked per feature AND kind: a requirement of another kind made on the
 /// same faces (a runout on the pin's datum-A step) does not count for the answer's own kind (its
-/// size, left to the general tolerance and not written on a datum's own faces).
+/// size, left to the general tolerance).
 #[test]
 fn an_approval_whose_own_kind_was_not_written_is_reported_beside_another_kind() {
     let path =

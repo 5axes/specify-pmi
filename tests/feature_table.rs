@@ -115,31 +115,16 @@ fn assert_no_open(table: &Value, case: &str) {
     assert!(open.is_empty(), "{case} reopened with open rows: {open:?}");
 }
 
-fn assert_only_intentional_no_pmi(part: &LoadedPart, analysis: &Value, case: &str) {
+/// Every approval writes its PMI (a datum's own general size too, #339): nothing is stored
+/// under `no_pmi`.
+fn assert_only_intentional_no_pmi(part: &LoadedPart, _analysis: &Value, case: &str) {
     let payloads = resume::stored(&part.bytes);
     if let Some(payload) = payloads.get(&part.binding.part) {
-        for id in payload
-            .get("no_pmi")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let id = id.as_str().unwrap();
-            let answer = &payload["answers"][id];
-            let row = row(&analysis["table"], id);
-            let datum_owns_size =
-                matches!(row["kind"].as_str(), Some("diameter.fit" | "hole.function"))
-                    && answer == "general"
-                    && analysis["existing"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|item| item["kind"] == "datum" && item["faces"] == row["faces"]);
-            assert!(
-                datum_owns_size,
-                "{case} stored PMI-bearing approval {id} = {answer} under no_pmi"
-            );
-        }
+        assert!(
+            payload.get("no_pmi").is_none(),
+            "{case} stored PMI-bearing approvals under no_pmi: {}",
+            payload["no_pmi"]
+        );
     }
 }
 

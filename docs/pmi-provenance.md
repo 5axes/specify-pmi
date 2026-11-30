@@ -30,6 +30,7 @@ a replacement with the same name and owner.
 | Part notes, coating, heat treatment, edges; thread manufacturing; the `specify-core original` record; stored answers | D(each set's `PROPERTY_DEFINITION_REPRESENTATION`, whose slot 0 references that set's `PROPERTY_DEFINITION`) | `provenance.parts[p].attributes[i]` + raw Document / inverse references |
 | Material | D(its `PROPERTY_DEFINITION_REPRESENTATION`, whose slot 0 references `PROPERTY_DEFINITION('material property', 'material name', ...)`) | `provenance.parts[p].material` (one ID list) + raw Document / inverse references |
 | New ordinary feature / datum feature | Empty inherited `SHAPE_ASPECT.description` becomes the token (slot 1) | `provenance.parts[p].features[i]` + raw root slot |
+| Datum feature of size | Both rows above: D(the size's `SHAPE_DIMENSION_REPRESENTATION`), and the datum feature's inherited `SHAPE_ASPECT.description` | as for a dimension and a feature |
 
 For property-based requirements, check the root property definition belongs to that item's
 ID list as well as the marked link. Never transfer authorship from a shared feature or
@@ -144,6 +145,20 @@ Removing the owned control must retain that carrier at its original id and text;
 `removing_owned_control_keeps_its_carrier_when_foreign_control_uses_it` covers it.
 Complex datum/composite carriers use the same inherited `SHAPE_ASPECT.description`
 marker as simple carriers. Replace stamps new complex roots after the kernel edit.
+
+A general size on a datum's own faces (a datum feature of size, CAx-IF PMI RP 4.1) is
+written (#339); until then the writer omitted it and reported "the faces establish a datum
+and the writer cannot mark a datum feature of size". Haecceity built with its default
+`presentation` feature, as both Specify crates use it, writes it as a `DATUM_FEATURE` and a
+separate `DIMENSIONAL_SIZE` whose `applies_to` is that datum feature (two callouts need
+distinct semantic definitions, IIRU UR2), so the two existing rows mark it. Haecceity's
+other form, one `(DATUM_FEATURE DIMENSIONAL_SIZE DIMENSIONAL_SIZE_WITH_DATUM_FEATURE
+SHAPE_ASPECT)` complex instance, is marked the same way: the complex's `SHAPE_ASPECT` part
+takes the token and the size's representation the description (`provenance::tests`); one
+kept from a source file is never claimed. GRM-03's ⌀5 datum A
+(`a_datum_feature_of_size_keeps_its_size_through_save_reopen_and_resave`) is written, read
+back on datum A's own feature, reopens stated, and a second Save with the same answers keeps
+every byte.
 
 Haecceity v0.4.6 itself preserves every original entity's bytes in Add, including
 legacy endpoint wrappers, usages, controls and presentation. Specify's former

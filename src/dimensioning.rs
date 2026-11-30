@@ -394,6 +394,9 @@ pub(crate) fn apply(
         .steps
         .shoulders
         .retain(|p| !p.support.feature.starts_with("plane:"));
+    // Sizes stated to the planner only to retire its General size there; not written from
+    // the plan (the answer row, or the thread or knurl, states them).
+    let mut told = BTreeSet::new();
     let undirected = specified::specified_rows(
         &mut input,
         intent,
@@ -401,10 +404,12 @@ pub(crate) fn apply(
         &hole_requirements,
         &group_supports,
         &mut authorities,
+        &mut told,
     );
     let (retained, kept) = specified::retained_rows(&mut input, intent, &without_levels);
+    specified::carried_sizes(&mut input, intent, &mut told);
     let (mut required, _) = shared::plan(&input);
-    required.retain(|r| !retained.contains(&r.id));
+    required.retain(|r| !retained.contains(&r.id) && !told.contains(&r.id));
     // A contract's claims are written as the answer they come from.
     for r in &required {
         if r.id.starts_with("contract:")

@@ -10,8 +10,7 @@
 //!   faces (before and after the write);
 //! - the write: it is accepted (FTC-09 e1's surface-only part refuses for want of material);
 //!   it adds no EXPRESS violation the input does not have;
-//! - accepted defaults: the reopened table has no open row, and stores under `no_pmi` only
-//!   approvals whose size a datum owns;
+//! - accepted defaults: the reopened table has no open row, and stores nothing under `no_pmi`;
 //! - locations in the written PMI: every location has faces (a depth may end on a circular
 //!   centre or a derived point, checked against its real endpoints), no two state the same
 //!   pair of supports, parallel plane supports only, and no closed chain of plane intervals;
@@ -291,34 +290,22 @@ fn feature_rows(at: &str, table: &Value, failures: &mut Vec<String>) {
     }
 }
 
-/// What the written file stores under `no_pmi`: only approvals whose size a datum owns.
-fn only_intentional_no_pmi(at: &str, back: &LoadedPart, after: &Value, failures: &mut Vec<String>) {
+/// What the written file stores under `no_pmi`: nothing, every approval writes its PMI (a
+/// datum's own general size too, #339).
+fn only_intentional_no_pmi(
+    at: &str,
+    back: &LoadedPart,
+    _after: &Value,
+    failures: &mut Vec<String>,
+) {
     let payloads = resume::stored(&back.bytes);
-    let Some(payload) = payloads.get(&back.binding.part) else {
-        return;
-    };
-    for id in payload
-        .get("no_pmi")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    if let Some(no_pmi) = payloads
+        .get(&back.binding.part)
+        .and_then(|payload| payload.get("no_pmi"))
     {
-        let id = id.as_str().unwrap();
-        let answer = &payload["answers"][id];
-        let row = row(&after["table"], id);
-        let datum_owns_size =
-            matches!(row["kind"].as_str(), Some("diameter.fit" | "hole.function"))
-                && answer == "general"
-                && after["existing"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|item| item["kind"] == "datum" && item["faces"] == row["faces"]);
-        if !datum_owns_size {
-            failures.push(format!(
-                "{at}: stored PMI-bearing approval {id} = {answer} under no_pmi"
-            ));
-        }
+        failures.push(format!(
+            "{at}: stored PMI-bearing approvals under no_pmi: {no_pmi}"
+        ));
     }
 }
 

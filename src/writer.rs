@@ -1181,30 +1181,19 @@ struct Lines {
     waiting: Vec<Waiting>,
     warnings: Vec<String>,
     conveyed_depth_spans: Vec<(DepthPlane, DepthPlane, f64)>,
-    datum_sizes: BTreeSet<String>,
     answer_skips: std::collections::BTreeMap<String, String>,
 }
 
 impl Lines {
-    /// Report an unwritten approval. Only deliberate datum-size omissions are decisions.
-    fn record_unwritten_approval(&mut self, id: &str, answer: &Json) -> bool {
+    /// Report an unwritten approval: it remains open.
+    fn record_unwritten_approval(&mut self, id: &str, answer: &Json) {
         let value = crate::choices::short_repr(answer, 6);
-        let deliberate = self.datum_sizes.contains(id)
-            && crate::feature_table::is_datum_size_approval(id, answer);
-        if deliberate {
-            self.not_written.push(format!(
-                "answer {id} ({value}): approved, but nothing of its kind was written on its \
-                 feature (general size on a datum's own faces); stored as decided"
-            ));
-        } else {
-            let reason = self.answer_skips.get(id).map_or(
-                "the plan supplied no writable PMI on this feature",
-                String::as_str,
-            );
-            self.not_written
-                .push(format!("answer {id} ({value}): {reason}; remains open"));
-        }
-        deliberate
+        let reason = self.answer_skips.get(id).map_or(
+            "the plan supplied no writable PMI on this feature",
+            String::as_str,
+        );
+        self.not_written
+            .push(format!("answer {id} ({value}): {reason}; remains open"));
     }
 }
 
@@ -1492,33 +1481,18 @@ fn write_verified(
                     .filter_map(|r| r.get("answer").and_then(Json::as_str))
                     .collect();
                 kept.retain(|id, _| !unasked.contains(id.as_str()));
-                // P11 rule 2 stores deliberate omissions. A failed PMI approval
-                // stays open, even if the planner produced no requirement for it.
-                let mut nothing = BTreeSet::new();
+                // A failed PMI approval stays open, even if the planner produced no
+                // requirement for it.
                 for id in
                     unwritten_approvals(loaded, &saved, &made, &pmi, &unasked, &intent.general)
                 {
                     let answer = &saved[&id];
                     if kept.get(&id) == Some(answer)
                         && crate::feature_table::is_datum_size_approval(&id, answer)
-                        && !lines.datum_sizes.contains(&id)
                     {
                         continue;
                     }
-                    if lines.record_unwritten_approval(&id, answer) {
-                        nothing.insert(id);
-                    }
-                }
-                if !nothing.is_empty() {
-                    let meta = saved
-                        .entry(crate::answer_file::META)
-                        .or_insert_with(|| Json::Object(Map::new()));
-                    if let Some(meta) = meta.as_object_mut() {
-                        meta.insert(
-                            crate::feature_table::NO_PMI.into(),
-                            Json::from(nothing.iter().cloned().collect::<Vec<_>>()),
-                        );
-                    }
+                    lines.record_unwritten_approval(&id, answer);
                 }
                 // An answer given now replaces the stored one, whatever its value.
                 let now = crate::feature_table::storable(&saved);
@@ -3799,29 +3773,6 @@ fn part_pmi_observed(
         {
             skip("the same distance is conveyed by a straight depth dimension");
             lines.conveyed_depth_spans.push((from, to, nominal));
-            continue;
-        }
-
-        // Not on a datum's own faces: a size there makes the datum a datum feature of size
-        // (dimensional_size_with_datum_feature), a complex instance the authorship contract
-        // does not mark (docs/pmi-provenance.md), so a resumed write would not keep its bytes.
-        // The general tolerance still covers it.
-        if under_general
-            && (!req.contains_key("planner")
-                || req
-                    .get("feature")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|f| f.starts_with("turned_steps:")))
-            && kind == "size"
-            && intent.datums.iter().any(|d| {
-                face_ids(d.get("faces")).is_some()
-                    && face_ids(d.get("faces")) == face_ids(req.get("faces"))
-            })
-        {
-            skip("the faces establish a datum and the writer cannot mark a datum feature of size");
-            if let Some(id) = general_size_question(req) {
-                lines.datum_sizes.insert(id);
-            }
             continue;
         }
         if let Some(reason) = reported_reason {

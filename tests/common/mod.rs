@@ -75,9 +75,6 @@ pub fn corpus_dir() -> Option<PathBuf> {
     dir
 }
 
-/// The pin's largest diameter establishes datum A. Its general size remains deferred.
-pub const PIN_DATUM_A_SIZE_OMISSION: &str = "general size 10 on turned_steps:0 faces [0]: the faces establish a datum and the writer cannot mark a datum feature of size";
-
 /// A gzipped JSON file, parsed. Panics if it cannot be read: a fixture is broken.
 pub fn read_json_gz(path: &Path) -> Value {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
