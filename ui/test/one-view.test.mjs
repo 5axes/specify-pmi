@@ -296,9 +296,9 @@ test('GRM-01 as the engine draws it (#335: the view lays nothing out): datums on
   }
 });
 
-// The live scene places some callouts where Save does not; the UI's own layout hid that until #335 (see
-// drawn-balloons.test.mjs). Kept as the check the engine is to pass.
-test('GRM-01: every callout and the Best view are the same before and after Save', { todo: 'the live scene places some callouts where Save does not (#335)' }, () => {
+// The live view is the saved placement (#348): with quiddity rc.7's order-independent presentation::generated(),
+// GRM-01's callouts and Best view are the same before and after Save.
+test('GRM-01: every callout and the Best view are the same before and after Save', () => {
   const bytes = gunzipSync(readFileSync('../tests/fixtures/parts/GRM-01_shank.step.gz'));
   const eng = new wasm.IntentEngine('GRM-01_shank.step', bytes);
   try {

@@ -60,10 +60,13 @@ const flow = (kept) => {
   return { suggested, fill: Object.fromEntries(Object.entries(answers).filter(([id]) => !suggested.includes(id))) };
 };
 
-// The engine places some callouts differently in the live scene than in the file Save writes (the bracket's
-// datum C by 74 mm, its 40 ±0.3 by 49 mm): the UI's own layout hid that until #335. After Save the view is the
-// file's placement, checked below; that the live one matches it is the engine's to make true.
-const LIVE_PLACEMENT = 'the live scene places some callouts where Save does not (#335)';
+// The engine places some callouts differently in the live scene than in the file Save writes (#348; still so with
+// quiddity rc.7). Kept: datum C (live on y −20 at x 48.7–50.9, saved at x ≈ 0, y 0, z 46–49), the 40 ±0.3 (z −1.7–1.9
+// live, 2.7–47.7 saved), the 3 ±0.1 to face 6 (extension 2.9 mm longer saved) and both 46 ±0.3 (0.26 mm further out
+// saved). Not kept: both 46 ±0.3 sit 3.19 mm (one tier) further out live, where the unsaved datum suggestions are in
+// the stack and the written file has none, and the 40 ±0.3 as above. After Save the view is the file's placement,
+// checked below; that the live one matches it is the engine's to make true.
+const LIVE_PLACEMENT = 'the live scene places some callouts where Save does not (#348)';
 for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]) {
   test(`every callout is drawn identically before and after Save, where the engine places it (suggestions ${name})`, { todo: LIVE_PLACEMENT }, () => {
     const eng = new wasm.IntentEngine('bent-bracket.step', bytes);

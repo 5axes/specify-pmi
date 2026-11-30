@@ -466,10 +466,11 @@ test('the hook returns the file\'s stated rows, and externalAnswers is the state
 
 // The review a host passes straight to SpecifyReview's externalReview is the engine's whole review: with acceptDefaults the
 // worker's `review` (what Save writes), so the intent has the general dimensions (the characteristics table's general row),
-// and the problems are the engine's; questions and open are as the screens show them.
+// and the problems are the engine's; questions and open are as the screens show them. A part whose defaults give general
+// dimensions and a problem (its datum notes): the spindle's defaults no longer propose an uncited datum B, so it has none.
 test('the host\'s review is the engine\'s whole review: intent with its general dimensions, problems, questions as the screens show them', async () => {
-  const bytes = readFileSync(new URL('../../tests/fixtures/spindle-sample.step', import.meta.url));
-  const f = file('spindle.step', bytes);
+  const bytes = readFileSync(new URL('../../tests/fixtures/parts/default_datum_a_takes_every_coplanar_face.step', import.meta.url));
+  const f = file('default_datum_a_takes_every_coplanar_face.step', bytes);
   const host = await hostOn(f, { acceptDefaults: true });
   const read = host.currentRead();
   const review = await host.review(read, read.stated);
