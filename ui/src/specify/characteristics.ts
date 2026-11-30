@@ -363,10 +363,16 @@ export function notesAsWritten<T extends { key: string; text: string; question: 
     (label.kind === 'note' && label.cells[0] && links[id] ? [{ link: links[id], text: label.cells[0] }] : []));
   const taken = new Set<string>();
   return notes.map((n) => {
-    const value = part[n.key.slice('part:'.length)]?.trim().toLowerCase();
+    const field = n.key.slice('part:'.length);
+    const value = part[field]?.trim().toLowerCase();
+    // After Save a note has no question: it is found by its value, and a setting the block words
+    // with a heading (MATERIAL …) only in a note under that heading, so material "EN24T" never takes
+    // the heat-treatment note "Harden and temper EN24T to T" that merely mentions it.
+    const heading = STATEMENT[field];
     const hit = worded.find((w) => !taken.has(w.text) && w.link.question === n.question)
       ?? worded.find((w) => !taken.has(w.text) && !w.link.question && w.link.partNote
-        && Boolean(value) && w.text.toLowerCase().includes(value!));
+        && Boolean(value) && w.text.toLowerCase().includes(value!)
+        && (!heading || w.text.toUpperCase().startsWith(heading)));
     if (!hit) return n;
     taken.add(hit.text);
     return { ...n, text: hit.text };

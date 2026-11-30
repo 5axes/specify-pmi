@@ -16,7 +16,7 @@ import { drawnGroup, partCentre, type DrawnPmi, type DrawnPoint, type DrawnView 
 import { createDrawnLayer } from './drawn-layer';
 import { chooseFaceRoute, faceSamples, withFaceRoute, type Box, type HostPointerEvent, type HostView, type Vec3 } from './host-view';
 import { toLabels, type PmiLabel } from './labels';
-import { createLook, outsideView, viewpointOf } from './look';
+import { createLook, movedItems, outsideView, viewpointOf } from './look';
 import type { Picker, PickerEvents } from './picker';
 import { expand, faceOfTriangle, indexAnalysis, sameBinding, toggle, type PickMode } from './selection';
 
@@ -324,7 +324,9 @@ export function createReviewView(
     setLabelsVisible: (on) => overlays?.annotations.setVisible(on),
     drawn(pmi, visible, labels, balloons) {
       if (!overlays) return;
-      const relaid = pmi !== null && pmi !== drawnNow;
+      // Laid out again: a callout already drawn now sits elsewhere (another plane or text origin), as
+      // after a Save that reopens the file. New callouts appearing (an answer given) are not.
+      const relaid = pmi !== null && drawnNow !== null && movedItems(drawnNow, pmi);
       drawnNow = pmi;
       // Turned on: framed once with its callouts, so none starts out of view.
       if (overlays.drawn(pmi, visible, labels, balloons)) {
