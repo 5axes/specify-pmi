@@ -6,6 +6,24 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
+  `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
+  location axis, only that both face orders write the same origins.
+- **Test: rows new since an earlier save are numbered after its rows** (#319). Checked, not
+  reproduced: a reopened file keeps every stored characteristic number and new rows take numbers
+  above them (GRM-02 saved without its curved-end locations, then saved with them: #1–#13 kept,
+  the three curved-end rows #14–#16). The material balloon's 12 → 14 in the review came from a
+  host without number metadata numbering a file with no PMI in row order, where the plan now has
+  two more rows; nothing stored was renumbered.
+- **Test: the writer's upgrade of an old intent takes the process the file states** (#319). Fixed
+  in rc.2 (the draft limit is the answer's process, else the file's, else machined); now pinned on
+  NIST FTC-07 stating cast: an old intent that located its draft faces is upgraded with the 5°
+  limit, so none is written along its normal, as the review shows.
+- **A change to a stated length reads its tolerance as Call Out does.** "±0.05 mm", with its unit,
+  was accepted by Call Out but refused by a change to a stated length ("give a positive ±
+  tolerance in millimetres, such as ±0.2"); both now use one reader, so the change writes ±0.05.
+  A ± that is not a positive tolerance ("±0 mm") is refused with that reason; before, on a length
+  the plan no longer plans, it reported "unchanged" and wrote nothing.
 - **Save writes new lengths in the file's own length unit.** An inch part's new dimensions,
   deviations, limits, tolerance zones, thread and knurl values were all written in millimetres
   beside its inch PMI (NIST STEP File Analyzer on CTC-05: "Dimensions use both MM and INCH
@@ -131,6 +149,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (which does not load it) got an unstyled tree: no flex column or scroll box, rows with no height, so one empty
   `/Part` node and no `.tv-node-label`. It now logs a `console.error` naming the fix: import `three-cad-viewer/css`
   (or `@draftwright/specify-ui/style.css`) in the host.
+- **A fitted hole's position tolerance states its row in a file without stored answers.** A hole whose diameter fits no
+  clearance or tap size (⌀8) is planned as a general-purpose hole, which is asked no position, so a file stating `⌀8 H7`
+  and `⌖ ⌀0.05 A B C` on it had no `hole.position` row: the tolerance was listed in `file_pmi` and the hole's location
+  dimensions shown only on its neighbours' rows. The feature table now takes the file's fit as the hole's function when
+  no answer is stored, as it already takes the file's datums, so the row is there and stated. Such a hole whose position the file does not state now
+  has an open `hole.position` row, asked like any fitted hole's.
 - **Diff: a PMI requirement that changed and was renumbered is one `changed` item.** It was listed twice under the same
   id, once `changed` and once `renumbered` (Markdown calling it "unchanged"), and counted among the numbers changed with
   "requirements unchanged": counterbored through holes' 50 and 40 locations, their support grown and renumbered #13 → #15

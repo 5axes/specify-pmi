@@ -1647,6 +1647,47 @@ fn set_aside(analysis: &Value, answers: &Map<String, Value>) -> (Value, Map<Stri
             }
         }
     }
+    // A hole the plan would take for a general-purpose one (no clearance or tap size fits its
+    // diameter) is asked no position; where the file fits its size (⌀8 H7), the fit stands
+    // for its function, so the hole keeps the position row the file's tolerance states.
+    if let Ok(questions) = crate::rules::Ctx::new(&bare)
+        .and_then(|ctx| crate::rules::ordinary_questions_in(&ctx, &given))
+    {
+        for q in questions {
+            if !q.id.starts_with("hole.function:")
+                || given.contains_key(&q.id)
+                || q.default.as_ref().and_then(Value::as_str) != Some(crate::rules::GENERAL)
+            {
+                continue;
+            }
+            let bores: BTreeSet<usize> = q
+                .faces
+                .iter()
+                .filter_map(|&f| usize::try_from(f).ok())
+                .collect();
+            let fit = analysis["existing"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| item["kind"] == "dimension" && item["type"] == "Size_Diameter")
+                .filter(|item| {
+                    faces_of(item, "faces").into_iter().collect::<BTreeSet<_>>() == bores
+                })
+                .find_map(|item| item["fit"].as_str())
+                .map(|class| format!("fit:{class}"))
+                .filter(|answer| q.options.contains(answer));
+            if let Some(fit) = fit {
+                let mut trial = given.clone();
+                trial.insert(q.id.clone(), Value::from(fit));
+                if crate::rules::Ctx::new(&bare)
+                    .and_then(|ctx| crate::rules::ordinary_questions_in(&ctx, &trial))
+                    .is_ok()
+                {
+                    given = trial;
+                }
+            }
+        }
+    }
     (bare, given)
 }
 

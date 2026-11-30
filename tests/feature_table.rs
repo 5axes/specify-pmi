@@ -1681,6 +1681,49 @@ fn a_change_to_a_stated_length_the_plan_no_longer_plans_rewrites_the_files_dimen
     assert!(refused.is_err(), "an id with no stated length is refused");
 }
 
+/// A change to a stated length reads its tolerance as Call Out does (#319): "±0.05 mm", with its
+/// unit, writes the same ±0.05 as "±0.05"; a tolerance Call Out refuses is refused here too,
+/// with the reason.
+#[test]
+fn a_change_to_a_stated_length_reads_the_tolerance_as_call_out_does() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/spindle_pmi_after.step.gz"),
+    )
+    .unwrap();
+    let mut step = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut step).unwrap();
+    let loaded = load_bytes("spindle.step", step).unwrap();
+    let change = |to: &str| {
+        let list = json!({"change": {"length:planes:8-10": {"to": to, "expect": "3"}}});
+        specify_pmi::writer::apply::apply(
+            &loaded,
+            &specify_pmi::edits::read(&list.to_string()).unwrap(),
+        )
+    };
+    for to in ["±0.05 mm", "± 0.05mm", "±0.05"] {
+        let applied = change(to).unwrap_or_else(|f| panic!("{to}: refused {f:?}"));
+        assert!(!applied.unchanged, "{to}: the change does something");
+        let (after, _) = table(&load_bytes("spindle.step", applied.bytes).unwrap());
+        assert_eq!(
+            row(&after, "length:planes:8-10")["value"],
+            "3 ±0.05",
+            "{to}"
+        );
+    }
+    for to in ["±0 mm", "±-0.05", "± mm", "±abc"] {
+        let failures = match change(to) {
+            Ok(a) => panic!("{to}: applied {} {:?}", a.unchanged, a.report),
+            Err(f) => f,
+        };
+        assert!(
+            failures.iter().any(|f| f
+                .reason
+                .contains("give a positive ± tolerance in millimetres")),
+            "{to}: {failures:?}"
+        );
+    }
+}
+
 /// Call Out of a planned length tolerances that dimension in place: the planned row is written
 /// with its own supports (the curved end's tangent point and face, #314) and planned nominal,
 /// under the tolerance called out, never measured again between flat faces. The gramil shaft's
@@ -1941,6 +1984,43 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
         .count();
     assert!(cited > 0, "the new positions cite the file's A, B and C");
     std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn a_fitted_holes_position_has_its_stated_row_when_its_answers_are_not_stored() {
+    // ⌀8 fits no clearance or tap size, so the plan takes hole 9 for a general-purpose hole,
+    // which is asked no position. The file's ⌀8 H7 says it is fitted: its ⌖ ⌀0.05 states the
+    // position row rather than landing in the file's other PMI (the draftwright editor's
+    // legacy fixture, the same plate written by an older Specify with no answers stored).
+    let answers = map(json!({
+        "part.material": "6082-T6",
+        "hole.function:holes:9": "fit:H7",
+        "hole.position:holes:9": "0.05",
+    }));
+    let specify = write(&plate(), &answers, false);
+    for (who, bytes) in [
+        ("specify", specify.clone()),
+        ("another tool", as_another_tool(&specify)),
+    ] {
+        let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
+        let position = row(&t, "hole.position:holes:9");
+        assert_eq!(position["state"], "stated", "{who}: {t}");
+        assert!(
+            position["value"]
+                .as_str()
+                .unwrap()
+                .contains("⌖ ⌀0.05 A B C"),
+            "{who}: {t}"
+        );
+        assert_eq!(row(&t, "hole.function:holes:9")["state"], "stated", "{who}");
+        for id in [
+            "hole.position:holes:12",
+            "hole.position:hole_patterns.grid:6.7.8.10.11.13",
+        ] {
+            assert_eq!(row(&t, id)["state"], "stated", "{who}: {id}: {t}");
+        }
+        assert!(t["file_pmi"].as_array().unwrap().is_empty(), "{who}: {t}");
+    }
 }
 
 /// Lengths as (decimal text, unit name).

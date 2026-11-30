@@ -48,11 +48,8 @@ pub(super) fn plane_length_change(
     id: &str,
     value: &Json,
 ) -> Result<Map<String, Json>, String> {
-    let tolerance = value
-        .as_str()
-        .and_then(|text| text.trim().strip_prefix('±'))
-        .and_then(|text| text.trim().parse::<f64>().ok())
-        .filter(|mm| mm.is_finite() && *mm > 0.0)
+    // Read as Call Out reads it ("±0.05", "±0.05 mm"): one parser, one set of refusals.
+    let tolerance = crate::rules::general_rows::called_out(value)
         .ok_or_else(|| format!("{id}: give a positive ± tolerance in millimetres, such as ±0.2"))?;
     let row = table
         .row(id)
