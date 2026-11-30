@@ -375,6 +375,8 @@ pub(super) fn suggestions(ctx: &Ctx<'_>, intent: &Intent, owners: &Owners<'_>) -
         .general
         .iter()
         .filter(|r| owners.of(r).next().is_none())
+        // A row reported not written (with its reason) is not offered: no answer could write it.
+        .filter(|r| !r.contains_key("not_written_reason"))
         .filter_map(|r| {
             if !ctx.has_table() || (ctx.positioned.is_empty() && positioned.is_empty()) {
                 return suggestion(r, &intent.datums);

@@ -13,11 +13,12 @@ use specify_pmi::{api, part, rules, writer};
 /// Analyse with defaults and save. Some general-row defaults refuse themselves on this base
 /// ("choose X or none", another lane's); they are answered none: they are not curved-end rows.
 fn save(loaded: &part::LoadedPart) -> (part::LoadedPart, Vec<String>) {
+    save_with(loaded, json!({"part.material":"steel"}))
+}
+
+fn save_with(loaded: &part::LoadedPart, answers: Value) -> (part::LoadedPart, Vec<String>) {
     let analysis = api::analyse(loaded).unwrap();
-    let mut answers = json!({"part.material":"steel"})
-        .as_object()
-        .unwrap()
-        .clone();
+    let mut answers = answers.as_object().unwrap().clone();
     let intent = loop {
         match rules::apply_with_defaults(&analysis, &answers, true) {
             Ok(intent) => break intent,
@@ -153,4 +154,34 @@ fn ctc02_drafted_curved_ends_read_back_at_the_tangent_point() {
 fn ctc03_curved_ends_read_back_at_the_tangent_point() {
     let ends = corpus_ends("nist/nist_ctc_03_asme1_rc.stp");
     assert!(common::corpus_dir().is_none() || !ends.is_empty());
+}
+
+/// NIST CTC-04's bound at 130.604 is reached only by inclined faces: quiddity gives its curved
+/// end no tangent, so a location to it could only read as one to an axis. It is reported not
+/// written, with its reason, and offered as no question (no answer could write it), rather than
+/// dropped silently.
+#[test]
+fn ctc04_a_curved_end_without_a_tangent_is_reported_not_written() {
+    let Some(corpus) = common::corpus_dir() else {
+        return;
+    };
+    let loaded = part::load(&corpus.join("nist/nist_ctc_04_asme1_rd.stp"), None).unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let general = json!({"part.material":"steel","part.general_tolerance":"ISO 2768-m"});
+    let (_, not_written) = save_with(&loaded, general.clone());
+    let reported: Vec<&String> = not_written
+        .iter()
+        .filter(|n| n.contains("curved end no cylinder touches"))
+        .collect();
+    assert!(
+        reported.iter().any(|n| n.contains("130.604")),
+        "{not_written:?}"
+    );
+    let questions = api::questions(&analysis, general.as_object().unwrap()).unwrap();
+    assert!(
+        !questions
+            .iter()
+            .any(|q| format!("{:?} {:?}", q.prompt, q.options).contains("130.604")),
+        "a tangent-less curved end is not asked"
+    );
 }

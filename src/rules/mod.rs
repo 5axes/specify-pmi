@@ -1581,7 +1581,8 @@ fn intent(
     // Preserve the planner's ordering for dimensions it still produces. A separately
     // approved gap also works during a partial save, before the rest of its scheme is given.
     let mut select = |row: &mut Map<String, Value>| {
-        if approved(row) {
+        // A row reported not written is asked nothing and stays, so the report says which and why.
+        if approved(row) || row.contains_key("not_written_reason") {
             return true;
         }
         if !accepted.is_empty()

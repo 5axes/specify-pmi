@@ -388,7 +388,7 @@ pub(crate) fn apply(
             authorities.insert(r.id.clone(), row);
         }
     }
-    filters::drop_tangentless_ends(&mut required);
+    let tangentless = filters::tangentless_ends(&required);
     filters::drop_thread_drilling(&mut required, &input, intent);
     let mut unresolved = Vec::new();
     contracts::drop_general_conflicts(
@@ -449,6 +449,24 @@ pub(crate) fn apply(
         &mut unresolved,
     )?;
     intent.requirements.extend(unresolved);
+    // A location to a tangent-less curved end is reported, not written and not asked: it leaves
+    // the rows the interview offers or approves for the not-written list, with its reason.
+    if !tangentless.is_empty() {
+        let planned_id = |r: &Map<String, Value>| {
+            r.get("planner")
+                .and_then(|p| p["required"]["id"].as_str())
+                .is_some_and(|id| tangentless.contains(id))
+        };
+        let mut dropped: Vec<_> = intent
+            .requirements
+            .extract_if(.., |r| planned_id(r))
+            .chain(intent.general.extract_if(.., |r| planned_id(r)))
+            .collect();
+        for r in &mut dropped {
+            r.insert("not_written_reason".into(), json!(filters::TANGENTLESS_END));
+        }
+        intent.general.extend(dropped);
+    }
     // A stated location the planner gives no direction is reported, not written by guess.
     intent.requirements.retain(|r| !undirected.contains(r));
     intent.general.extend(undirected.into_iter().map(|mut r| {

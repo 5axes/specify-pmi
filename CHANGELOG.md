@@ -72,7 +72,8 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   the point where the part's bound touches its cylinder as supplemental geometry, so it reads back
   as the distance to the tangent, not to the axis (NIST CTC-02's drafted ends: 680 and 75; CTC-03's
   ends; GRM-02's), and a reopened file states the row it was written for. A bound no cylinder
-  touches (reached only by inclined faces, as CTC-04's 130.604) is still left to a drawing.
+  touches (reached only by inclined faces, as CTC-04's 130.604) is still left to a drawing, and
+  Save's report now lists it as not written, with that reason; it is not asked.
 - **Depths are written from quiddity's published ends.** Each depth's two ends (the planes bounding
   its stage, else its circular rims, else a point on the axis) come from quiddity, not from the
   writer's own station search; old saved plans with a hole's floor among its carrier faces are

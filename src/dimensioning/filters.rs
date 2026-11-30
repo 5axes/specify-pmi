@@ -1,20 +1,30 @@
 //! Planner rows dropped after planning: curved ends and thread drilling.
 use quiddity::dimensioning::{Input, Kind, Required};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use crate::rules::Intent;
 
 use super::{ids, overlaps};
 
-pub(super) fn drop_tangentless_ends(required: &mut Vec<Required>) {
-    // A curved end is written at quiddity's tangent point (#314). A bound no cylinder touches
-    // (reached only by inclined faces) has none: a location to it could only read as one to an
-    // axis, so, like the bounding-box envelope's, it is left to a drawing.
-    required.retain(|r| {
-        !matches!(&r.kind, Kind::Location { from, to, .. }
+/// The planned locations to a curved end quiddity gives no tangent (a bound no cylinder touches,
+/// reached only by inclined faces: CTC-04's 130.604). Such a location could only read as one to
+/// an axis, so it is not written; `apply` reports it, rather than dropping it silently.
+pub(super) fn tangentless_ends(required: &[Required]) -> BTreeSet<String> {
+    required
+        .iter()
+        .filter(|r| {
+            matches!(&r.kind, Kind::Location { from, to, .. }
             if [from, to].into_iter().any(|s| s.feature.starts_with("end:") && s.tangent.is_none()))
-    });
+        })
+        .map(|r| r.id.clone())
+        .collect()
 }
+
+/// Why a location to a tangent-less curved end is not written.
+pub(super) const TANGENTLESS_END: &str = "measures to a curved end no cylinder touches at the part's \
+     bound (it is reached only by inclined faces), so it could only read as a distance to an axis: \
+     left to a drawing";
 
 pub(super) fn drop_thread_drilling(required: &mut Vec<Required>, input: &Input, intent: &Intent) {
     // The thread callout already carries these atomic drilling requirements.
