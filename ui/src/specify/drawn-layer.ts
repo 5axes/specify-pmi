@@ -19,7 +19,7 @@ import type { AnnotationHost } from './annotations';
 import type { LabelGroup } from './labels';
 import { ranges } from './characteristics';
 import {
-  drawnGroup, drawnGroupOf, drawnShown, facesAway, graphicAxes, type DrawnGraphic, type DrawnPmi, type DrawnPoint, type DrawnShow,
+  drawnGroup, drawnGroupOf, drawnShown, edgeOn, facesAway, graphicAxes, type DrawnGraphic, type DrawnPmi, type DrawnPoint, type DrawnShow,
   type PartOrigin, type TextPlacement,
 } from './drawn';
 
@@ -59,6 +59,8 @@ interface Drawn {
   shown: boolean;
   /** Whether its plane faces away from the camera. */
   away: boolean;
+  /** Whether its plane is seen (nearly) edge-on: hidden whatever the Show menu says (#335). */
+  edge: boolean;
   polylines: number;
   /** Its lines as drawn, in pairs: what a pointer hits. */
   segments: THREE.Vector3[];
@@ -157,7 +159,7 @@ export function createDrawnLayer(
   const revealed = (d: { item: string | null }) => d.item !== null && reveal.has(d.item);
   const shownBy = (d: { item: string | null; source: Drawn['source']; group: LabelGroup | undefined }) =>
     revealed(d) || drawnShown(d.source, d.group, show);
-  const on = (d: Drawn) => visible && d.shown && !(farSide && d.away && !revealed(d));
+  const on = (d: Drawn) => visible && d.shown && !d.edge && !(farSide && d.away && !revealed(d));
   const colourOfDrawn = (d: Drawn) => {
     if (d.item !== null && d.item === lit) return litColour;
     if (!colourOf && d.item !== null && unsavedItems.has(d.item)) return STANDARD_UNSAVED_INK;
@@ -326,7 +328,8 @@ export function createDrawnLayer(
     let changed = false;
     for (const d of drawn) {
       const away = d.normal !== null && facesAway(d.normal, direction);
-      if (away !== d.away) { d.away = away; changed = true; }
+      const edge = d.normal !== null && edgeOn(d.normal, direction);
+      if (away !== d.away || edge !== d.edge) { d.away = away; d.edge = edge; changed = true; }
     }
     return changed;
   }
@@ -427,7 +430,7 @@ export function createDrawnLayer(
     return {
       item, name: graphic.name, source: graphic.source, group, colour, width, set, graphic,
       normal: axes?.normal ?? null,
-      shown: shownBy({ item, source: graphic.source, group }), away: false,
+      shown: shownBy({ item, source: graphic.source, group }), away: false, edge: false,
       polylines: lines.filter((l) => l.length > 1).length, segments, triangles, objects,
       extent: fullExtent,
     };
@@ -519,7 +522,7 @@ export function createDrawnLayer(
     const projKey = `${camera}|${fixed(nav.camera.position)}|${zoom}|${Math.round(w)}x${Math.round(h)}`;
     const projChanged = projKey !== lastProjKey;
     if (projChanged) lastProjKey = projKey;
-    if (farSide && turn()) apply();
+    if (turn()) apply();
     else if (projChanged) updateHitPoints();
     if (placed.length) orient();
   });
@@ -549,108 +552,99 @@ export function createDrawnLayer(
       return r;
     };
     const roles = g.polylineRoles;
-    const text = g.balloonSlot?.height ?? g.textPlacements?.[0]?.height ?? Math.max(...[...d.extent.max.clone().sub(d.extent.min).toArray()]) * 0.04;
+    // A file's graphic states no text height: a share of its size, never less than a fiftieth of the part's
+    // diagonal (a written datum symbol is small; its balloon must still read).
+    const text = g.textPlacements?.[0]?.height
+      ?? Math.max(Math.max(...[...d.extent.max.clone().sub(d.extent.min).toArray()]) * 0.04, nav.diagonal * 0.02);
     const h = 0.95 * text;
     const label = ranges(numbers);
     const w = Math.max(2 * h, label.length * 0.86 * text + 0.9 * text);
-    const slot = g.balloonSlot;
-    let cx: number;
-    let cy: number;
-    if (slot) {
-      // Room the layout kept: touching its edge, whatever the balloon says (a longer label than the
-      // slot overflows outward, along the side away from the leader).
-      const [eu, ev] = local(new THREE.Vector3(...slot.edge));
-      const dir = new THREE.Vector3(...slot.dir);
-      const [du, dv] = [dir.dot(x), dir.dot(y)];
-      [cx, cy] = Math.abs(du) >= Math.abs(dv) ? [eu + Math.sign(du) * w / 2, ev] : [eu, ev + Math.sign(dv) * h];
-    } else {
-      // Another tool's callout: it is not moved. The balloon stands beside its text and frame on the
-      // side away from its leader, and slides along that edge, then tries the other sides, until it
-      // clears every dimension, extension and leader line, every text and every balloon placed.
-      const near = (q: THREE.Vector3) => Math.abs(q.clone().sub(o).dot(n)) < text * 1.5;
-      const em = 0.86 * text;
-      const textRect = (t: TextPlacement, str: string | undefined) => {
-        const origin = local(new THREE.Vector3(...t.origin));
-        const tx = new THREE.Vector3(...t.xAxis).normalize();
-        const flip = tx.dot(x) < 0 ? -1 : 1;
-        const cell = t.cellBox ? { w: t.cellBox[1][0] - t.cellBox[0][0], h: t.cellBox[1][1] - t.cellBox[0][1] } : null;
-        const width = Math.max(cell?.w ?? 0, (str?.length ?? 1) * em * ((t.height ?? text) / text));
-        const height = Math.max(cell?.h ?? 0, (t.height ?? text) * 1.4);
-        const al = (t.alignment ?? '').toLowerCase();
-        const shiftX = al.includes('left') ? width / 2 : al.includes('right') ? -width / 2 : 0;
-        const shiftY = al.includes('top') ? -height / 2 : al.includes('bottom') ? height / 2 : 0;
-        const [u, v] = [origin[0] + flip * shiftX, origin[1] + shiftY];
-        return { x0: u - width / 2, x1: u + width / 2, y0: v - height / 2, y1: v + height / 2 };
-      };
-      const textsOf = (e: Drawn) => (e.graphic.textPlacements ?? []).filter((t) => near(new THREE.Vector3(...t.origin)))
-        .map((t) => textRect(t, e.graphic.text[t.textIndex ?? 0]));
-      const own = textsOf(d);
-      const pts = [...own.flatMap((r) => [[r.x0, r.y0], [r.x1, r.y1]]), ...(g.textPlacements ?? []).flatMap((t) => (t.cellBox
-        ? [[t.cellBox[0][0], t.cellBox[0][1]], [t.cellBox[1][0], t.cellBox[1][1]]].map(([u, v]) => local(new THREE.Vector3(...t.origin)
-          .addScaledVector(new THREE.Vector3(...t.xAxis).normalize(), u!).addScaledVector(y, v!))) : []))];
-      const frame = g.polylines.filter((_, k) => roles?.[k] === 'frame').flat().map((q) => local(new THREE.Vector3(...q)));
-      const all2 = [...pts, ...frame];
-      const body = all2.length
-        ? { x0: Math.min(...all2.map((p) => p[0]!)), x1: Math.max(...all2.map((p) => p[0]!)), y0: Math.min(...all2.map((p) => p[1]!)), y1: Math.max(...all2.map((p) => p[1]!)) }
-        : (() => { const [a1, a2] = [local(d.extent.min), local(d.extent.max)]; return { x0: Math.min(a1[0], a2[0]), x1: Math.max(a1[0], a2[0]), y0: Math.min(a1[1], a2[1]), y1: Math.max(a1[1], a2[1]) }; })();
-      const pad = 0.35 * text;
-      const inBody = (p: [number, number]) => p[0] >= body.x0 - pad && p[0] <= body.x1 + pad && p[1] >= body.y0 - pad && p[1] <= body.y1 + pad;
-      // Every line within reach of this plane that the balloon must keep off: the callout's own frame
-      // (inside its body) excepted.
-      const lines: [number, number, number, number][] = [];
-      for (const e of all) {
-        for (let k = 0; k + 1 < e.segments.length; k += 2) {
-          const [p, q] = [e.segments[k]!, e.segments[k + 1]!];
-          if (!near(p) || !near(q)) continue;
-          const [lp, lq] = [local(p), local(q)];
-          if (e === d && inBody(lp) && inBody(lq)) continue;
-          lines.push([lp[0], lp[1], lq[0], lq[1]]);
-        }
+    // The callout is not moved. The balloon stands beside its text and frame on the side away
+    // from its leader, and slides along that edge, then tries the other sides, until it clears
+    // every dimension, extension and leader line, every text and every balloon placed.
+    const near = (q: THREE.Vector3) => Math.abs(q.clone().sub(o).dot(n)) < text * 1.5;
+    const em = 0.86 * text;
+    const textRect = (t: TextPlacement, str: string | undefined) => {
+      const origin = local(new THREE.Vector3(...t.origin));
+      const tx = new THREE.Vector3(...t.xAxis).normalize();
+      const flip = tx.dot(x) < 0 ? -1 : 1;
+      const cell = t.cellBox ? { w: t.cellBox[1][0] - t.cellBox[0][0], h: t.cellBox[1][1] - t.cellBox[0][1] } : null;
+      const width = Math.max(cell?.w ?? 0, (str?.length ?? 1) * em * ((t.height ?? text) / text));
+      const height = Math.max(cell?.h ?? 0, (t.height ?? text) * 1.4);
+      const al = (t.alignment ?? '').toLowerCase();
+      const shiftX = al.includes('left') ? width / 2 : al.includes('right') ? -width / 2 : 0;
+      const shiftY = al.includes('top') ? -height / 2 : al.includes('bottom') ? height / 2 : 0;
+      const [u, v] = [origin[0] + flip * shiftX, origin[1] + shiftY];
+      return { x0: u - width / 2, x1: u + width / 2, y0: v - height / 2, y1: v + height / 2 };
+    };
+    const textsOf = (e: Drawn) => (e.graphic.textPlacements ?? []).filter((t) => near(new THREE.Vector3(...t.origin)))
+      .map((t) => textRect(t, e.graphic.text[t.textIndex ?? 0]));
+    const own = textsOf(d);
+    const pts = [...own.flatMap((r) => [[r.x0, r.y0], [r.x1, r.y1]]), ...(g.textPlacements ?? []).flatMap((t) => (t.cellBox
+      ? [[t.cellBox[0][0], t.cellBox[0][1]], [t.cellBox[1][0], t.cellBox[1][1]]].map(([u, v]) => local(new THREE.Vector3(...t.origin)
+        .addScaledVector(new THREE.Vector3(...t.xAxis).normalize(), u!).addScaledVector(y, v!))) : []))];
+    const frame = g.polylines.filter((_, k) => roles?.[k] === 'frame').flat().map((q) => local(new THREE.Vector3(...q)));
+    const all2 = [...pts, ...frame];
+    const body = all2.length
+      ? { x0: Math.min(...all2.map((p) => p[0]!)), x1: Math.max(...all2.map((p) => p[0]!)), y0: Math.min(...all2.map((p) => p[1]!)), y1: Math.max(...all2.map((p) => p[1]!)) }
+      : (() => { const [a1, a2] = [local(d.extent.min), local(d.extent.max)]; return { x0: Math.min(a1[0], a2[0]), x1: Math.max(a1[0], a2[0]), y0: Math.min(a1[1], a2[1]), y1: Math.max(a1[1], a2[1]) }; })();
+    const pad = 0.35 * text;
+    const inBody = (p: [number, number]) => p[0] >= body.x0 - pad && p[0] <= body.x1 + pad && p[1] >= body.y0 - pad && p[1] <= body.y1 + pad;
+    // Every line within reach of this plane that the balloon must keep off: the callout's own frame
+    // (inside its body) excepted.
+    const lines: [number, number, number, number][] = [];
+    for (const e of all) {
+      for (let k = 0; k + 1 < e.segments.length; k += 2) {
+        const [p, q] = [e.segments[k]!, e.segments[k + 1]!];
+        if (!near(p) || !near(q)) continue;
+        const [lp, lq] = [local(p), local(q)];
+        if (e === d && inBody(lp) && inBody(lq)) continue;
+        lines.push([lp[0], lp[1], lq[0], lq[1]]);
       }
-      const texts = all.filter((e) => e !== d).flatMap(textsOf);
-      const leaders = g.polylines.filter((_, k) => roles?.[k] === 'leader').flat();
-      const lx = leaders.length ? local(new THREE.Vector3(...leaders[0]!))[0] : null;
-      const away = lx !== null && lx > (body.x0 + body.x1) / 2 ? -1 : 1;
-      const gap = 0.2 * text;
-      const hitsLine = (r: { x0: number; x1: number; y0: number; y1: number }, [ax, ay, bx, by]: [number, number, number, number]) => {
-        let t0 = 0;
-        let t1 = 1;
-        const [dx, dy] = [bx - ax, by - ay];
-        for (const [pp, qq] of [[-dx, ax - r.x0], [dx, r.x1 - ax], [-dy, ay - r.y0], [dy, r.y1 - ay]] as const) {
-          if (Math.abs(pp) < 1e-12) { if (qq < 0) return false; continue; }
-          const t = qq / pp;
-          if (pp < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
-        }
-        return true;
-      };
-      const overlap = (a2: { x0: number; x1: number; y0: number; y1: number }, b2: { x0: number; x1: number; y0: number; y1: number }) =>
-        a2.x0 < b2.x1 && a2.x1 > b2.x0 && a2.y0 < b2.y1 && a2.y1 > b2.y0;
-      const hits = (u: number, v: number) => {
-        const r = { x0: u - w / 2, x1: u + w / 2, y0: v - h, y1: v + h };
-        return lines.filter((l) => hitsLine(r, l)).length + texts.filter((t) => overlap(r, t)).length
-          + own.filter((t) => overlap(r, t)).length
-          + taken.filter((t) => t.intersectsBox(new THREE.Box3().setFromPoints([world(r.x0, r.y0), world(r.x1, r.y1)]))).length;
-      };
-      const mid = [(body.x0 + body.x1) / 2, (body.y0 + body.y1) / 2] as const;
-      const step = 1.2 * h;
-      const tries: [number, number][] = [];
-      for (const sideSign of [away, -away]) {
-        const u = sideSign > 0 ? body.x1 + gap + w / 2 : body.x0 - gap - w / 2;
-        for (let k = 0; k <= 8; k++) for (const sign of k ? [1, -1] : [1]) tries.push([u, mid[1] + sign * k * step]);
-      }
-      for (const sign of [1, -1]) {
-        const v = sign > 0 ? body.y1 + gap + h : body.y0 - gap - h;
-        for (let k = 0; k <= 8; k++) for (const s2 of k ? [1, -1] : [1]) tries.push([mid[0] + s2 * k * step, v]);
-      }
-      let best = tries[0]!;
-      let fewest = Infinity;
-      for (const t of tries) {
-        const count = hits(t[0], t[1]);
-        if (count < fewest) { fewest = count; best = t; }
-        if (!count) break;
-      }
-      [cx, cy] = best;
     }
+    const texts = all.filter((e) => e !== d).flatMap(textsOf);
+    const leaders = g.polylines.filter((_, k) => roles?.[k] === 'leader').flat();
+    const lx = leaders.length ? local(new THREE.Vector3(...leaders[0]!))[0] : null;
+    const away = lx !== null && lx > (body.x0 + body.x1) / 2 ? -1 : 1;
+    const gap = 0.2 * text;
+    const hitsLine = (r: { x0: number; x1: number; y0: number; y1: number }, [ax, ay, bx, by]: [number, number, number, number]) => {
+      let t0 = 0;
+      let t1 = 1;
+      const [dx, dy] = [bx - ax, by - ay];
+      for (const [pp, qq] of [[-dx, ax - r.x0], [dx, r.x1 - ax], [-dy, ay - r.y0], [dy, r.y1 - ay]] as const) {
+        if (Math.abs(pp) < 1e-12) { if (qq < 0) return false; continue; }
+        const t = qq / pp;
+        if (pp < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+      }
+      return true;
+    };
+    const overlap = (a2: { x0: number; x1: number; y0: number; y1: number }, b2: { x0: number; x1: number; y0: number; y1: number }) =>
+      a2.x0 < b2.x1 && a2.x1 > b2.x0 && a2.y0 < b2.y1 && a2.y1 > b2.y0;
+    const hits = (u: number, v: number) => {
+      const r = { x0: u - w / 2, x1: u + w / 2, y0: v - h, y1: v + h };
+      return lines.filter((l) => hitsLine(r, l)).length + texts.filter((t) => overlap(r, t)).length
+        + own.filter((t) => overlap(r, t)).length
+        + taken.filter((t) => t.intersectsBox(new THREE.Box3().setFromPoints([world(r.x0, r.y0), world(r.x1, r.y1)]))).length;
+    };
+    const bodyMid = [(body.x0 + body.x1) / 2, (body.y0 + body.y1) / 2] as const;
+    const step = 1.2 * h;
+    const tries: [number, number][] = [];
+    for (const sideSign of [away, -away]) {
+      const u = sideSign > 0 ? body.x1 + gap + w / 2 : body.x0 - gap - w / 2;
+      for (let k = 0; k <= 8; k++) for (const sign of k ? [1, -1] : [1]) tries.push([u, bodyMid[1] + sign * k * step]);
+    }
+    for (const sign of [1, -1]) {
+      const v = sign > 0 ? body.y1 + gap + h : body.y0 - gap - h;
+      for (let k = 0; k <= 8; k++) for (const s2 of k ? [1, -1] : [1]) tries.push([bodyMid[0] + s2 * k * step, v]);
+    }
+    let best = tries[0]!;
+    let fewest = Infinity;
+    for (const t of tries) {
+      const count = hits(t[0], t[1]);
+      if (count < fewest) { fewest = count; best = t; }
+      if (!count) break;
+    }
+    const [cx, cy] = best;
     taken.push(new THREE.Box3().setFromPoints([world(cx - w / 2, cy - h), world(cx + w / 2, cy + h)]));
     // The outline: a stadium of straight sides and half-circle ends.
     const ring: THREE.Vector3[] = [];
