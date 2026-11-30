@@ -6,6 +6,30 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **The 3D view draws the engine's presentation; Specify no longer lays callouts out itself** (#335).
+  `drafting-layout.ts` (about 1,650 lines that re-placed every Specify callout, scored in one fixed
+  isometric camera) is gone: the view shows haecceity's planes, leaders and dimension ends as the
+  scene states them, and after Save the file's own graphics. The file-origin helpers it held
+  (`findStepOrigin`, `findStatedOrigin`, `resolveStatedOrigin`) moved to `ui/src/specify/origin.ts`.
+  `DrawnGraphic.balloonSlot`, `BalloonSlot`, `BALLOON_SLOT_W/H` and `DrawnPmi.draftingNormalized` are
+  deprecated (never set, ignored); `drawnScene`'s signature is unchanged; SpecifyReview's
+  `sceneSemantic` prop is ignored. The Best view is the view's own search (no reference camera).
+  Placement faults that remain are haecceity's (quiddity#403). Known: the live scene places some
+  callouts where Save then writes them elsewhere (the bent bracket's datum C by 74 mm); the
+  before/after-Save identity tests are kept as `todo` until the engine places them alike.
+- **Edge-on callouts are never drawn.** A graphic whose plane is turned more than 80° from square
+  to the view (|normal · view| < 0.17: its text a dash or a line) is hidden whatever "Hide callouts
+  facing away" says.
+- **View tabs group planes by the way they face only.** haecceity's differing x axes no longer
+  split one direction into tabs ("Front 1", "Front 2"); the tab stands up as most of its text reads,
+  and counts callouts (a size and its frame on one feature are one), not graphics.
+- **No "N×" in a patterned item's drawn text.** The scene put the count before the first text of
+  every graphic of a patterned item, so a position frame's first cell read "4× ⌖"; the drawn text
+  is now haecceity's, as Save writes it (the saved file's frame and size callout carry no count
+  either; the graphic's name still does).
+- **A balloon on a file's callout is never smaller than a fiftieth of the part's diagonal** (a
+  written datum symbol's balloon was a dot).
+
 - **A datum feature of size keeps its size at Save** (#339). A general size on a datum's own
   faces (a shaft or turned step that is datum A or B) was left out of the file and reported only
   in `not_written` ("the faces establish a datum and the writer cannot mark a datum feature of

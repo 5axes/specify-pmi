@@ -2,7 +2,7 @@ import { readCarried } from './carried';
 import { followedAnswers } from './followed';
 import { withCharacteristicNumbers, type NumberScene } from './characteristic-numbers';
 import type { IntentReview, PartOrigin } from '../types/pmi';
-import { findStepOrigin } from '../specify/drafting-layout';
+import { findStepOrigin } from '../specify/origin';
 import { inspectionFromStep } from '../specify/saved-inspection';
 
 interface IntentModule {

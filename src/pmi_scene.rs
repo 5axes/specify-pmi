@@ -196,6 +196,8 @@ impl Scene {
                 }
                 graphics.planes.retain(|plane| !planes.contains(&plane.id));
             }
+            // A patterned item's name says its count; its drawn text is haecceity's, as Save
+            // writes it (#335: a count put in the text landed in a position frame's first cell).
             for (id, count) in counts {
                 if !comparison
                     && count > 1
@@ -203,9 +205,6 @@ impl Scene {
                 {
                     for item in items {
                         item.name = format!("{count}× {}", item.name);
-                        if let Some(first) = item.text.first_mut() {
-                            *first = format!("{count}× {first}");
-                        }
                     }
                 }
             }

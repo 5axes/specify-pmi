@@ -266,7 +266,7 @@ the general dimensions: `statedRows(table, bare, analysis, { generalDimensions: 
 `forEngine(answers, stated, { keep: ids })` keeps the listed ids that it would strip as stated rows.
 
 With `scene: true` the hook also builds the 3D view's PMI, as the local app does (`host/scene.ts`, one copy:
-`sceneStateFor` → the engine's exact `pmiScene` → `reviewDrawnFromScene` → `normalizeDraftingPmi`): it returns `drawn`
+`sceneStateFor` → the engine's exact `pmiScene` → `reviewDrawnFromScene`, drawn as the engine places it, as Save writes it): it returns `drawn`
 and `sceneSemantic` (SpecifyReview's props of those names, also in `reviewProps`), rebuilt when the answers or the held
 edits change (the last one stays while the next is built; `null` until the review is made). The scene shows the host's
 answers and held edits, Specify's defaults for the questions left open as "Suggested by Specify" (numbered by nothing:
