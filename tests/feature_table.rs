@@ -1777,3 +1777,68 @@ fn defaults_for_b_and_c_follow_a_datum_the_person_gave() {
         assert_eq!(r["faces"], json!(f), "datum.{x}: {r}");
     }
 }
+
+/// A datum given on another datum's default face displaces it: the displaced letter is chosen
+/// again by the same rule (never left empty, which dropped datum A and every hole position),
+/// and C given alone still has B defaulted.
+#[test]
+fn a_datum_given_on_another_datums_default_face_reselects_it() {
+    let part = plate();
+    let analysis = api::analyse(&part).unwrap();
+    let positions = |answers: &Map<String, Value>| {
+        api::apply(&analysis, answers, true)
+            .unwrap()
+            .requirements
+            .iter()
+            .filter(|r| r.get("kind") == Some(&json!("position")))
+            .count()
+    };
+    let base =
+        specify_pmi::rules::with_all_defaults(&analysis, &map(json!({"part.material": "6061-T6"})))
+            .unwrap();
+    let expected = positions(&base);
+    assert!(expected > 0, "the plate's holes are positioned: {base:?}");
+    for given in [
+        json!({"datum.B": [2]}),
+        json!({"datum.C": [2]}),
+        json!({"datum.C": [1]}),
+    ] {
+        let mut answers = map(given.clone());
+        answers.insert("part.material".into(), json!("6061-T6"));
+        let all = specify_pmi::rules::with_all_defaults(&analysis, &answers).unwrap();
+        let faces: Vec<Vec<i64>> = ["A", "B", "C"]
+            .iter()
+            .map(|x| {
+                all[&format!("datum.{x}")]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{given}: datum.{x}: {all:?}"))
+                    .iter()
+                    .map(|v| v.as_i64().unwrap())
+                    .collect()
+            })
+            .collect();
+        for (x, f) in ["A", "B", "C"].iter().zip(&faces) {
+            assert!(!f.is_empty(), "{given}: datum.{x} defaulted: {all:?}");
+        }
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            assert!(
+                faces[i].iter().all(|f| !faces[j].contains(f)),
+                "{given}: one datum per face: {all:?}"
+            );
+        }
+        assert_eq!(
+            positions(&all),
+            expected,
+            "{given}: hole positions kept: {all:?}"
+        );
+        let bytes = write(&part, &all, true);
+        let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
+        for x in ["A", "B", "C"] {
+            assert_eq!(
+                row(&t, &format!("datum.{x}"))["state"],
+                "stated",
+                "{given}: {x}"
+            );
+        }
+    }
+}
