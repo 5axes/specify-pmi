@@ -40,7 +40,7 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
             })
             .collect::<Vec<_>>()
     };
-    let lands: Vec<_> = p
+    let mut lands: Vec<_> = p
         .dimensions
         .iter()
         .filter_map(|d| {
@@ -56,7 +56,9 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
                 .then(|| faces(feature))
         })
         .collect();
-    // In the plan's order (quiddity's).
+    // The order is the plan's (quiddity 939f4ad6 plans the lands in face order); the three
+    // lands are what is checked.
+    lands.sort();
     assert_eq!(lands, [vec![0], vec![4], vec![8]]);
     let a = p
         .datums
@@ -71,7 +73,7 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
 }
 
 #[test]
-fn lm10uu_semantics_match_the_v042_workaround_build_except_straight_depth() {
+fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
     let (loaded, intent, answers) = lm10uu();
     let (bytes, _) = write_bytes(&loaded, &intent, Some(&answers)).unwrap();
     let back = crate::part::load_bytes("lm10uu.step", bytes).unwrap();
@@ -121,27 +123,60 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_straight_depth() {
         "../../tests/fixtures/freecad/lm10uu-v042-semantics.json"
     ))
     .unwrap();
-    // Keep the historical baseline intact. The sole intentional semantic change
-    // is the 1.4 mm recess depth: its actual entry/floor planes replace a curve
-    // length on three cylinders. Every other value and support still compares.
-    let depths: Vec<_> = expected["dimensions"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .filter(|d| d["kind"]["size"]["kind"] == "curve length")
-        .collect();
-    assert_eq!(depths.len(), 1);
-    for depth in depths {
-        assert_eq!(
-            depth["kind"]["size"]["feature"],
-            json!([{"face":10},{"face":14},{"face":18}])
-        );
-        assert_eq!(depth["nominal"]["quantity"]["length"]["value"], "1.4");
-        depth["kind"] = json!({"location": {
-            "from":[{"face":19}], "to":[{"face":17}], "kind":"linear distance",
-            "path":null, "directed":false, "angle":null
-        }});
-    }
+    // Keep the historical baseline intact; the intentional semantic changes are listed here.
+    // quiddity 939f4ad6 recognises the bearing bore's steps at both ends: the ⌀16.4 × 1.4
+    // recess at each end (counterbore on 18, far_steps.0 on 10) and the ⌀11.2 × 0.7 lip
+    // inside each (lips.0 on 16, far_lips.0 on 12). Each step's diameter is on its own
+    // cylinder (quiddity's `stage`), not on the whole hole, and each step's depth is from the
+    // end face it opens on (19, 9), not a length along the cylinders or a plane location
+    // from face 11; the overall length is from face 9.
+    let dimension = |kind: Json, value: &str| {
+        json!({"kind": kind, "modifiers": [], "principle": null, "qualifier": null,
+            "tolerance": "none", "nominal": {"decimal_places": null,
+            "quantity": {"length": {"unit": "millimetre", "value": value}}}})
+    };
+    let location = |from: usize, to: usize, value: &str| {
+        dimension(
+            json!({"location": {"from": [{"face": from}], "to": [{"face": to}],
+                "kind": "linear distance", "path": null, "directed": false, "angle": null}}),
+            value,
+        )
+    };
+    let diameter = |faces: &[usize], value: &str| {
+        let faces: Vec<_> = faces.iter().map(|f| json!({"face": f})).collect();
+        dimension(
+            json!({"size": {"feature": faces, "kind": "diameter", "path": null, "angle": null}}),
+            value,
+        )
+    };
+    let dimensions = expected["dimensions"].as_array_mut().unwrap();
+    let before = dimensions.len();
+    dimensions.retain(|d| {
+        let size = &d["kind"]["size"];
+        let whole = json!([{"face": 10}, {"face": 14}, {"face": 18}]);
+        let from_11 = d["kind"]["location"]["from"] == json!([{"face": 11}])
+            && [9, 13, 15, 17, 19]
+                .iter()
+                .any(|&f| d["kind"]["location"]["to"] == json!([{"face": f}]));
+        let on_hole = size["feature"] == whole
+            && (size["kind"] == "curve length"
+                || d["nominal"]["quantity"]["length"]["value"] == "16.4");
+        !from_11 && !on_hole
+    });
+    assert_eq!(before - dimensions.len(), 7, "the baseline rows replaced");
+    dimensions.extend([
+        location(19, 17, "1.4"),
+        location(19, 15, "0.7"),
+        location(9, 11, "1.4"),
+        location(9, 13, "0.7"),
+        location(9, 19, "29."),
+        diameter(&[18], "16.4"),
+        diameter(&[10], "16.4"),
+        diameter(&[16], "11.2"),
+        diameter(&[12], "11.2"),
+    ]);
+    // Two more diameters than the baseline (21 characteristics).
+    expected["characteristic_count"] = json!(23);
     expected["dimensions"]
         .as_array_mut()
         .unwrap()

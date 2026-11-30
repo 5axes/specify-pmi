@@ -2808,6 +2808,44 @@ fn hole_carriers<'a>(
     }
 }
 
+/// A step's diameter (a counterbore's, a spotface's, a far step's or a lip's) is carried on
+/// that step's own cylinder, which quiddity publishes as its size's `stage`, not on the whole
+/// hole. The bore's diameter stays on the hole's carriers.
+fn step_stages<'a>(
+    planned: &mut crate::dimensioning::Planned,
+    input: impl FnOnce() -> Option<&'a quiddity::dimensioning::Input>,
+) {
+    let quiddity::dimensioning::Kind::Size {
+        role,
+        kind: quiddity::dimensioning::SizeKind::Diameter,
+        ..
+    } = &planned.required.kind
+    else {
+        return;
+    };
+    if role == "bore.diameter" {
+        return;
+    }
+    let Some(input) = input() else {
+        return;
+    };
+    for s in &mut planned.supports {
+        if !planned.required.covers.contains(&s.feature) {
+            continue;
+        }
+        if let Some(stage) = input
+            .holes
+            .iter()
+            .find(|h| h.support.feature == s.feature)
+            .and_then(|h| h.details.iter().find(|d| &d.role == role))
+            .map(|d| &d.stage)
+            .filter(|stage| !stage.is_empty())
+        {
+            s.faces = stage.clone();
+        }
+    }
+}
+
 fn planned_kind(
     planned: &crate::dimensioning::Planned,
     features: &mut Features<'_>,
@@ -3662,6 +3700,9 @@ fn part_pmi_observed(
                     }
                 }
             } else {
+                step_stages(&mut planned, || {
+                    depth_input.get_or_insert_with(threaded_input).as_ref().ok()
+                });
                 planned_kind(&planned, &mut f, &mut p.geometry, &point_unit)?
             };
             // Keep generated measurements at Specify's established six decimal places in mm;

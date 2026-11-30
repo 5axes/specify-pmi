@@ -27,6 +27,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   quotes now use the depth the plan states and the writer writes (from the surface the hole opens
   on, outside any entry chamfer), not the recognised record's depth below the chamfer: the spindle
   sample's ⌀4.2 hole is 10 deep, so an M5 thread of up to 7.6 mm is accepted (was refused above 6.8).
+- **A tapped blind hole under a counterbore, spotface or countersink is drilled from its floor.**
+  The thread's drill depth, full-thread limit and the plan's bore depth are quiddity's drilling
+  depth (the bore's length plus any entry chamfer, without the recess): CTC-04's counterbored ⌀12
+  holes are 20 deep from the counterbore floor, not 40 from the face. Specify now tells the planner
+  which holes its threads, or the file's thread callouts, own.
+- **Each step of a hole is dimensioned on its own cylinder.** A counterbore's, spotface's, far
+  step's or lip's diameter is written on that step's faces, not on the whole hole (LM10UU's ⌀16.4
+  recesses on faces 18 and 10, its ⌀11.2 lips on 16 and 12).
 
 - **Equal holes are asked about as one set whatever their length**, as the drawing's callout groups
   them: hole sets are quiddity's (`hole_sets`), so equal through holes of different lengths are
