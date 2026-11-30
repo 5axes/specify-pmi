@@ -143,14 +143,11 @@ fn datum_size_features(loaded: &LoadedPart) -> std::collections::BTreeSet<String
     let Ok(reading) = crate::existing::read(loaded) else {
         return Default::default();
     };
-    let pmi = reading.model();
-    let datums: std::collections::BTreeSet<Vec<usize>> = pmi
-        .datums
-        .iter()
-        .filter_map(|d| d.feature())
-        .map(|f| crate::existing::faces_of(pmi, &[f]))
-        .filter(|faces| !faces.is_empty())
-        .collect();
+    let datums: std::collections::BTreeSet<Vec<usize>> =
+        crate::existing::datum_faces(&loaded.part, reading.model())
+            .into_iter()
+            .filter(|faces| !faces.is_empty())
+            .collect();
     crate::features::recognise(loaded)
         .unwrap_or_default()
         .into_iter()

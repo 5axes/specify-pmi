@@ -34,8 +34,8 @@ use std::fmt;
 use haecceity::p21::{Attribute, Document, RawEntity};
 use haecceity::pmi::{
     self, Anchor, AngleUnit, DimTolerance, DimensionKind, Feature, FeatureId, Finding,
-    GeneralTolerance, LengthUnit, LocationKind, PartPmi, Quantity, SizeKind, TargetShape,
-    ToleranceKind, ToleranceTarget, Value as PmiValue,
+    GeneralTolerance, LengthUnit, LocationKind, PartPmi, Quantity, SizeKind, ToleranceKind,
+    ToleranceTarget, Value as PmiValue,
 };
 use haecceity::step;
 use serde::ser::{Serialize, SerializeMap, Serializer};
@@ -592,24 +592,15 @@ impl Reading {
         }
 
         let mut seen = Vec::new();
+        let datum_faces = datum_faces(&loaded.part, pmi);
         for (i, datum) in pmi.datums.iter().enumerate() {
             if selection.skips("datums", i) {
                 continue;
             }
-            // The datum feature's faces, and those of the features its targets are or lie on.
-            let mut features: Vec<FeatureId> = datum.feature().into_iter().collect();
-            for target in datum.targets() {
-                if let Some(t) = pmi.datum_targets.get(target.0) {
-                    if let TargetShape::Area(f) | TargetShape::Curve(f) = t.shape() {
-                        features.push(*f);
-                    }
-                    features.extend(t.on());
-                }
-            }
             let owned = provenance::marked(doc, &prov.datums[i], "datum");
             let key = (
                 datum.label().as_str().to_string(),
-                faces_of(pmi, &features),
+                datum_faces[i].clone(),
                 owned,
             );
             if !seen.contains(&key) {
@@ -924,8 +915,12 @@ pub(crate) fn items_of(
             faces,
         )));
     }
-    for (i, d) in pmi.datums.iter().enumerate() {
-        let faces = faces_of(pmi, &d.feature().into_iter().collect::<Vec<_>>());
+    for ((i, d), faces) in pmi
+        .datums
+        .iter()
+        .enumerate()
+        .zip(datum_faces(&loaded.part, pmi))
+    {
         out.push(Value::Object(item("datum", d.label().as_str(), faces)));
         refs.resize(out.len() - 1, None);
         refs.push(Some(PmiRef::Datum(i)));
@@ -1715,6 +1710,47 @@ fn default_finish(text: &str) -> Option<&str> {
     ]
     .iter()
     .find_map(|tail| text.strip_suffix(tail))
+}
+
+/// Each datum's faces, in `pmi.datums` order: its datum feature's, and the union of the faces
+/// its targets lie on as haecceity reports them ([`pmi::target_faces`]: stated, or measured; a
+/// target on an edge or on no face adds none). That union is what haecceity's add takes as the
+/// file's datum (NIST CTC-02's A on 411, C on 18, K on 635; CTC-05's C on 2, D on 9), so a plan
+/// that cites the datum puts it on exactly those faces. Targets measured on several faces
+/// (CTC-02's B on 4, 6, 13 and 19) set up a datum plane no face carries: until haecceity
+/// reports that plane the datum gets none of its targets' faces, so it is never cited on a
+/// part of them. Specify derives nothing.
+pub(crate) fn datum_faces(part: &haecceity::Part, pmi: &PartPmi) -> Vec<Vec<usize>> {
+    let n = pmi.datums.len();
+    let (mut targets, mut measured) = (vec![BTreeSet::new(); n], vec![BTreeSet::new(); n]);
+    for t in pmi::target_faces(part, pmi) {
+        let (Some(all), Some(m)) = (targets.get_mut(t.datum.0), measured.get_mut(t.datum.0)) else {
+            continue;
+        };
+        match t.faces {
+            pmi::TargetOn::Stated(on) => all.extend(on.iter().map(|f| f.0)),
+            pmi::TargetOn::Measured(on) => {
+                all.extend(on.iter().map(|f| f.0));
+                m.extend(on.iter().map(|f| f.0));
+            }
+            // On an edge or vertex, on no face, or with nothing to measure: no faces.
+            _ => {}
+        }
+    }
+    pmi.datums
+        .iter()
+        .zip(targets.into_iter().zip(measured))
+        .map(|(d, (targets, measured))| {
+            let mut faces: BTreeSet<usize> =
+                faces_of(pmi, &d.feature().into_iter().collect::<Vec<_>>())
+                    .into_iter()
+                    .collect();
+            if measured.len() <= 1 {
+                faces.extend(targets);
+            }
+            faces.into_iter().collect()
+        })
+        .collect()
 }
 
 /// The faces of `features`, following groups and derived features to what they are made of

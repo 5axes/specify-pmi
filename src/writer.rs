@@ -2144,9 +2144,18 @@ fn verify(
                             || k.starts_with("datum only in the second: ")
                     })
                     .collect();
+                // A planned datum whose letter the file sets up by targets resolves to the
+                // file's datum (haecceity's add, on the faces its targets lie on): nothing new.
+                let on_targets: Vec<String> = old
+                    .datums
+                    .iter()
+                    .filter(|d| !d.targets().is_empty())
+                    .map(|d| format!("datum only in the second: {} ", d.label().as_str()))
+                    .collect();
                 let mut expected: Vec<String> = keys(new)
                     .into_iter()
                     .filter(|k| !shared.contains(k))
+                    .filter(|k| !on_targets.iter().any(|t| k.starts_with(t.as_str())))
                     .collect();
                 for d in differences_as_stated(old, read) {
                     if !d.contains(" only in the second: ") {
