@@ -24,7 +24,7 @@ import { changedIds, createSession, sameAnswers, type AnswersSession, type Answe
 import { decisions, type Decision } from './diff-report';
 import { discardAnswers, getAnswers, getConfig, getDiff, getFile, isStepName, keepAlive, listen, openFile, type DiffBody, type EditFailure, type Saved, type EditList, type LocalConfig, type AnswerDraft } from './local';
 import type { WriteReport } from '../src/engine/save';
-import { EditsRefused, editsSaver, FileChanged, NotShown, Stale, waitingOf, type Saver, type WaitingAnswer } from './save';
+import { EditsRefused, editsSaver, FileChanged, NotShown, notWrittenOf, Stale, waitingOf, type NotWritten, type Saver, type WaitingAnswer } from './save';
 import { PendingEdits, rejectedNoneByPart } from '../src/specify/edits/pending';
 import { EditBar } from './EditBar';
 import { asEngineTakes, forEngine, forScreens, isDimensionQuestion, type StatedRows } from '../src/specify/edits/adapter';
@@ -183,6 +183,8 @@ function App() {
   const [saved, setSaved] = useState<SavedLine | null>(null);
   // What the last save left unwritten because it waits on another answer: the review shows each on its row.
   const [waiting, setWaiting] = useState<WaitingAnswer[]>([]);
+  // What the last Save did not write, and why (the report's not_written), shown in the panel until the next Save.
+  const [notWritten, setNotWritten] = useState<NotWritten[]>([]);
   const [dirty, setDirty] = useState(false);
   // Edits not saved yet, held here or in the session: read by the heartbeat.
   const unsavedRef = useRef(false);
@@ -641,6 +643,7 @@ function App() {
       // An answer that waits on another (a hole left to the general tolerance before the part states one)
       // was not written: the host kept it held, and the line says what it waits for.
       setWaiting(waitingOf(result.report, opened.part));
+      setNotWritten(notWrittenOf(result.report, opened.part));
       setSaved({ path: result.path, open: prompts(result.missing, opened.external.review, opened.review), byAgent: false });
       setSavedNote(`Saved ${inspectionName(result.path)} · ${plural(count, 'change')} written, all together.`);
       refreshConfig.current();
@@ -977,6 +980,7 @@ function App() {
             engine={opened.engine} session={shownSession} readOnly={!editing} drawn={activeDrawn} oneView={hostProps?.oneView}
             sceneSemantic={activeSemantic} partOrigin={partOrigin} slots={slots}
             waiting={waiting.filter((w) => w.part === opened.part)}
+            notWritten={notWritten.filter((n) => n.part === opened.part)}
             inspectionExports={false}
             externalAnswers={shownSession.answers} externalReview={opened.external.review} disabled={busy || syncing || stopped}
             focusRequest={focus} showFaces={lit}

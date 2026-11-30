@@ -6,6 +6,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **The panel shows what Save did not write, and why** (#344). The write report's `not_written`
+  lines were exposed to hosts as `lastReport` but never shown, so a refusal was silent in the app.
+  After Save each line is shown, in the report's own words, as "Not written: …" on the row it
+  belongs to (an `answer <id> (…)` line on that question's row; otherwise the feature it names,
+  else the feature on its faces); a line for the part or no row is listed above the rows. It stays
+  until the next Save. Hosts get the lines as `notWritten` in the review props and from
+  `notWrittenOf(report, part)`, and the row from `notWrittenRow`; `waiting` is unchanged.
 - **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
   `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
   location axis, only that both face orders write the same origins.

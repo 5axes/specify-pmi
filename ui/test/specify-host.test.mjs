@@ -424,6 +424,19 @@ test('an answer the save reports as waiting stays held after the save, and the p
   assert.deepEqual(host.reviewProps().waiting, [{ part: 0, id: 'part.notes', waits_for: ['part.general_tolerance'], message: 'waits' }]);
 });
 
+// #344: a refusal the writer reports reaches the panel: the props carry the report's not_written lines.
+test('what the save reports as not written is carried in the props as `notWritten`, in the report\'s words', async () => {
+  const line = 'answer part.material (\'Brass\'): the plan supplied no writable PMI on this feature; remains open';
+  const host = await hostOn(file('plate.step', plate), { saveVia: async (edits, f) => {
+    const written = await client.edit(f, { edits: { fill: { 'part.material': 'Brass' } } });
+    return { written: true, report: { ...written.report, not_written: [line] } };
+  } });
+  assert.deepEqual(host.reviewProps().notWritten, [], 'nothing before a save');
+  host.setPending(host.pendingEdits().with({ kind: 'fill', id: 'part.material', name: 'Material', value: 'Brass', text: 'Brass' }));
+  assert.equal((await host.save()).written, true);
+  assert.deepEqual(host.reviewProps().notWritten, [{ part: 0, message: line, question: 'part.material' }]);
+});
+
 // The editor's sequence: write with the part's choices, reopen the bytes, and compose a partial answer set with defaults accepted.
 test('composing a partial answer set over a file Specify wrote is no edit (the editor\'s sequence)', async () => {
   const bytes = readFileSync(new URL('../../tests/fixtures/spindle-sample.step', import.meta.url));

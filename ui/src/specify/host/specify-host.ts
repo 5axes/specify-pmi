@@ -4,7 +4,7 @@
 // them into one edit list, sends it, rebases what was held on what was written, and reads the saved file again.
 // No React here: a host that is not React can subscribe to it directly.
 import type { WorkerClient } from '../../engine/rpc.ts';
-import { waitingOf, type WaitingAnswer } from './waiting.ts';
+import { notWrittenOf, waitingOf, type NotWritten, type WaitingAnswer } from './waiting.ts';
 import type { Edited, EditOutcome, EditRefused, EngineFile, WriteReport } from '../../engine/save.ts';
 import type { IntentReview, PmiAnswers, PmiMesh, PmiQuestion } from '../../types/pmi.ts';
 import type { DrawnPmi } from '../drawn.ts';
@@ -105,6 +105,8 @@ export type ReviewPropsFromHost = EditingProps & {
   lengthUnit: 'in' | 'mm';
   /** The last save's waiting entries for the part shown (SpecifyReview's ``waiting``). */
   waiting: WaitingAnswer[];
+  /** The last save's ``not_written`` lines for the part shown (SpecifyReview's ``notWritten``). */
+  notWritten: NotWritten[];
   /** With the hook's ``scene``: the 3D view's PMI and its semantic labels (SpecifyReview's ``drawn`` and ``sceneSemantic``). */
   drawn?: DrawnPmi | null;
   sceneSemantic?: ReadonlyMap<string, SceneSemanticLabel>;
@@ -355,6 +357,8 @@ export class SpecifyHost {
       lengthUnit: read.units,
       // What the last save left unwritten because it waits on another answer.
       waiting: waitingOf(this.state.lastReport, part).filter((w) => w.part === part),
+      // What the last save did not write, and why.
+      notWritten: notWrittenOf(this.state.lastReport, part).filter((n) => n.part === part),
     };
   }
 
