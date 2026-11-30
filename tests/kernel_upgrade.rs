@@ -596,20 +596,24 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
             // now defaults to a thread rather than an H11 size; positions precede
             // the two internal threads. Stored-frame view/position order can change under rotation. Pin both
             // allocations explicitly; every other PMI field still compares below.
+            // quiddity rc.3/stage23 plans nine General lengths ahead of them, not six: the
+            // curved ends' tangent-point rows (#314: 0.1 to 12, 0.1 to 4, 2.6 to 0.1) and the
+            // chain from 2.6 (2.6 to 8 for the old 8 to 10; 4 to 12 is now from the end).
             let numbers: Vec<_> = readbacks[0]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|r| r["number"].clone())
                 .collect();
-            assert_eq!(json!(numbers), json!([9, 10, 1, 2, 11, 12]));
+            assert_eq!(json!(numbers), json!([12, 13, 1, 2, 14, 15]));
             // Rotated Z coordinates separate the end-on holes and side flat that
-            // coincide in the original right view. Datums A/B remain first.
+            // coincide in the original right view. Datums A/B remain first. With nine
+            // General rows the moved pose now takes the same numbers 12..15, in another order.
             for (row, number) in expected_readback
                 .as_array_mut()
                 .unwrap()
                 .iter_mut()
-                .zip([9, 12, 1, 2, 10, 13])
+                .zip([12, 14, 1, 2, 13, 15])
             {
                 row["number"] = json!(number);
             }
@@ -634,8 +638,10 @@ fn named_parts_keep_questions_defaults_locations_and_written_pmi_under_rigid_mot
                     .count();
                 assert_eq!(depth, 1, "{name}: 3.52 mm bore depth");
             }
-            // Its added allocation advances the same four pose-dependent numbers.
-            for (index, before, after) in [(3, 19, 20), (5, 20, 21), (8, 18, 19), (10, 21, 22)] {
+            // Four numbers are pose-dependent: one allocation falls before the four rows of
+            // the 6.8.12 hole in the original pose and after them in the moved one (stage23's
+            // plan; before, it was the four rows of hole 7, one later in the moved pose).
+            for (index, before, after) in [(2, 25, 24), (4, 26, 25), (7, 24, 23), (9, 27, 26)] {
                 assert_eq!(expected_readback[index]["number"], before);
                 expected_readback[index]["number"] = json!(after);
             }
