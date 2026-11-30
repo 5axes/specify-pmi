@@ -1781,6 +1781,43 @@ fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
     );
 }
 
+#[test]
+fn a_fitted_holes_position_has_its_stated_row_when_its_answers_are_not_stored() {
+    // ⌀8 fits no clearance or tap size, so the plan takes hole 9 for a general-purpose hole,
+    // which is asked no position. The file's ⌀8 H7 says it is fitted: its ⌖ ⌀0.05 states the
+    // position row rather than landing in the file's other PMI (the draftwright editor's
+    // legacy fixture, the same plate written by an older Specify with no answers stored).
+    let answers = map(json!({
+        "part.material": "6082-T6",
+        "hole.function:holes:9": "fit:H7",
+        "hole.position:holes:9": "0.05",
+    }));
+    let specify = write(&plate(), &answers, false);
+    for (who, bytes) in [
+        ("specify", specify.clone()),
+        ("another tool", as_another_tool(&specify)),
+    ] {
+        let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
+        let position = row(&t, "hole.position:holes:9");
+        assert_eq!(position["state"], "stated", "{who}: {t}");
+        assert!(
+            position["value"]
+                .as_str()
+                .unwrap()
+                .contains("⌖ ⌀0.05 A B C"),
+            "{who}: {t}"
+        );
+        assert_eq!(row(&t, "hole.function:holes:9")["state"], "stated", "{who}");
+        for id in [
+            "hole.position:holes:12",
+            "hole.position:hole_patterns.grid:6.7.8.10.11.13",
+        ] {
+            assert_eq!(row(&t, id)["state"], "stated", "{who}: {id}: {t}");
+        }
+        assert!(t["file_pmi"].as_array().unwrap().is_empty(), "{who}: {t}");
+    }
+}
+
 /// Lengths as (decimal text, unit name).
 type Lengths = Vec<(String, String)>;
 
