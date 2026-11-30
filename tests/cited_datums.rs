@@ -18,10 +18,10 @@ fn thumbwheel() -> (specify_pmi::part::LoadedPart, Value) {
     (loaded, a)
 }
 
-fn string_post() -> Value {
-    common::case("corpus/gramel/string_post")
-        .artifact("analysis")
-        .unwrap()
+/// string_post from the corpus, analysed now; None without the corpus.
+fn string_post() -> Option<Value> {
+    let root = common::corpus_dir()?;
+    Some(api::analyse_file(&root.join("gramel/string_post.step"), None).unwrap())
 }
 
 fn answers(value: Value) -> Map<String, Value> {
@@ -46,7 +46,7 @@ fn unused_b(a: &Value, given: &Map<String, Value>) -> bool {
         p["message"]
             .as_str()
             .unwrap()
-            .starts_with("Datum B is not used")
+            .starts_with("No geometric tolerance refers to datum B")
     })
 }
 
@@ -174,7 +174,9 @@ fn a_tolerance_citing_the_shoulder_brings_it_back_whenever_it_is_given() {
 
 #[test]
 fn an_off_axis_position_proposes_the_shoulder_and_answering_one_late_brings_it() {
-    let a = string_post();
+    let Some(a) = string_post() else {
+        return;
+    };
     // holes:5 is off the axis: its position is from A|B, so B is proposed.
     let qs = questions(&a, &Map::new()).unwrap();
     assert_eq!(q(&qs, "datum.B").default, Some(json!([8])));
@@ -228,4 +230,35 @@ fn plus_minus_turned_parts_keep_the_shoulder_as_their_origin() {
     given.insert("part.locating".into(), json!("± dimensions"));
     given.remove("hole.position:holes:14.15");
     assert_eq!(b_default(&a, &given), json!([0]));
+}
+
+// The file's table offers what the questions do: an uncited B is suggested empty there too, so
+// accepting every suggestion writes the lengths it offers (each planned without B).
+#[test]
+fn the_table_suggests_no_uncited_shoulder_and_its_suggestions_all_write() {
+    let (loaded, a) = thumbwheel();
+    let rows = a["table"]["rows"].as_array().unwrap();
+    let b = rows.iter().find(|r| r["id"] == "datum.B").unwrap();
+    assert_eq!(b["suggestion"], json!([]), "{b}");
+    let offered: Vec<Value> = rows
+        .iter()
+        .filter(|r| r["state"] == "gap" && !r["suggestion"].is_null())
+        .map(|r| r["id"].clone())
+        .collect();
+    let lengths: Vec<&Value> = offered
+        .iter()
+        .filter(|id| id.as_str().unwrap().starts_with("length:"))
+        .collect();
+    assert_eq!(lengths.len(), 5, "{offered:?}");
+    let written = common::apply_edits(
+        &loaded,
+        json!({"fill": {"part.material": "Steel"}, "accept_suggestions": offered}),
+    );
+    let back =
+        api::analyse(&specify_pmi::part::load_bytes("t.step", written.bytes).unwrap()).unwrap();
+    let rows = back["table"]["rows"].as_array().unwrap();
+    for id in lengths {
+        let row = rows.iter().find(|r| &r["id"] == id).unwrap();
+        assert_eq!(row["state"], "stated", "{row}");
+    }
 }

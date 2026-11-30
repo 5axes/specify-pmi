@@ -65,12 +65,12 @@ fn check(a: &Value, axis: &[i64], shoulder: &[i64], hole: Option<&str>, cited: b
         } else {
             assert_eq!(q(&qs, "datum.B").default, Some(json!([])));
             assert!(q(&qs, "datum.B").basis.contains("No tolerance refers"));
-            assert!(
-                !problems(a, &Map::new())
+            assert!(!problems(a, &Map::new()).unwrap().iter().any(|p| {
+                p["message"]
+                    .as_str()
                     .unwrap()
-                    .iter()
-                    .any(|p| p["message"].as_str().unwrap().contains("is not used"))
-            );
+                    .contains("No geometric tolerance refers")
+            }));
         }
         assert!(!qs.iter().any(|q| q.id == "datum.A.flatness"));
         let intent = accepted_preview(a, &Map::new());

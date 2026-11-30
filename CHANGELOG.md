@@ -20,7 +20,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   still proposed, as the face lengths are measured from. Without B the thumbwheel's lengths are
   planned from its end face. With no datum on an axis, quiddity's planner (TEMPORARILY pinned to
   its origin-flat-end head, 0e770e59) measures from the flat end of the axis, so a part whose
-  min end is curved (cgb203) keeps its lengths without B.
+  min end is curved (cgb203) keeps its lengths without B. Re-based, none lost: GRM-05's lengths
+  run from its end face 3 (14, 19, 32) instead of the shoulder 2 (14, 5) and 3 (32); the pin's
+  plane 2 is 12 from end face 6, not 20 from the shoulder 1; LM10UU's four groove lengths are
+  from end face 9, not 11; face_grooves' plane 8 is 6.75 from the ends 0, 4, not 6.5 from 2.
+  GRM-02, the thumbwheel, threaded_connector_109 and the assembly's pin lose only datum B (and
+  its number). Datum B suggested empty with a datum.B answer of `[]` now agrees with the plan
+  (the file's table suggested the shoulder while the lengths were planned without it).
 
 - **A turned diameter answered with a fit, a thread or a knurl is stated once** (#340). GRM-03's
   ⌀4 answered h6 was written as "⌀4 h6" and a plain General "⌀4" (ISO 2768-m), and its M3 thread

@@ -191,10 +191,7 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
         if by_position && !d.get("existing").is_some_and(truthy) && !used.contains(&letter(d)) {
             out.push(problem(
                 "info",
-                format!(
-                    "Datum {} is not used: no tolerance is measured from it.",
-                    letter(d)
-                ),
+                format!("No geometric tolerance refers to datum {}.", letter(d)),
                 d.get("faces").cloned().unwrap_or(Value::Null),
                 &format!("datum.{}", letter(d)),
             ));

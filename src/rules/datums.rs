@@ -539,14 +539,17 @@ fn respecting_given(
 /// the shoulder is a dimension origin, not a datum reference: neither needs B. `qs` are the
 /// questions asked with B proposed, so the answers decide it each time: an answer that comes
 /// to cite B brings B back. Only a planar default B, in position mode, with no datum B given
-/// and none in the file; in ± mode the datums are where the part is measured from.
+/// (an empty one is none) and none in the file; in ± mode the datums are where the part is
+/// measured from.
 pub(crate) fn shoulder_uncited(
     ctx: &Ctx<'_>,
     answers: &Map<String, Value>,
     qs: &[Question],
 ) -> Result<bool> {
+    // A B given empty (removed, or a settled default) is no B: its suggestion still follows
+    // the rule, so the default shown agrees with the plan.
     if !ctx.in_file.is_empty()
-        || answers.contains_key("datum.B")
+        || answers.get("datum.B").is_some_and(py::truthy)
         || answers.get("datum.C").is_some_and(py::truthy)
         || py::is_str(
             super::answer(answers, qs, "part.locating"),
