@@ -6,6 +6,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **An analysis from before the dimensioning planner is refused whatever the general tolerance**, with
+  "the analysis predates the dimensioning planner and has no general dimensions: analyse the part
+  again (specify-pmi analyse STEP)". Before, it was refused only when a general tolerance applied;
+  without one it was accepted but proposed no default datums and refused called-out distances with
+  the wrong reason ("measure a distance from flat faces").
 - **Accept all saves a part whose dimensions are not planned.** Where a face cannot be measured
   the part has no planner frame, and a hole left "general" writes nothing, so Save refused the
   whole list. Such a hole is no longer offered "general": its purpose stays an open gap, with the

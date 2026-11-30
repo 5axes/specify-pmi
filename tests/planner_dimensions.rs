@@ -399,7 +399,7 @@ fn without_planner(mut i: rules::Intent) -> rules::Intent {
 }
 
 /// Paul's rule: an analysis from before the planner is read again, never trusted. Without the
-/// STEP at hand, applying it once dimensions apply is refused, saying to analyse again.
+/// STEP at hand, applying it is refused, saying to analyse again, whatever the tolerance.
 #[test]
 fn an_analysis_from_before_the_planner_is_refused_and_read_again() {
     let p = plate();
@@ -412,8 +412,13 @@ fn an_analysis_from_before_the_planner_is_refused_and_read_again() {
         refused.to_string().contains(rules::STALE_ANALYSIS),
         "{refused}"
     );
-    // Without a general tolerance there are no dimensions to plan: nothing to refuse.
-    assert!(api::preview(&old, &serde_json::Map::new()).is_ok());
+    // Without a general tolerance too: its datums and called-out distances need the planes it
+    // lacks, so it is refused rather than degraded silently.
+    let refused = api::preview(&old, &serde_json::Map::new()).unwrap_err();
+    assert!(
+        refused.to_string().contains(rules::STALE_ANALYSIS),
+        "{refused}"
+    );
     // Read again, the part's plan is there.
     let all = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
     assert!(!required(&api::preview(&a, &all).unwrap()).is_empty());

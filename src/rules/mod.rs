@@ -1911,8 +1911,9 @@ fn raw_intent(
         .transpose()?
         .or(stated_tolerance);
     // The general dimensions are quiddity's plan, made at analysis from the part itself. An
-    // analysis from before the planner has none to give: it is read again, never trusted.
-    if tolerance.is_some() && ctx.analysis.get("dimensioning").is_none() {
+    // analysis from before the planner has none to give (nor the faces' planes its datums and
+    // called-out distances need): it is read again, never trusted, whatever the tolerance.
+    if ctx.analysis.get("dimensioning").is_none() {
         return invalid(STALE_ANALYSIS);
     }
     if let Some(metadata) = ctx.analysis.get("dimensioning")
@@ -1993,7 +1994,7 @@ fn raw_intent(
     Ok(intent)
 }
 
-/// Why an analysis from before the dimensioning planner is refused once dimensions apply.
+/// Why an analysis from before the dimensioning planner is refused.
 pub const STALE_ANALYSIS: &str = "the analysis predates the dimensioning planner and has no \
      general dimensions: analyse the part again (specify-pmi analyse STEP)";
 
@@ -2297,7 +2298,10 @@ mod intent_mode_tests {
 
     #[test]
     fn only_preview_may_skip_a_control_without_its_frame() {
-        let analysis = json!({"binding": {}, "faces": [], "features": []});
+        // A synthetic analysis has no part to plan from (an analysis without `dimensioning` is
+        // one from before the planner, refused).
+        let analysis = json!({"binding": {}, "faces": [], "features": [],
+            "dimensioning": {"applicable": false, "reason": "synthetic analysis"}});
         let ctx = Ctx::new(&analysis).unwrap();
         let given = json!({"datum.B.control": "0.05"})
             .as_object()
