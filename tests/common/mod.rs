@@ -372,10 +372,20 @@ impl Case {
         if let Some(found) = made.lock().unwrap().get(&self.name) {
             return found.clone();
         }
-        let found = self.input().map(|input| {
+        let found = self.input().and_then(|input| {
+            // As for live facts: a part Specify's loader does not list keeps its capture.
+            if let Some(k) = self.part() {
+                let file = specify_pmi::part::File::read(&input)
+                    .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+                if k >= file.definitions().len() {
+                    return None;
+                }
+            }
             let loaded = specify_pmi::part::load(&input, self.part())
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
-            specify_pmi::api::analyse(&loaded).unwrap_or_else(|e| panic!("{}: {e}", self.name))
+            Some(
+                specify_pmi::api::analyse(&loaded).unwrap_or_else(|e| panic!("{}: {e}", self.name)),
+            )
         });
         made.lock()
             .unwrap()
