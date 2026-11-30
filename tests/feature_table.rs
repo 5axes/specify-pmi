@@ -410,8 +410,10 @@ fn ctc05_pattern_answers_are_stated_after_reopening() {
         let reopened = load(&output, None).unwrap();
         let analysis = api::analyse(&reopened).unwrap();
         let after = &analysis["table"];
-        for (id, requirement) in [(&function, "⌀10.7163 H11"), (&position, "⌖ ⌀0.72Ⓜ A B")]
-        {
+        for (id, requirement) in [
+            (&function, "⌀0.421901575 H11"),
+            (&position, "⌖ ⌀0.028346457Ⓜ A B"),
+        ] {
             let r = row(after, id);
             assert_eq!(r["state"], "stated", "{id}: {r}");
             assert!(!r["faces"].as_array().unwrap().is_empty(), "{r}");
@@ -491,12 +493,12 @@ fn ctc05_depths_read_back_on_the_hole_function_rows() {
     for (id, value, faces) in [
         (
             "hole.function:hole_patterns.set:29.30.31.32.33.34.35.36",
-            "30.48",
+            "1.2",
             json!([23, 27]),
         ),
         (
             "hole.function:hole_patterns.set:39.41.42.44.45.47.48.50.51.53.54.56.57.59.60.62.63.65.66.68",
-            "12.7",
+            "0.5",
             json!([4, 5, 40, 43, 46, 49, 52, 55, 58, 61, 64, 67]),
         ),
     ] {
@@ -1899,6 +1901,206 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
         .count();
     assert!(cited > 0, "the new positions cite the file's A, B and C");
     std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// Lengths as (decimal text, unit name).
+type Lengths = Vec<(String, String)>;
+
+/// The lengths a part's semantic PMI states, as (decimal text, unit): every `{value, unit}` of
+/// a length unit in its dimensions, tolerances, threads, knurls and attributes. Derived and
+/// supplemental geometry (the reader's millimetres) and surface textures (µm) are not PMI
+/// lengths the writer chooses a unit for.
+fn pmi_lengths(bytes: &[u8]) -> Lengths {
+    fn walk(v: &Value, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(o) => {
+                if let (Some(Value::String(value)), Some(Value::String(unit))) =
+                    (o.get("value"), o.get("unit"))
+                    && [
+                        "millimetre",
+                        "micrometre",
+                        "centimetre",
+                        "metre",
+                        "inch",
+                        "foot",
+                    ]
+                    .contains(&unit.as_str())
+                {
+                    out.push((value.clone(), unit.clone()));
+                }
+                o.values().for_each(|v| walk(v, out));
+            }
+            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let defs = haecceity::step::read_part_definitions(bytes).unwrap();
+    let doc = haecceity::p21::Document::parse(bytes.to_vec()).unwrap();
+    let parts = haecceity::pmi::read(&doc, &defs).unwrap().parts;
+    let mut out = Vec::new();
+    for part in parts {
+        let mut json = serde_json::to_value(&part).unwrap();
+        let o = json.as_object_mut().unwrap();
+        for key in ["derived_geometry", "geometry", "surface_textures"] {
+            o.remove(key);
+        }
+        walk(&json, &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// `all` without one of each of `some` (a multiset difference), and what of `some` was not in it.
+fn without(all: &[(String, String)], some: &[(String, String)]) -> (Lengths, Lengths) {
+    let mut rest = all.to_vec();
+    let mut missing = Vec::new();
+    for x in some {
+        match rest.iter().position(|y| y == x) {
+            Some(i) => {
+                rest.remove(i);
+            }
+            None => missing.push(x.clone()),
+        }
+    }
+    (rest, missing)
+}
+
+/// An inch part's new PMI is stated in inches, as its own PMI is (NIST STEP File Analyzer on
+/// CTC-05: "Dimensions use both MM and INCH units" when Specify wrote millimetres).
+#[test]
+fn ctc05_new_lengths_are_written_in_the_files_inches() {
+    let part = fixture("nist/nist_ctc_05_asme1_ap242.stp.gz");
+    let answers = map(json!({"part.material":"6061-T6"}));
+    let analysis = api::analyse(&part).unwrap();
+    let intent = api::apply(&analysis, &answers, true).unwrap();
+    let (bytes, _) =
+        common::whole_intent::write_bytes(part.bytes.to_vec(), &[(intent.clone(), None)]).unwrap();
+    let before = pmi_lengths(&part.bytes);
+    let after = pmi_lengths(&bytes);
+    assert!(before.iter().all(|(_, unit)| unit == "inch"), "{before:?}");
+    // The file's own PMI is all still there, as stated.
+    let (new, missing) = without(&after, &before);
+    assert!(missing.is_empty(), "the file's PMI lost {missing:?}");
+    assert!(new.len() > 20, "too few new lengths: {new:?}");
+    let not_inch: Vec<_> = new.iter().filter(|(_, unit)| unit != "inch").collect();
+    assert!(
+        not_inch.is_empty(),
+        "new lengths not in inches: {not_inch:?}"
+    );
+    // Each new length is a millimetre value of the intent divided by 25.4: within the
+    // written precision (1e-9 in) plus the six places measured values are kept to in mm.
+    let mut numbers = Vec::new();
+    fn numbers_of(v: &Value, out: &mut Vec<f64>) {
+        match v {
+            Value::Number(n) => out.extend(n.as_f64()),
+            Value::Array(a) => a.iter().for_each(|v| numbers_of(v, out)),
+            Value::Object(o) => o.values().for_each(|v| numbers_of(v, out)),
+            _ => {}
+        }
+    }
+    for row in intent
+        .requirements
+        .iter()
+        .chain(&intent.general)
+        .chain(&intent.datums)
+    {
+        numbers_of(&Value::Object(row.clone()), &mut numbers);
+    }
+    // Half of 1e-9 in from the written precision, half of 1e-6 mm from measured values kept
+    // to six places in mm, and the suite's `NEAR` for the float arithmetic.
+    let tolerance = 0.5e-9 + 0.5e-6 / 25.4 + common::NEAR;
+    for (value, _) in &new {
+        let inches: f64 = value.parse().unwrap();
+        assert!(
+            numbers
+                .iter()
+                .any(|mm| (inches - mm / 25.4).abs() <= tolerance),
+            "{value} in is no millimetre value of the intent"
+        );
+        assert!(
+            value.ends_with('.') || value.split('.').nth(1).unwrap().len() <= 9,
+            "{value} has more than nine places"
+        );
+    }
+    // No new millimetre unit, and nothing new refers to the file's: the only millimetre
+    // reference is the inch's own definition (25.4 mm).
+    let text = |b: &[u8]| {
+        regex::Regex::new(r"\s+")
+            .unwrap()
+            .replace_all(&String::from_utf8_lossy(b), "")
+            .into_owned()
+    };
+    let (was, now) = (text(&part.bytes), text(&bytes));
+    let mm_unit = regex::Regex::new(
+        r"#(\d+)=\(LENGTH_UNIT\(\)NAMED_UNIT\(\*\)SI_UNIT\(\.MILLI\.,\.METRE\.\)\);",
+    )
+    .unwrap();
+    let ids =
+        |t: &str| -> Vec<String> { mm_unit.captures_iter(t).map(|c| c[1].to_string()).collect() };
+    assert_eq!(ids(&was), ids(&now));
+    for id in ids(&was) {
+        let refs = |t: &str| {
+            regex::Regex::new(&format!(r"#{id}[,)]"))
+                .unwrap()
+                .find_iter(t)
+                .count()
+        };
+        assert_eq!(
+            refs(&was),
+            refs(&now),
+            "new references to the millimetre unit #{id}"
+        );
+    }
+}
+
+/// A millimetre part's new lengths stay millimetres, each the shortest text of the intent's
+/// number, as before lengths followed the file's unit (its bytes were checked identical to
+/// main's when that change was made).
+#[test]
+fn plate_new_lengths_stay_in_millimetres() {
+    let part = plate();
+    let answers = map(json!({"part.material":"6061-T6"}));
+    let analysis = api::analyse(&part).unwrap();
+    let intent = api::apply(&analysis, &answers, true).unwrap();
+    let (bytes, _) =
+        common::whole_intent::write_bytes(part.bytes.to_vec(), &[(intent, None)]).unwrap();
+    let (new, _) = without(&pmi_lengths(&bytes), &pmi_lengths(&part.bytes));
+    assert!(!new.is_empty());
+    for (value, unit) in &new {
+        assert_eq!(unit, "millimetre", "{value}");
+        let x: f64 = value.parse().unwrap();
+        assert_eq!(
+            haecceity::p21::encode_real(x).unwrap(),
+            *value,
+            "not the shortest text of its number"
+        );
+    }
+}
+
+/// A host re-sending its stored answers to an inch file Specify saved writes nothing: the
+/// file states its general dimensions in inches (`11` for 279.4 mm), and approving the same
+/// default is no change (before, every such row was refused: "the file already states 11").
+#[test]
+fn reapplying_the_same_answers_to_a_saved_inch_file_changes_nothing() {
+    let part = fixture("nist/nist_ctc_05_asme1_ap242.stp.gz");
+    let analysis = api::analyse(&part).unwrap();
+    let mut answers = map(json!({"part.material": "6061-T6"}));
+    for r in analysis["table"]["rows"].as_array().unwrap() {
+        if r["state"] == "gap"
+            && !r["suggestion"].is_null()
+            && (r["open"] == true || specify_pmi::feature_table::is_none_value(&r["suggestion"]))
+        {
+            answers.insert(r["id"].as_str().unwrap().into(), r["suggestion"].clone());
+        }
+    }
+    let scratch = scratch("ctc05-reapply");
+    let first = scratch.join("ctc05.step");
+    cli_write(&part, &analysis, &answers, &first, false);
+    let saved = load(&first, None).unwrap();
+    let reopened = api::analyse(&saved).unwrap();
+    let again = scratch.join("ctc05.again.step");
+    let report = cli_write(&saved, &reopened, &answers, &again, false);
+    assert_eq!(report["unchanged"], true, "{report}");
 }
 
 /// Datum A given on a face other than its default: the defaults for B and C are taken square to

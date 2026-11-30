@@ -2240,14 +2240,169 @@ fn verify(
 // Intent → PartPmi
 // ---------------------------------------------------------------------------------------------
 
-/// A number of the intent as a decimal in millimetres, written as Part 21 writes a REAL (the
-/// shortest text that reads back as the number).
-fn mm(x: f64) -> Result<Value, WriteError> {
-    Ok(Value::length(decimal(x)?, LengthUnit::Millimetre))
+/// A length of the intent, `x` millimetres, as a value written in `unit` (the file's length
+/// unit, [`crate::existing::file_length_unit`]): see [`written_decimal`].
+pub(crate) fn mm(x: f64, unit: &LengthUnit) -> Result<Value, WriteError> {
+    Ok(Value::length(written_decimal(x, unit)?, unit.clone()))
 }
 
-fn length(x: f64) -> Result<Length, WriteError> {
-    Ok(Length::new(decimal(x)?, LengthUnit::Millimetre))
+/// [`mm`] as a bare length.
+fn length(x: f64, unit: &LengthUnit) -> Result<Length, WriteError> {
+    Ok(Length::new(written_decimal(x, unit)?, unit.clone()))
+}
+
+/// `x` millimetres stated in `unit`. In millimetres it is the shortest Part 21 text that reads
+/// back as `x` ([`decimal`]), as it always was. In another unit that text is divided by the
+/// unit's exact size in millimetres in exact decimal arithmetic ([`exact_quotient`]), never by
+/// a float: 101.6 mm is `4.` inches and 1.27 mm `0.05`, digit for digit.
+fn written_decimal(x: f64, unit: &LengthUnit) -> Result<Decimal, WriteError> {
+    let in_mm = decimal(x)?;
+    if *unit == LengthUnit::Millimetre {
+        return Ok(in_mm);
+    }
+    let text = exact_quotient(in_mm.as_str(), unit).map_err(WriteError::Invalid)?;
+    Decimal::parse(&text).map_err(|e| WriteError::Invalid(e.0))
+}
+
+/// Places after the point kept, in the written unit, when a length in millimetres has no exact
+/// decimal in that unit: 1e-9 inch (25.4 pm) or 1e-9 foot (0.3 nm), far below any tolerance
+/// or the kernel's own precision. Only inch, foot and an unnamed unit whose size is not a
+/// power of ten can need it: the metric units (µm, cm, m) are powers of ten of the millimetre,
+/// so every quotient in them terminates and none is rounded. An exact quotient is never
+/// rounded: an inch value the intent holds as its ×25.4 (101.6, 1.27) comes back as written.
+const WRITTEN_PLACES: u32 = 9;
+
+/// A decimal as `mantissa × 10^exponent`, with its sign.
+struct ExactDecimal {
+    negative: bool,
+    mantissa: u128,
+    exponent: i64,
+}
+
+/// A Part 21 REAL's text (`-1.27`, `4.`, `1.07E-14`) as an exact decimal; `None` when it is not
+/// one or its digits overflow.
+fn exact_decimal(text: &str) -> Option<ExactDecimal> {
+    let (negative, rest) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (number, exp) = match rest.find(['E', 'e']) {
+        Some(i) => (&rest[..i], rest[i + 1..].parse::<i64>().ok()?),
+        None => (rest, 0),
+    };
+    let (int, frac) = number.split_once('.').unwrap_or((number, ""));
+    if int.is_empty() && frac.is_empty() {
+        return None;
+    }
+    let mut mantissa: u128 = 0;
+    for c in int.chars().chain(frac.chars()) {
+        let digit = c.to_digit(10)?;
+        mantissa = mantissa.checked_mul(10)?.checked_add(u128::from(digit))?;
+    }
+    Some(ExactDecimal {
+        negative,
+        mantissa,
+        exponent: exp.checked_sub(i64::try_from(frac.len()).ok()?)?,
+    })
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// The length `mm_text` millimetres (a Part 21 REAL's text) in `unit`, as Part 21 REAL text: the
+/// exact quotient when it terminates, else rounded half-even to [`WRITTEN_PLACES`] places of
+/// `unit`; trailing zeros stripped (`4.`, `0.05`, `0.393700787`). (A rounded quotient never
+/// sits exactly on a tie, which would terminate, so half-even and half-up agree.)
+fn exact_quotient(mm_text: &str, unit: &LengthUnit) -> Result<String, String> {
+    let too_large = || {
+        format!(
+            "{mm_text} mm cannot be stated exactly in {}",
+            unit_label(unit)
+        )
+    };
+    let value = exact_decimal(mm_text).ok_or_else(|| format!("{mm_text:?} is not a decimal"))?;
+    let size = unit.metres();
+    let mut factor = exact_decimal(size.as_str())
+        .filter(|f| f.mantissa != 0 && !f.negative)
+        .ok_or_else(|| format!("{} has no size to convert by", unit_label(unit)))?;
+    factor.exponent += 3; // metres to millimetres
+    // value / factor = (m / d) × 10^(e − f), with m / d in lowest terms.
+    let g = gcd(value.mantissa, factor.mantissa);
+    let (m, d) = (value.mantissa / g, factor.mantissa / g);
+    let e = value.exponent - factor.exponent;
+    let (mut rest, mut twos, mut fives) = (d, 0u32, 0u32);
+    while rest.is_multiple_of(2) {
+        rest /= 2;
+        twos += 1;
+    }
+    while rest.is_multiple_of(5) {
+        rest /= 5;
+        fives += 1;
+    }
+    let ten = |power: u32| 10u128.checked_pow(power);
+    let (mantissa, exponent) = if rest == 1 {
+        // d = 2^twos × 5^fives: m / d = m × 2^(s−twos) × 5^(s−fives) / 10^s exactly.
+        let s = twos.max(fives);
+        let n = 2u128
+            .checked_pow(s - twos)
+            .and_then(|t| 5u128.checked_pow(s - fives).and_then(|f| t.checked_mul(f)))
+            .and_then(|k| m.checked_mul(k))
+            .ok_or_else(too_large)?;
+        (n, e - i64::from(s))
+    } else {
+        // (value / factor) × 10^PLACES = m × 10^shift / d, rounded half-even.
+        let shift = e + i64::from(WRITTEN_PLACES);
+        let power = u32::try_from(shift.unsigned_abs()).map_err(|_| too_large())?;
+        let (num, den) = if shift >= 0 {
+            (ten(power).and_then(|t| m.checked_mul(t)), Some(d))
+        } else {
+            (Some(m), ten(power).and_then(|t| d.checked_mul(t)))
+        };
+        let (Some(num), Some(den)) = (num, den) else {
+            // A divisor beyond u128 leaves a quotient that rounds to zero.
+            if shift < 0 && num.is_some() {
+                return Ok("0.".into());
+            }
+            return Err(too_large());
+        };
+        let (q, r) = (num / den, num % den);
+        let n = match r.cmp(&(den - r)) {
+            std::cmp::Ordering::Less => q,
+            std::cmp::Ordering::Greater => q + 1,
+            std::cmp::Ordering::Equal => q + (q & 1),
+        };
+        (n, -i64::from(WRITTEN_PLACES))
+    };
+    Ok(real_text(value.negative, mantissa, exponent))
+}
+
+/// `±mantissa × 10^exponent` as a plain Part 21 REAL, trailing zeros stripped (`4.`, `0.05`,
+/// `-120.`); zero is `0.`, never `-0.`.
+fn real_text(negative: bool, mut mantissa: u128, mut exponent: i64) -> String {
+    if mantissa == 0 {
+        return "0.".into();
+    }
+    while mantissa.is_multiple_of(10) {
+        mantissa /= 10;
+        exponent += 1;
+    }
+    let digits = mantissa.to_string();
+    let sign = if negative { "-" } else { "" };
+    if exponent >= 0 {
+        let zeros = "0".repeat(usize::try_from(exponent).unwrap_or(0));
+        return format!("{sign}{digits}{zeros}.");
+    }
+    let places = usize::try_from(exponent.unsigned_abs()).unwrap_or(usize::MAX);
+    if digits.len() <= places {
+        format!("{sign}0.{}{digits}", "0".repeat(places - digits.len()))
+    } else {
+        let (int, frac) = digits.split_at(digits.len() - places);
+        format!("{sign}{int}.{frac}")
+    }
 }
 
 /// A derived axis's origin spelled as haecceity's reader spells it: the reader recomputes the
@@ -2744,7 +2899,9 @@ fn resolve_depth_kind(
                     deriving_axis.radius = deriving
                         .iter()
                         .all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
-                        .then(|| length(*radius))
+                        // haecceity's reader re-derives the axis in millimetres, whatever the
+                        // file's unit: this descriptor is compared, not written.
+                        .then(|| length(*radius, &LengthUnit::Millimetre))
                         .transpose()?;
                     deriving_axis.supplemental = vec![g];
                     pmi.derived_geometry.push(deriving_axis);
@@ -3102,23 +3259,32 @@ fn fit_class(name: &str) -> Result<Iso286Class, WriteError> {
 }
 
 /// Signed deviations `upper`/`lower` from nominal, refused unless `upper > lower`.
-fn deviations(upper: f64, lower: f64, what: &str) -> Result<DimTolerance, WriteError> {
-    let bounds = Bounds::new(mm(upper)?, mm(lower)?)
+fn deviations(
+    upper: f64,
+    lower: f64,
+    what: &str,
+    unit: &LengthUnit,
+) -> Result<DimTolerance, WriteError> {
+    let bounds = Bounds::new(mm(upper, unit)?, mm(lower, unit)?)
         .map_err(|e| WriteError::Invalid(format!("{what}: {}", e.0)))?;
     Ok(DimTolerance::Deviations(bounds))
 }
 
 /// Keep the answer's absolute limits; deviations remain the legacy intent form.
-fn dimension_tolerance(req: &Map<String, Json>, what: &str) -> Result<DimTolerance, WriteError> {
+fn dimension_tolerance(
+    req: &Map<String, Json>,
+    what: &str,
+    unit: &LengthUnit,
+) -> Result<DimTolerance, WriteError> {
     if let Some(bounds) = req.get("limits") {
         let [lower, upper]: [f64; 2] = serde_json::from_value(bounds.clone()).map_err(|e| {
             WriteError::Invalid(format!("{what}: limits must be [lower, upper]: {e}"))
         })?;
-        let bounds = Bounds::new(mm(upper)?, mm(lower)?)
+        let bounds = Bounds::new(mm(upper, unit)?, mm(lower, unit)?)
             .map_err(|e| WriteError::Invalid(format!("{what}: {}", e.0)))?;
         return Ok(DimTolerance::Limits(bounds));
     }
-    deviations(number(req, "upper")?, number(req, "lower")?, what)
+    deviations(number(req, "upper")?, number(req, "lower")?, what, unit)
 }
 
 fn limit_label(req: &Map<String, Json>) -> Option<String> {
@@ -3231,6 +3397,9 @@ fn part_pmi_observed(
     // intent here; a caller's hand-authored dimensions remain authoritative as stated.
     // Rule-produced General rows always carry a feature key (empty for plane levels).
     let original_general = &intent.general;
+    // The intent's lengths are millimetres; the file's new PMI states them in the file's own
+    // length unit, as its existing PMI does (one unit per file).
+    let written_unit = crate::existing::file_length_unit(loaded);
     // The process is the questions' own: the answer, else (where the file's PMI stays, in Add
     // mode) the one the file states. The upgrade's draft limit and the finish follow it.
     let stated_process = crate::process::read_pmi(before)
@@ -3749,7 +3918,7 @@ fn part_pmi_observed(
             ) {
                 Value::angle(decimal(measured)?, pmi::AngleUnit::Degree)
             } else {
-                mm(measured)?
+                mm(measured, &written_unit)?
             };
             let tolerance = match &planned.required.tolerance {
                 quiddity::dimensioning::Tolerance::Basic => DimTolerance::Basic,
@@ -3775,7 +3944,7 @@ fn part_pmi_observed(
                             limits: None,
                         }
                     } else {
-                        dimension_tolerance(req, "planned dimension")?
+                        dimension_tolerance(req, "planned dimension", &written_unit)?
                     }
                 }
                 // A tolerance this build does not know cannot be written correctly.
@@ -3869,7 +4038,11 @@ fn part_pmi_observed(
                             limits: None,
                         }
                     }
-                    _ => dimension_tolerance(req, &format!("size on {}", feature_name()))?,
+                    _ => dimension_tolerance(
+                        req,
+                        &format!("size on {}", feature_name()),
+                        &written_unit,
+                    )?,
                 };
                 observe("dimensions", p.dimensions.len(), req);
                 {
@@ -3882,7 +4055,7 @@ fn part_pmi_observed(
                         },
                         tolerance,
                     );
-                    dimension.nominal = Some(mm(nominal)?);
+                    dimension.nominal = Some(mm(nominal, &written_unit)?);
                     p.dimensions.push(dimension);
                 }
                 origins.dimension(&mut p, req, under_general, f.0);
@@ -3921,7 +4094,7 @@ fn part_pmi_observed(
                         format!("+{}/{}", pyfmt::g(upper), pyfmt::signed_g(lower))
                     };
                     let what = format!("location to {}", feature_name());
-                    (dimension_tolerance(req, &what)?, how)
+                    (dimension_tolerance(req, &what, &written_unit)?, how)
                 };
                 observe("dimensions", p.dimensions.len(), req);
                 {
@@ -3936,7 +4109,7 @@ fn part_pmi_observed(
                         },
                         tolerance,
                     );
-                    dimension.nominal = Some(mm(distance)?);
+                    dimension.nominal = Some(mm(distance, &written_unit)?);
                     p.dimensions.push(dimension);
                 }
                 origins.dimension(&mut p, req, under_general, f.0);
@@ -3956,7 +4129,7 @@ fn part_pmi_observed(
                     req.get("faces"),
                     &format!("the thread on {}", feature_name()),
                 )?;
-                let (pmi_thread, attributes) = thread(req, feature)?;
+                let (pmi_thread, attributes) = thread(req, feature, &written_unit)?;
                 observe("threads", p.threads.len(), req);
                 p.threads.push(pmi_thread);
                 p.attributes.push(attributes);
@@ -3970,7 +4143,7 @@ fn part_pmi_observed(
             }
             "knurl" => {
                 let pattern = text(req, "pattern")?;
-                match knurl(req, pattern, &feature_name())? {
+                match knurl(req, pattern, &feature_name(), &written_unit)? {
                     Err(why) => lines.not_written.push(format!(
                         "{pattern} knurl on {}: {why}, so AP242's turned_knurl cannot be \
                          completed (it needs at least three of the number of teeth, tooth \
@@ -4052,7 +4225,7 @@ fn part_pmi_observed(
                 observe("tolerances", p.tolerances.len(), req);
                 let mut tolerance =
                     GeometricTolerance::new(tolerance_kind, ToleranceTarget::Feature(target));
-                tolerance.magnitude = Some(mm(value)?);
+                tolerance.magnitude = Some(mm(value, &written_unit)?);
                 tolerance.zone = truthy(req.get("diametral"))
                     .then(|| Zone::new(ZoneForm::CylindricalOrCircular));
                 if mmc {
@@ -4289,6 +4462,7 @@ fn part_pmi_observed(
 fn thread(
     req: &Map<String, Json>,
     feature: FeatureId,
+    unit: &LengthUnit,
 ) -> Result<(Thread, AttributeSet), WriteError> {
     let side = text(req, "side")?;
     let internal = match side {
@@ -4316,7 +4490,7 @@ fn thread(
                 })?
         }
     };
-    let major = length(major)?;
+    let major = length(major, unit)?;
     let mut thread = Thread::new(
         feature,
         if internal {
@@ -4340,10 +4514,13 @@ fn thread(
     thread.nominal_size = Some(major);
     let mut items = vec![(
         "pitch".to_string(),
-        AttributeValue::Measure(mm(number(req, "pitch")?)?),
+        AttributeValue::Measure(mm(number(req, "pitch")?, unit)?),
     )];
     let mut measure = |key: &str, name: &str| -> Result<(), WriteError> {
-        items.push((name.into(), AttributeValue::Measure(mm(number(req, key)?)?)));
+        items.push((
+            name.into(),
+            AttributeValue::Measure(mm(number(req, key)?, unit)?),
+        ));
         Ok(())
     };
     if internal {
@@ -4382,6 +4559,7 @@ fn knurl(
     req: &Map<String, Json>,
     pattern: &str,
     name: &str,
+    unit: &LengthUnit,
 ) -> Result<Result<(pmi::Knurl, Vec<String>), String>, WriteError> {
     let diamond = match pattern {
         "straight" => false,
@@ -4461,7 +4639,7 @@ fn knurl(
             crate::standards::KNURL_STANDARD
         ));
     }
-    let optional_length = |x: Option<f64>| x.map(length).transpose();
+    let optional_length = |x: Option<f64>| x.map(|x| length(x, unit)).transpose();
     let mut k = pmi::Knurl::new(
         FeatureId(0),
         if diamond {
@@ -4469,9 +4647,9 @@ fn knurl(
         } else {
             pmi::KnurlPattern::Straight
         },
-        length(diameter)?,
-        length(diameter)?,
-        length(pitch)?,
+        length(diameter, unit)?,
+        length(diameter, unit)?,
+        length(pitch, unit)?,
     );
     k.number_of_teeth = teeth.map(pmi::Count);
     k.tooth_depth = optional_length(tooth_depth)?;

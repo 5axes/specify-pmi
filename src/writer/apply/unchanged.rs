@@ -95,6 +95,7 @@ pub(super) fn same_as_stated(
         .filter(|(id, _)| !crate::feature_table::is_requirement(id) && !id.starts_with('_'))
         .map(|(id, v)| (id.clone(), v.clone()))
         .collect();
+    let unit = crate::existing::file_length_unit(loaded);
     let mut out = Vec::new();
     for (section, id, value) in stated {
         let own = section == "change"
@@ -117,7 +118,7 @@ pub(super) fn same_as_stated(
         };
         let same = own
             || setting && same_text()
-            || approves_general_dimension(analysis, table, &id, &value)
+            || approves_general_dimension(analysis, table, &id, &value, &unit)
             || {
                 // A change to a none is one.
                 let changes =
@@ -219,6 +220,7 @@ pub(super) fn approves_general_dimension(
     table: &FeatureTable,
     id: &str,
     value: &Json,
+    unit: &haecceity::pmi::LengthUnit,
 ) -> bool {
     if !crate::rules::general_rows::is_id(id) {
         return false;
@@ -237,6 +239,26 @@ pub(super) fn approves_general_dimension(
         return false;
     };
     defaults.get(id) == Some(value)
-        && crate::rules::general_rows::measure_text(value)
-            .is_some_and(|nominal| nominal.split_whitespace().next() == stated.as_str())
+        && crate::rules::general_rows::measure_text(value).is_some_and(|nominal| {
+            stated
+                .as_str()
+                .is_some_and(|stated| same_length(nominal.split_whitespace().next(), stated, unit))
+        })
+}
+
+/// Whether the default's nominal (millimetres) is the length the file states (in its own unit,
+/// as Specify writes it: `11` for 279.4 mm in an inch file). Specify writes a length to 1e-9 of
+/// the file's unit, so the two agree within that; millimetre files compare as before.
+fn same_length(nominal_mm: Option<&str>, stated: &str, unit: &haecceity::pmi::LengthUnit) -> bool {
+    let Some(nominal_mm) = nominal_mm else {
+        return false;
+    };
+    if nominal_mm == stated {
+        return true;
+    }
+    let (Ok(mm), Ok(shown)) = (nominal_mm.parse::<f64>(), stated.parse::<f64>()) else {
+        return false;
+    };
+    let size = unit.millimetres();
+    size.is_finite() && size > 0.0 && (shown * size - mm).abs() <= 1e-6 * size.max(1.0)
 }
