@@ -1858,7 +1858,7 @@ fn raw_intent(
         let mut input: quiddity::dimensioning::Input = input;
         // Draft follows the process the questions follow (answer, file, else machined).
         input.policy.draft_angle_max_deg =
-            crate::process::draft_angle_max_deg(crate::process::current(ctx, &answers));
+            crate::process::draft_angle_max_deg(crate::process::current(ctx, answers));
         crate::dimensioning::apply(input, &mut intent, ctx.has_table()).map_err(Error::Invalid)?;
         if seed_tolerance.is_some() {
             intent.part.shift_remove("general_tolerance");
