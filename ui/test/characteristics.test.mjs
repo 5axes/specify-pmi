@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { characteristics, byBalloon, balloonsBySource, toCsv } from '../src/specify/characteristics.ts';
+import { characteristics, byBalloon, balloonsBySource, toCsv, callOutKey, plannedQuestion } from '../src/specify/characteristics.ts';
 
 import { as9102 } from '../src/specify/as9102.ts';
 
@@ -147,4 +147,17 @@ test('a three-method host preserves origin/main preview balloons, CSV and Form 3
   assert.deepEqual(as9102({ name: 'legacy' }, rows, new Set(), [])[2].rows.slice(4).map((row) => [row[0], row[3]]), [
     ['1.1', '⌀20'], ['1.2', '⌀20'], ['2.1', '30 (basic)'], ['2.2', '40 (basic)'], ['3', '⌀20'], ['4', 'Material: Steel'],
   ]);
+});
+
+test("a planned length's call-out is kept under its question, which outlasts the number it is given", () => {
+  // As an editor host previews it: unnumbered before the call-out, numbered once the answer is in.
+  const general = (number) => ({ requirements: [], datums: [], part: {}, partNumbers: {}, general: [{ kind: 'location', feature: 'plane:38', faces: [38], reference: [0], distance: 100, upper: 0.3, lower: -0.3, question: 'length:planes:0-38', ...(number ? { number } : {}) }] });
+  const row = intent => characteristics(intent, analysis, new Map()).find(r => r.source === 'general:0');
+  const [before, after] = [row(general()), row(general(1))];
+  assert.notEqual(before.id, after.id, 'the row id changes once numbered');
+  assert.equal(callOutKey(before, general().general[0]), 'length:planes:0-38');
+  assert.equal(callOutKey(after, general(1).general[0]), 'length:planes:0-38');
+  // A general row with no question of its own (a stated nominal) is kept under its row id.
+  assert.equal(callOutKey(before, { kind: 'location' }), before.id);
+  assert.equal(plannedQuestion({ question: 'extra.1' }), undefined);
 });

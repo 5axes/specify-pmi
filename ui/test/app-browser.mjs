@@ -854,6 +854,39 @@ try {
     await context.close();
     server.stop();
   }
+  // A planned length called out (its own question answered, `length:planes:…`) offers Change, and
+  // Back to takes it to the general tolerance again, its held answer taken back.
+  if (inHalf(1)) {
+    const file = join(dir, 'callout-back.step');
+    writeFileSync(file, gunzipSync(readFileSync('test/fixtures/gramil_shaft_before.step.gz')));
+    const server = await open(file);
+    const { context, page } = await load(server);
+    await panelReady(page);
+    await keep(page, 'part.general_tolerance');
+    const head = page.locator('[data-row="dimensions"] .pmi-lab-row-head');
+    if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+    const lines = page.locator('[data-row="dimensions"] .pmi-lab-dim');
+    await check(lines.first()).toBeVisible();
+    const text = await lines.first().locator('.text').textContent();
+    const line = lines.filter({ has: page.locator('.text', { hasText: text }) });
+    const pending = () => allListed(page).evaluateAll(items => items.map(li => li.dataset.pending));
+    const before = await pending();
+    await line.getByRole('button', { name: 'Call Out', exact: true }).click();
+    await line.getByRole('textbox').fill('0.03');
+    await line.getByRole('button', { name: 'Use', exact: true }).click();
+    await check.poll(async () => (await pending()).filter(id => !before.includes(id))).toHaveLength(1);
+    const [id] = (await pending()).filter(id => !before.includes(id));
+    assert.match(id, /^length:planes:/, 'a planned length answers its own question');
+    await check(line).toHaveClass(/changed/);
+    await check(line.locator('.tol')).toContainText('±0.03 mm');
+    await line.getByRole('button', { name: 'Change', exact: true }).click();
+    await line.getByRole('button', { name: /^Back to / }).click();
+    await check(line.getByRole('button', { name: 'Call Out', exact: true })).toBeVisible();
+    await check(line).not.toHaveClass(/changed/);
+    await check(listedEdit(page, id)).toHaveCount(0);
+    await context.close();
+    server.stop();
+  }
   // "✓ Keep all" (the review's; rc.1's "Add all suggestions", Paul, 2026-11-21): every suggestion the
   // review offers queued as pending edits; a gap with none suggested is left alone. The general
   // dimensions, one row, are each called out at the tolerance it shows. Discard writes nothing;
