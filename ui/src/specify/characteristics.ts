@@ -348,6 +348,38 @@ export function noteStatements(
 }
 
 /**
+ * The notes as Save writes them: each statement in the engine's own wording, the `notation` its
+ * scene item carries (haecceity's notes block), found by its question, or once saved (the file's
+ * items have no question) as the part note whose wording holds the value. A note the scene does
+ * not word keeps the statement's.
+ */
+export function notesAsWritten<T extends { key: string; text: string; question: string }>(
+  notes: readonly T[],
+  part: Readonly<Record<string, string | undefined>>,
+  links: Readonly<Record<string, { readonly question?: string; readonly partNote?: true }>>,
+  scene: ReadonlyMap<string, { readonly kind: string; readonly cells: readonly string[] }> | undefined,
+): T[] {
+  const worded = [...(scene ?? [])].flatMap(([id, label]) =>
+    (label.kind === 'note' && label.cells[0] && links[id] ? [{ link: links[id], text: label.cells[0] }] : []));
+  const taken = new Set<string>();
+  return notes.map((n) => {
+    const field = n.key.slice('part:'.length);
+    const value = part[field]?.trim().toLowerCase();
+    // After Save a note has no question: it is found by its value, and a setting the block words
+    // with a heading (MATERIAL …) only in a note under that heading, so material "EN24T" never takes
+    // the heat-treatment note "Harden and temper EN24T to T" that merely mentions it.
+    const heading = STATEMENT[field];
+    const hit = worded.find((w) => !taken.has(w.text) && w.link.question === n.question)
+      ?? worded.find((w) => !taken.has(w.text) && !w.link.question && w.link.partNote
+        && Boolean(value) && w.text.toLowerCase().includes(value!)
+        && (!heading || w.text.toUpperCase().startsWith(heading)));
+    if (!hit) return n;
+    taken.add(hit.text);
+    return { ...n, text: hit.text };
+  });
+}
+
+/**
  * Words in capitals, but notation as written: a word with a figure in it (10µm, H7/g6, 0.5mm),
  * and units and roughness parameters standing alone.
  */
