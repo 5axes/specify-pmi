@@ -203,7 +203,7 @@ fn a_part_that_is_one_bent_sheet_suggests_sheet_metal_marked_check() {
 /// The analysis of sm-hanger (build123d's bent hanger), as the rules oracle reads it: its
 /// committed one predates the planner, so the case's input is analysed again.
 fn hanger() -> Value {
-    common::case("ttt_inputs/sm-hanger")
+    common::case("corpus/ttt_inputs/sm-hanger")
         .artifact("analysis")
         .unwrap()
 }
