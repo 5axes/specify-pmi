@@ -3859,6 +3859,35 @@ fn part_pmi_observed(
                 }
                 continue;
             }
+            // A location from a datum given by its simulated plane (`datum:<label>`, a datum the
+            // file sets up by targets on several faces: NIST CTC-02's B) is measured from that
+            // plane, not from the faces its targets lie on. The writer can relate a location
+            // only to faces, which readers would measure from, so it is held, said, until it
+            // can relate one to the file's datum.
+            if let quiddity::dimensioning::Kind::Location { from, to, .. } = &planned.required.kind
+                && let Some(label) = [from, to]
+                    .into_iter()
+                    .chain(planned.witnesses.iter().flatten())
+                    .find_map(|s| s.feature.strip_prefix("datum:"))
+            {
+                let basis = intent
+                    .datums
+                    .iter()
+                    .find(|d| d.get("letter").and_then(Json::as_str) == Some(label))
+                    .and_then(|d| d.get("plane")?.get("basis")?.as_str())
+                    .map_or_else(String::new, |b| format!(" ({b})"));
+                let reason = format!(
+                    "location {} is measured from datum {label}'s simulated plane{basis}, not \
+                     from its faces; written once the writer can locate from a datum (quiddity \
+                     0.7.0-rc.7)",
+                    planned.required.id
+                );
+                skip(&reason);
+                if !general_row {
+                    lines.not_written.push(reason);
+                }
+                continue;
+            }
             if mode == Mode::Add && thread_carries_planned(before, &planned) {
                 skip("the file's thread manufacturing data already states it");
                 continue;

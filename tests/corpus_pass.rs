@@ -108,7 +108,13 @@ corpus_pass! {
 }
 
 /// Known failures, by part and rule: each must still fail exactly that rule.
-const KNOWN: &[(&str, &str)] = &[];
+const KNOWN: &[(&str, &str)] = &[
+    // The locations from datum B's simulated plane (B is set up by targets on four drafted
+    // faces) are held, each said in the Save's report, until haecceity can relate a location to
+    // the file's datum (quiddity 0.7.0-rc.7), so they reopen open (#317). The feature table's
+    // CTC-02 tests check that the rows left open are exactly those the report says it held.
+    ("nist/nist_ctc_02_asme1_ap242#0", "rows left open"),
+];
 
 /// Files too slow for pull requests: run with `SPECIFY_CORPUS_MAIN=1`.
 const MAIN_ONLY: &[&str] = &["corpus/cadgenbench_inputs/cgb202"];

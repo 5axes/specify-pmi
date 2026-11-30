@@ -149,16 +149,27 @@ fn ctc02_location_approval_is_not_stored_as_no_pmi() {
     let analysis = api::analyse(&part).unwrap();
     let scratch = scratch("ctc02-location");
     let output = scratch.join("ctc02.step");
-    cli_write(
-        &part,
-        &analysis,
-        &map(json!({"part.material":"6061-T6"})),
-        &output,
-        true,
-    );
+    let answers = map(json!({"part.material":"6061-T6"}));
+    let report = cli_write(&part, &analysis, &answers, &output, true);
     let reopened = load(&output, None).unwrap();
     let after = api::analyse(&reopened).unwrap();
-    assert_no_open(&after["table"], "CTC-02");
+    // Open on reopening: only the locations from datum B's simulated plane, which the Save
+    // held and said it held (#317: the writer cannot yet locate from a datum).
+    let open: BTreeSet<String> = after["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["open"] == true)
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    let held = held_from_datum_planes(&report, &accepted(&analysis, &answers));
+    assert!(held.len() > 20, "{held:?}");
+    assert_eq!(
+        open.difference(&held).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "CTC-02 reopened with open rows other than those its Save held"
+    );
+    assert!(open.iter().all(|id| id.contains(":4.6.13.19-")), "{open:?}");
     // Since #317 the file's datum A (its targets on face 411) is the plan's origin, so face
     // 151 is located from A (22), no longer from D (face 1).
     assert_eq!(
@@ -1585,6 +1596,40 @@ fn ctc04_a_length_from_datum_e_keeps_its_id_across_save() {
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
+/// The rows a Save held, unwritten, because they locate from a datum's simulated plane (NIST
+/// CTC-02's B), as its report says each: an answer (`answer <id> (...): ... written once the
+/// writer can locate from a datum ...; remains open`), or a general row by its planner id
+/// (`... location dim:datum:B/to/hole:117.431.589.590/0 is measured from ...`).
+fn held_from_datum_planes(report: &Value, accepted: &BTreeSet<String>) -> BTreeSet<String> {
+    let lines: Vec<&str> = report["not_written"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|l| l.contains("written once the writer can locate from a datum"))
+        .collect();
+    accepted
+        .iter()
+        .filter(|id| {
+            let (from, to) = id
+                .split_once(':')
+                .and_then(|(_, rest)| rest.split_once(':'))
+                .and_then(|(_, sides)| sides.split_once('-'))
+                .unwrap_or_default();
+            let from = format!("from faces [{}]", from.replace('.', ", "));
+            lines.iter().any(|l| {
+                l.starts_with(&format!("answer {id} ("))
+                    || (l.contains(&from)
+                        && ["hole:", "plane:", "end:"].iter().any(|kind| {
+                            l.contains(&format!("/to/{kind}{to}/"))
+                                || l.contains(&format!("/to/{kind}{to}:"))
+                        }))
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// Every row a Save accepts has the same id when the saved file is read again (the ids
 /// contract: a saved answer is keyed by it), unless the row's requirement is now stated by
 /// another row of the table.
@@ -1608,12 +1653,16 @@ fn accepted_rows_keep_their_ids_across_save() {
         let ids = accepted(&analysis, &answers);
         let scratch = scratch(&format!("ids-{}", name.replace('/', "-")));
         let output = scratch.join("saved.step");
-        cli_write(&part, &analysis, &answers, &output, true);
+        let report = cli_write(&part, &analysis, &answers, &output, true);
+        let held = held_from_datum_planes(&report, &ids);
         let after = api::analyse(&load(&output, None).unwrap()).unwrap();
         let rows: Vec<_> = after["table"]["rows"].as_array().unwrap().iter().collect();
         for id in &ids {
             match rows.iter().find(|r| r["id"] == id.as_str()) {
                 Some(r) if r["state"] != "gap" => {}
+                // Held by the writer, and said so (a location from a datum's simulated plane,
+                // CTC-02's B): its row keeps its id and stays open.
+                Some(_) if held.contains(id) => {}
                 Some(r) => lost.push(format!("{name}: {id} is still a gap: {r}")),
                 // A shared location of unpositioned holes is the holes' position row once the
                 // Save has positioned them.
@@ -1848,7 +1897,35 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
 
     let scratch = scratch("ctc02-targets");
     let output = scratch.join("saved.step");
-    cli_write(&part, &analysis, &answers, &output, true);
+    let report = cli_write(&part, &analysis, &answers, &output, true);
+    // Locations from B's simulated plane are held, each said in the report: the writer can
+    // relate a location only to faces, and B's faces are not on its plane (quiddity rc.7).
+    let from_b: BTreeSet<String> = accepted_here
+        .iter()
+        .filter(|id| id.contains(":4.6.13.19-"))
+        .cloned()
+        .collect();
+    assert!(!from_b.is_empty());
+    let held = held_from_datum_planes(&report, &accepted_here);
+    assert_eq!(
+        (
+            held.difference(&from_b).collect::<Vec<_>>(),
+            from_b.difference(&held).collect::<Vec<_>>()
+        ),
+        (vec![], vec![])
+    );
+    for line in report["not_written"].as_array().unwrap() {
+        let line = line.as_str().unwrap();
+        if line.contains("written once the writer can locate from a datum") {
+            assert!(
+                line.contains(
+                    "measured from datum B's simulated plane (centre plane from \
+                     opposed targets (equalizing)), not from its faces"
+                ),
+                "{line}"
+            );
+        }
+    }
     let entities = |bytes: &str| -> Vec<usize> {
         [
             "=DATUM(",
@@ -1885,13 +1962,47 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
     for id in ["datum.A.flatness", "datum.B.control"] {
         assert_eq!(row(&after["table"], id)["state"], "decided_none", "{id}");
     }
+    // Nothing is measured from B's faces as one feature (the support the planner gives a
+    // location from B's plane): no dimension relates to [4, 6, 13, 19].
+    let on_b = after["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            e["kind"] == "dimension"
+                && (e["faces"] == json!([4, 6, 13, 19]) || e["faces2"] == json!([4, 6, 13, 19]))
+        })
+        .count();
+    assert_eq!(on_b, 0);
     let rows: Vec<&Value> = after["table"]["rows"].as_array().unwrap().iter().collect();
     for id in &accepted_here {
         let r = rows.iter().find(|r| r["id"] == id.as_str());
+        if from_b.contains(id) {
+            // Held: the same row, still open, with its suggestion.
+            // Held: the same row, open with its suggestion; or, for two of the holes
+            // (117.431.589.590, 132.416.559.560), stated by a written location the table
+            // matches to them.
+            let r = r.unwrap_or_else(|| panic!("{id} has no row after Save"));
+            assert!(
+                (r["state"] == "gap" && r["suggestion"].as_str().unwrap().ends_with("from B"))
+                    || r["state"] == "stated",
+                "{r}"
+            );
+            continue;
+        }
         assert!(
             r.is_some_and(|r| r["state"] != "gap") || positioned(&rows, id),
             "{id} changed across Save"
         );
+    }
+    // Rows located from A are written.
+    let from_a: Vec<&String> = accepted_here
+        .iter()
+        .filter(|id| id.contains("-411") || id.contains(":411-"))
+        .collect();
+    assert!(!from_a.is_empty());
+    for id in from_a {
+        assert_eq!(row(&after["table"], id)["state"], "stated", "{id}");
     }
     let cited = after["existing"]
         .as_array()
