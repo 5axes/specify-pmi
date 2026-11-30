@@ -6,6 +6,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Default datums follow the datums you choose.** A datum you give on a flat face is kept, and the others are chosen
+  around it by the stated rule (B the largest flat face square to A, C the largest square to A and B); a datum whose
+  default face you gave to another letter is chosen again, never left empty, and no default takes a face another
+  datum was given. On the plate, choosing face 0 for A left C on its default face 0, so Accept all could not be saved
+  ("datum_feature.WR1: 2 relationships to a datum"). A datum given as a hole or boss axis leaves the other defaults as
+  they were, less any face it took.
 - **An analysis from before the dimensioning planner is refused whatever the general tolerance**, with
   "the analysis predates the dimensioning planner and has no general dimensions: analyse the part
   again (specify-pmi analyse STEP)". Before, it was refused only when a general tolerance applied;
@@ -113,6 +119,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (which does not load it) got an unstyled tree: no flex column or scroll box, rows with no height, so one empty
   `/Part` node and no `.tv-node-label`. It now logs a `console.error` naming the fix: import `three-cad-viewer/css`
   (or `@draftwright/specify-ui/style.css`) in the host.
+- **Diff: a PMI requirement that changed and was renumbered is one `changed` item.** It was listed twice under the same
+  id, once `changed` and once `renumbered` (Markdown calling it "unchanged"), and counted among the numbers changed with
+  "requirements unchanged": counterbored through holes' 50 and 40 locations, their support grown and renumbered #13 → #15
+  and #14 → #16 by fresh defaults. Each is now one `changed` item whose `reason` names the number change (`support
+  changed; characteristic number #13 → #15`); `renumbered` is left for a number change alone.
 - **`@draftwright/specify-ui`: `PmiExisting.provenance` and `waitingOf` are public.** An existing item's
   `provenance` (the STEP authorship token, `specify-core:written:v1` when Specify wrote it) is now in the
   `PmiExisting` type, as the engine already sent it; `waitingOf(report, part)` and `WaitingAnswer` are exported from the
