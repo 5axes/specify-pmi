@@ -255,7 +255,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     ...notesAsWritten(
       noteStatements(preview, session.analysis).filter((n) => !readOnly || partSet(n.key.slice('part:'.length))),
       { ...session.analysis.part, ...preview?.part }, drawnPmi?.links ?? {},
-      sceneSemantic ?? (drawnPmi?.sceneSemantic ? new Map(Object.entries(drawnPmi.sceneSemantic)) : undefined),
+      drawnPmi?.sceneSemantic ? new Map(Object.entries(drawnPmi.sceneSemantic)) : undefined,
     ),
     ...(Array.isArray(freeNotes) ? freeNotes : []).filter((n): n is string => typeof n === 'string' && n.trim() !== '')
       .map((text, i) => ({ key: `notes:${i}`, text, question: 'part.notes' })),
