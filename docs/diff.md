@@ -151,8 +151,9 @@ then corresponding faces with kind resolving multiple items on one support, then
 remaining kind. A same-id match must not contradict known face correspondence. When some of
 the old item's faces are gone, its surviving faces must map into the new item's, and none of
 the new item's faces may be another old face's image: a removed hole's location does not pair
-with the hole that took its face numbers. `renumbered` records the number difference on the
-resulting pair. A split can map one old face to several new faces. Ambiguous item matches stay
+with the hole that took its face numbers. A pair whose number differs but whose requirement is
+the same is `renumbered`; one that also changed is a single `changed` item whose `reason` names
+the number change (`characteristic number #4 → #3`). A split can map one old face to several new faces. Ambiguous item matches stay
 added/removed rather than choosing arbitrarily.
 
 After exact faces and before unique remaining kind, dimensions can match through support
@@ -161,7 +162,8 @@ source measurement role must agree. Location targets and references are checked 
 preserving pitch endpoints and measuring planes. The match must be unique in both directions
 among unmatched items. This keeps a pattern's existing pitches, bore diameter and locations
 when counterbores add supporting faces, without letting a new counterbore diameter consume the
-bore requirement. These pairs report `changed` with reason `support changed`.
+bore requirement. These pairs report `changed` with reason `support changed` (followed by
+`; characteristic number #a → #b` when the pair was also renumbered).
 
 Comparison uses haecceity's full semantic notation and frame cells, including
 material and datum modifiers, diameter zones, fits, qualifiers and note text.
