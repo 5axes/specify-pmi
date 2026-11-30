@@ -141,9 +141,11 @@ fn check_general_rows<'a>(
                     .as_f64()
                     .is_some_and(|n| (n - value).abs() < 1e-6)
                 && if location {
+                    // A location the plan states once for coaxial holes (its `covers`) is
+                    // written on all their faces.
                     let a = faces(&d["faces"]);
                     let b = faces(&d["faces2"]);
-                    (a == from && b == to) || (a == to && b == from)
+                    (a == from && b.is_superset(&to)) || (a.is_superset(&to) && b == from)
                 } else {
                     d["type"] == "Size_Diameter" && faces(&d["faces"]) == to
                 }
@@ -359,16 +361,17 @@ fn the_spool_is_written_verified_and_read_back() {
     // and edges at their defaults, Q3), and the one line counting the dimensions under the general tolerance, #63).
     assert_eq!(
         report.written.len(),
-        // This frozen analysis predates the planner. Its missing Basic Ø90 radial
-        // location gets one report line of its own (#75); General dimensions
-        // still share the aggregate report line below (#63).
+        // The part is read again (decision 4): the frozen capture's missing Basic Ø90
+        // radial location no longer takes a report line of its own, the Ø90 is the bolt
+        // circle's size requirement. The four settings; General dimensions share the
+        // aggregate report line below (#63).
         intent.datums.len()
             + intent
                 .requirements
                 .iter()
                 .filter(|r| r["kind"] != specify_pmi::rules::UNASKED)
                 .count()
-            + 5
+            + 4
             + general_line(&report.written)
     );
     assert!(report.written.contains(&"material 6082-T6".to_string()));
@@ -410,8 +413,12 @@ fn the_spool_is_written_verified_and_read_back() {
             _ => None,
         })
         .collect();
+    // The bolt circle's Ø90 is a size too, Basic (above), with no fit.
     for req in intent.requirements.iter().filter(|r| r["kind"] == "size") {
-        let fit = req["fit"].as_str().unwrap();
+        let Some(fit) = req.get("fit").and_then(Value::as_str) else {
+            assert_eq!(req["nominal"], 90.0, "{req:?}");
+            continue;
+        };
         assert!(classes.iter().any(|c| c == fit), "{fit} not in {classes:?}");
     }
     assert!(classes.iter().any(|c| c == "g6") && classes.iter().any(|c| c == "p6"));
@@ -1012,6 +1019,8 @@ fn a_nist_part_keeps_all_its_pmi() {
         "part.notes",
         "datum.B.control",
         "datum.C.control",
+        // The rectangle of four Ø25 holes has no position in NIST's PMI (as main's table asks).
+        "hole.position",
         // Appended for every made part (docs/process.md); NIST's PMI states no process.
         "part.process",
         // Fillet rows wait for quiddity 0.5.6 radius groups (Paul, 2026-11-22).
@@ -1031,9 +1040,15 @@ fn a_nist_part_keeps_all_its_pmi() {
     assert_eq!(
         report.written,
         [
-            // The legacy accept-all writes the approved measurements still
-            // missing from CTC-01. P11 keeps the 12 imported dimensions.
-            "76 dimensions under the general tolerance",
+            // Accept-all on the part read again (decision 4; the frozen 0.2.x capture's 76 were
+            // general.rs's): the rectangle's position with its two basic pitches, and the
+            // plan's 31 general rows, the same rows main's table offered (by located faces;
+            // 13-17, 105-108 and 106-109 now from the other end). P11 keeps the 12 imported
+            // dimensions.
+            "position 1 on hole_patterns.rectangle:0.1.91.92.93.94.95.96",
+            "location 320 basic to holes:91.92 from faces [0, 1]",
+            "location 90 basic to holes:0.1 from faces [93, 94]",
+            "31 dimensions under the general tolerance",
             "material CZ121",
             "general tolerance ISO 2768-m",
             "surface finish Ra 3.2",
@@ -1042,28 +1057,35 @@ fn a_nist_part_keeps_all_its_pmi() {
     );
     let old = read_existing(&loaded).unwrap();
     let new = read_existing(&load(&out, None).unwrap()).unwrap();
-    assert_eq!(old, new);
-    assert_eq!(pmi_of(&out, 0).dimensions.len(), 88); // 12 original plus 76 accepted.
+    // NIST's own PMI reads back as it was; beside it only the rectangle's position and its
+    // two basics, Specify's.
+    assert!(old.iter().all(|o| new.contains(o)));
+    let added: Vec<_> = new.iter().filter(|n| !old.contains(n)).collect();
+    assert_eq!(
+        added.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+        ["320 (basic)", "90 (basic)", "⌖ ⌀1 A B C"]
+    );
+    assert!(
+        added
+            .iter()
+            .all(|n| n.provenance.as_deref() == Some("specify-core:written:v1"))
+    );
+    assert_eq!(pmi_of(&out, 0).dimensions.len(), 45); // 12 original, 2 basics, 31 general.
     // The new per-dimension diagnostics must identify rows of this legacy intent.
     let read = specify_pmi::api::analyse_file(&out, None).unwrap();
     let general = check_general_rows(&intent, &read, &report, &input);
     let already_stated =
         |line: &str| line.ends_with("the file already states it; not written again");
-    assert_eq!(general.len(), 14);
-    assert!(general.iter().all(|line| already_stated(line)));
-    // The Add report names each of the 14 preserved locations once.
-    assert_eq!(
-        report
-            .not_written
-            .iter()
-            .filter(|line| already_stated(line))
-            .count(),
-        14
-    );
+    // The plan already leaves out what the file states: every general row is written.
+    assert!(general.is_empty(), "{general:?}");
+    assert!(!report.not_written.iter().any(|line| already_stated(line)));
     assert_eq!(report.not_written.iter().map(String::as_str).filter(|line| !already_stated(line)).collect::<BTreeSet<_>>(),[
         "shared planner dim:multiple[hole:50.51.56.57,hole:52.53.58.59]/bore.diameter: General contract conflicts with an answered requirement; retained answered intent instead",
         "shared planner dim:pattern[hole:0.1,hole:91.92,hole:93.94,hole:95.96]/bore.diameter: General contract conflicts with an answered requirement; retained answered intent instead",
         "shared planner dim:pattern[hole:71.72,hole:73.74,hole:75.76,hole:89.90]/bore.diameter: General contract conflicts with an answered requirement; retained answered intent instead",
+        // The rectangle's position locates it by basics: its General origin is not written.
+        "shared planner dim:plane:4/to/pattern[hole:0.1,hole:91.92,hole:93.94,hole:95.96]/0: General contract conflicts with an answered requirement; retained answered intent instead",
+        "shared planner dim:plane:6.22/to/pattern[hole:0.1,hole:91.92,hole:93.94,hole:95.96]/1: General contract conflicts with an answered requirement; retained answered intent instead",
     ].into_iter().collect());
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(!text.contains("DRAUGHTING_CALLOUT('Datum "));
