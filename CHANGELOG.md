@@ -6,6 +6,29 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Review notes read as Save writes them** (#338). Before Save, unsaved part answers showed as
+  their raw text in the notes block ("Brass CZ121", "ISO 2768-m", "machined", "⌖ tolerances"),
+  replacing the worded notes; process and locating, which write no note, were listed too. The
+  notes block now keeps the worded notes (marked unsaved) and takes each one's wording from the
+  engine's own notes block as the scene carries it, so "SURFACE FINISH Ra 3.2 UNLESS OTHERWISE
+  STATED" and "Break sharp edges 0.2 max" read the same before and after Save. Material still
+  reads "MATERIAL Brass CZ121" where the file says "MATERIAL: …" (the scene reader does not
+  carry the material's wording to the panel yet).
+- **View cube labels read correctly** (#338). The cube used BoxGeometry's Y-up texture layout in
+  a Z-up scene: BACK and BOTTOM were mirrored, RIGHT and LEFT on their sides. Each face's texture
+  is now laid out from outside, sides upright, TOP upright from the front, BOTTOM from below it.
+- **Planned general diameters are general dimensions** (#338). Planned diameters under the
+  general tolerance (⌀4, ⌀10, ⌀3 on GRM-03) have no question of their own, and were listed under
+  "Drawing annotations" as if another tool's; they are no longer, and where the review lists
+  general dimensions, clicking one opens its line there.
+- **Problems and notes are counted apart** (#338). An info note ("Datum B is not used: …") was
+  counted as "1 problem" in the warning style; the chip now reads "1 note" in the info style
+  (and "N problems" only for warnings). Clicking either unfolds the row holding the line, scrolls
+  to it and focuses it, outlined in the chip's colour.
+- **Callouts laid out again out of view are brought into it** (#338). After Save the re-laid
+  callouts could sit off-screen if the view had been moved. When a new layout puts a callout
+  outside the view, the view is framed again: from the opening view if unmoved, else from the
+  person's own direction, only widened to take in the callouts.
 - **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
   `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
   location axis, only that both face orders write the same origins.

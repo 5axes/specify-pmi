@@ -348,6 +348,32 @@ export function noteStatements(
 }
 
 /**
+ * The notes as Save writes them: each statement in the engine's own wording, the `notation` its
+ * scene item carries (haecceity's notes block), found by its question, or once saved (the file's
+ * items have no question) as the part note whose wording holds the value. A note the scene does
+ * not word keeps the statement's.
+ */
+export function notesAsWritten<T extends { key: string; text: string; question: string }>(
+  notes: readonly T[],
+  part: Readonly<Record<string, string | undefined>>,
+  links: Readonly<Record<string, { readonly question?: string; readonly partNote?: true }>>,
+  scene: ReadonlyMap<string, { readonly kind: string; readonly cells: readonly string[] }> | undefined,
+): T[] {
+  const worded = [...(scene ?? [])].flatMap(([id, label]) =>
+    (label.kind === 'note' && label.cells[0] && links[id] ? [{ link: links[id], text: label.cells[0] }] : []));
+  const taken = new Set<string>();
+  return notes.map((n) => {
+    const value = part[n.key.slice('part:'.length)]?.trim().toLowerCase();
+    const hit = worded.find((w) => !taken.has(w.text) && w.link.question === n.question)
+      ?? worded.find((w) => !taken.has(w.text) && !w.link.question && w.link.partNote
+        && Boolean(value) && w.text.toLowerCase().includes(value!));
+    if (!hit) return n;
+    taken.add(hit.text);
+    return { ...n, text: hit.text };
+  });
+}
+
+/**
  * Words in capitals, but notation as written: a word with a figure in it (10µm, H7/g6, 0.5mm),
  * and units and roughness parameters standing alone.
  */

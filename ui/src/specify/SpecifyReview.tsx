@@ -10,7 +10,7 @@ import { datumChips, freeLetter, removal } from './datums';
 import { bestReferenceView, normalizeDraftingPmi, resolveStatedOrigin } from './drafting-layout';
 import { bestDrawnView, drawnGroupOf, drawnShown, drawnViews, partCentre, splitDrawnViews, withoutNotesBlock, type DrawnPmi, type PartOrigin } from './drawn';
 import { optionHint, waitingHint } from './hints';
-import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, plannedQuestion, ranges, toCsv } from './characteristics';
+import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, notesAsWritten, plannedQuestion, ranges, toCsv } from './characteristics';
 import { as9102 } from './as9102';
 import { xlsx } from '../model/xlsx';
 import { readOnlyEngine } from './read-only';
@@ -251,7 +251,12 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     return Array.isArray(given) ? given.length > 0 : typeof given === 'string' ? given.trim() !== '' : given != null;
   })();
   const partNotes = [
-    ...noteStatements(preview, session.analysis).filter((n) => !readOnly || partSet(n.key.slice('part:'.length))),
+    // Worded as Save writes them: the engine's notes block wording, as the scene carries it.
+    ...notesAsWritten(
+      noteStatements(preview, session.analysis).filter((n) => !readOnly || partSet(n.key.slice('part:'.length))),
+      { ...session.analysis.part, ...preview?.part }, drawnPmi?.links ?? {},
+      sceneSemantic ?? (drawnPmi?.sceneSemantic ? new Map(Object.entries(drawnPmi.sceneSemantic)) : undefined),
+    ),
     ...(Array.isArray(freeNotes) ? freeNotes : []).filter((n): n is string => typeof n === 'string' && n.trim() !== '')
       .map((text, i) => ({ key: `notes:${i}`, text, question: 'part.notes' })),
   ];
@@ -850,7 +855,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   const generalProblems = problems.filter((p) => rowOf(p.about) === null);
   const problemLines = (key: string) => problemsIn(key).map((p) => (
     <button
-      key={`${p.about}:${p.message}`} type="button" className={`problem ${p.severity}`}
+      key={`${p.about}:${p.message}`} type="button" className={`problem ${p.severity}`} data-problem={`${p.about}:${p.message}`}
       onClick={() => openProblem(p.about, p.faces)}
     >
       {p.message}
@@ -894,6 +899,21 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     else if (questions.some((q) => q.id === about)) setCurrent(about);
     if (faces.length) picker.current?.lookAt(faces);
   };
+
+  // The chip's problem or note: what it is about opened, its row unfolded, and its line scrolled to
+  // and focused (it reads in the chip's style).
+  const showProblem = (p: { about: string; message: string; faces: readonly number[] }) => {
+    openProblem(p.about, p.faces);
+    if (rowOf(p.about) === 'datums' && !questions.some((q) => q.id === p.about)) setUnfolded('datums');
+    window.setTimeout(() => {
+      const line = [...(rowsBox.current?.querySelectorAll<HTMLElement>('[data-problem]') ?? [])]
+        .find((el) => el.dataset['problem'] === `${p.about}:${p.message}`);
+      line?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      line?.focus({ preventScroll: true });
+    }, 60);
+  };
+  const warnings = problems.filter((p) => p.severity !== 'info');
+  const infos = problems.filter((p) => p.severity === 'info');
 
   // A datum whose removal has a consequence asks in its row (no native dialog: a host's page and tests are not blocked).
   const [removing, setRemoving] = useState<string | null>(null);
@@ -1020,7 +1040,9 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           selectCalloutRow(id, 'other');
           return;
         }
-        const dimRow = generalDims.find((r) => r.source === `general:${label.id}` || r.source === label.id);
+        const sameFaces = (faces: readonly number[]) => faces.length === label.faces.length && faces.every((f) => label.faces.includes(f));
+        const dimRow = generalDims.find((r) => r.source === `general:${label.id}` || r.source === label.id)
+          ?? (label.group === 'general' ? generalDims.find((r) => !r.source.startsWith('general:existing:') && sameFaces(r.faces)) : undefined);
         if (callOutDimension && dimRow) {
           setUnfolded('dims');
           setSelectedChar(dimRow.id);
@@ -1343,8 +1365,8 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           <details className="pmi-lab-partnotes" open>
             <summary title="The part's notes">Notes (unless otherwise specified):</summary>
             <ol>
-              {partNotes.filter((n) => !oneLabels.notes.some((label) => label.question === n.question)).map((n) => (
-                <li key={n.key}>
+              {partNotes.map((n) => (
+                <li key={n.key} className={onePending.has(n.question) ? 'unsaved' : undefined}>
                   {!readOnly && questions.some((q) => q.id === n.question)
                     ? <button type="button" title="Open its question" onClick={() => {
                       setView('review');
@@ -1499,12 +1521,14 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
                   ✓ Keep all
                 </button>
               )}
-              {problems.length > 0 && (
-                <button
-                  type="button" className="warn"
-                  onClick={() => openProblem(problems[0]?.about ?? '', problems[0]?.faces ?? [])}
-                >
-                  {problems.length} problem{problems.length === 1 ? '' : 's'}
+              {warnings[0] && (
+                <button type="button" className="warn" onClick={() => showProblem(warnings[0]!)}>
+                  {warnings.length} problem{warnings.length === 1 ? '' : 's'}
+                </button>
+              )}
+              {infos[0] && (
+                <button type="button" className="info" onClick={() => showProblem(infos[0]!)}>
+                  {infos.length} note{infos.length === 1 ? '' : 's'}
                 </button>
               )}
               <label>
@@ -1533,7 +1557,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           {generalProblems.length > 0 && (
             <div className="pmi-lab-problems" role="status">
               {generalProblems.map((p) => (
-                <div key={`${p.about}:${p.message}`} className={`problem ${p.severity}`}>
+                <div key={`${p.about}:${p.message}`} className={`problem ${p.severity}`} data-problem={`${p.about}:${p.message}`} tabIndex={-1}>
                   {p.message}
                 </div>
               ))}

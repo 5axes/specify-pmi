@@ -11,6 +11,7 @@ import {
   isDecidedNoCallout, oneViewFile, oneViewLabels, readSceneSemanticLabels, reviewDrawnFromScene, scenePendingState,
 } from '../src/specify/one-view.ts';
 import { chosenForYou } from '../src/specify/chosen.ts';
+import { noteStatements, notesAsWritten } from '../src/specify/characteristics.ts';
 
 const { modulePath, wasmPath } = requireEngine();
 const wasm = await import(pathToFileURL(modulePath).href);
@@ -155,6 +156,72 @@ test('isDecidedNoCallout distinguishes explicit general/none decisions from null
   assert.equal(isDecidedNoCallout(undefined), false);
   assert.equal(isDecidedNoCallout('fit:H7'), false);
   assert.equal(isDecidedNoCallout('tapped:M6'), false);
+});
+
+// #338: before Save the notes block reads as Save writes it -- the engine's worded notes (the scene's
+// notation, haecceity's notes block), never an answer's raw text; process and locating write no note.
+test('unsaved part answers: no bare pending notes; the notes block before Save is the one Save writes', () => {
+  const bytes = gunzipSync(readFileSync('../tests/fixtures/parts/GRM-01_shank.step.gz'));
+  const eng = new wasm.IntentEngine('GRM-01_shank.step', bytes);
+  // The panel's notes, as SpecifyReview words them, from a review and its scene.
+  const panel = (intent, analysis, scene) => {
+    const drawn = drawnFromScene(scene);
+    assert.ok(drawn.ok, drawn.reason);
+    return notesAsWritten(noteStatements(intent, analysis), { ...analysis.part, ...intent.part },
+      drawn.value.links, readSceneSemanticLabels(scene)).map((n) => n.text);
+  };
+  try {
+    const { analysis } = JSON.parse(eng.snapshot());
+    const answers = {
+      'part.material': 'Brass CZ121', 'part.general_tolerance': 'ISO 2768-m', 'part.surface_finish': 'Ra 3.2',
+      'part.edges': 'Break sharp edges 0.2 max', 'part.coating': 'Anodise black', 'part.process': 'machined',
+      'part.locating': 'position tolerances',
+    };
+    const pending = new Map(Object.entries(answers).map(([id, value]) => [id, { kind: 'fill', id, value, text: value }]));
+    const preview = JSON.parse(eng.review(JSON.stringify(answers)));
+    const rows = rowsOf(analysis, preview.questions);
+    const out = oneViewLabels(preview.intent, analysis, rows, oneViewFile(null, analysis, rows, new Map()), pending, answers, new Set(), false);
+    assert.deepEqual(out.notes.map((n) => n.cells[0]), [], 'no raw answer shown as a note');
+
+    const planned = JSON.parse(eng.pmiScene(JSON.stringify({ answers })));
+    const before = panel(preview.intent, analysis, planned);
+    // The notes block Save writes, as the engine draws it: "N  TEXT" under its heading.
+    const block = drawnFromScene(planned).value.presentation.items['part.coating']
+      .find((g) => g.id === 'generated:general-notes').text.slice(1).map((line) => line.replace(/^\d+\s+/, ''));
+    for (const text of before.filter((t) => !t.startsWith('MATERIAL'))) assert.ok(block.includes(text), `${text} is in ${block.join(' | ')}`);
+    assert.ok(before.includes('SURFACE FINISH Ra 3.2 UNLESS OTHERWISE STATED'), before.join(' | '));
+    assert.ok(!before.some((t) => /machined|position tolerances/i.test(t)), 'process and locating are no notes');
+
+    const saved = JSON.parse(eng.edit(JSON.stringify({ fill: answers })));
+    assert.ok(saved.written, 'Save succeeds');
+    const eng2 = new wasm.IntentEngine('GRM-01_shank.specified.step', new Uint8Array(saved.bytes));
+    try {
+      const snap2 = JSON.parse(eng2.snapshot());
+      const rev2 = JSON.parse(eng2.review(JSON.stringify(snap2.analysis.resume?.answers ?? {})));
+      const after = JSON.parse(wasm.pmiScene(new Uint8Array(saved.bytes), undefined));
+      assert.deepEqual(panel(rev2.intent, snap2.analysis, after), before, 'before Save reads as after');
+    } finally { eng2.free(); }
+  } finally { eng.free(); }
+});
+
+// #338: a planned general diameter has no question of its own (general lengths do); it is what
+// the general tolerance covers, never listed as another tool's "Drawing annotation".
+test('planned general diameters are general dimensions, not foreign drawing annotations', () => {
+  const eng = new wasm.IntentEngine('pin.step', readFileSync('../tests/fixtures/parts/pin.step'));
+  try {
+    const { analysis } = JSON.parse(eng.snapshot());
+    const answers = JSON.parse(wasm.acceptDefaults(JSON.stringify(analysis), '{}'));
+    const review = JSON.parse(eng.review(JSON.stringify(answers)));
+    const scene = JSON.parse(eng.pmiScene(JSON.stringify({ answers })));
+    const diameters = Object.entries(scene.specify).filter(([id, v]) => v.general && id.endsWith('/diameter'));
+    assert.ok(diameters.length > 0 && diameters.every(([, v]) => v.question === undefined), 'the pin has a planned general diameter, with no question');
+    const read = reviewDrawnFromScene(scene, analysis);
+    assert.ok(read.ok, read.reason);
+    const rows = rowsOf(analysis, review.questions);
+    const file = oneViewFile(read.value, analysis, rows, new Map());
+    assert.deepEqual([...file.extras.values()].map((l) => l.cells[0]), [], 'no drawing annotations');
+    for (const [id] of diameters) assert.equal(file.labels.get(id)?.group, 'general', `${id} is a general dimension`);
+  } finally { eng.free(); }
 });
 
 test('Ø8 general-tolerance hole never gets a ⊕ gap marker or floating pill before Keep all, after Keep all, when answered general, or after Save', () => {

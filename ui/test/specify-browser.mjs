@@ -196,6 +196,21 @@ try {
     assert.ok(await panel(page).locator('.pmi-lab-item.on button:not([disabled])').count() > 0, 'an open question has live answer buttons');
     await page.close();
   }
+  // #338: an info note is counted as a note, in the info style, not as a problem; its chip unfolds
+  // the row holding its line, scrolls the line into view and focuses it.
+  {
+    const page = await openPage(false, 'test/fixtures/gramil_shaft_before.step.gz');
+    const review = panel(page).locator('.pmi-lab-review');
+    await check(review.getByRole('button', { name: '1 note' })).toHaveClass(/\binfo\b/);
+    await check(review.getByRole('button', { name: /problem/ })).toHaveCount(0);
+    await panel(page).locator('.pmi-lab-rows').evaluate((box) => { box.scrollTop = box.scrollHeight; });
+    await review.getByRole('button', { name: '1 note' }).click();
+    await check(panel(page).locator('.pmi-lab-row-head', { hasText: 'Datums' })).toHaveAttribute('aria-expanded', 'true');
+    const line = panel(page).locator('.problem.info', { hasText: 'Datum B is not used' });
+    await check(line).toBeFocused();
+    await check(line).toBeInViewport();
+    await page.close();
+  }
   // Read only: a PMI viewer. The spindle Specify wrote (semantic PMI linked to graphical PMI) shows what is
   // set; nothing to answer, tick, export or change.
   {
