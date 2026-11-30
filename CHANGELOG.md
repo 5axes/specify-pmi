@@ -6,6 +6,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Test: rows new since an earlier save are numbered after its rows** (#319). Checked, not
+  reproduced: a reopened file keeps every stored characteristic number and new rows take numbers
+  above them (GRM-02 saved without its curved-end locations, then saved with them: #1–#13 kept,
+  the three curved-end rows #14–#16). The material balloon's 12 → 14 in the review came from a
+  host without number metadata numbering a file with no PMI in row order, where the plan now has
+  two more rows; nothing stored was renumbered.
 - **Test: the writer's upgrade of an old intent takes the process the file states** (#319). Fixed
   in rc.2 (the draft limit is the answer's process, else the file's, else machined); now pinned on
   NIST FTC-07 stating cast: an old intent that located its draft faces is upgraded with the 5°

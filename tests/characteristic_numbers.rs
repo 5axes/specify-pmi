@@ -1357,3 +1357,85 @@ fn a_carried_history_cannot_reuse_numbers_retired_in_the_destination_file() {
             .contains("different geometry")
     );
 }
+
+/// #319 (checked on rc.3 main, not reproduced): a file saved by an earlier release keeps its
+/// characteristic numbers when it is reopened and saved with rows that release did not plan.
+/// GRM-02 is saved without its curved-end locations (#314, new since 0.3), as an earlier
+/// release planned it; reopened and saved with every default, each earlier number stays on
+/// its requirement and the curved-end rows are numbered after them, never first.
+#[test]
+fn rows_new_since_an_earlier_save_are_numbered_after_its_rows() {
+    let loaded = load("parts/GRM-02_shaft.step");
+    let intent = |p: &part::LoadedPart| {
+        let analysis = api::analyse(p).unwrap();
+        let mut answers = json!({"part.material": "steel"})
+            .as_object()
+            .unwrap()
+            .clone();
+        loop {
+            match rules::apply_with_defaults(&analysis, &answers, true) {
+                Ok(intent) => break intent,
+                Err(e) => {
+                    let msg = e.to_string();
+                    let (id, _) = msg.split_once(": choose ").expect(&msg);
+                    assert!(!answers.contains_key(id), "{msg}");
+                    answers.insert(id.to_owned(), json!("none"));
+                }
+            }
+        }
+    };
+    let to_curved_end = |row: &Map<String, Value>| {
+        use quiddity::dimensioning::{Kind, Required};
+        row.get("planner")
+            .and_then(|planner| {
+                serde_json::from_value::<Required>(planner["required"].clone()).ok()
+            })
+            .is_some_and(|r| match r.kind {
+                Kind::Location { from, to, .. } => {
+                    from.feature.starts_with("end:") || to.feature.starts_with("end:")
+                }
+                _ => false,
+            })
+    };
+    let mut earlier = intent(&loaded);
+    let before = earlier.general.len() + earlier.requirements.len();
+    earlier.general.retain(|r| !to_curved_end(r));
+    earlier.requirements.retain(|r| !to_curved_end(r));
+    let dropped = before - earlier.general.len() - earlier.requirements.len();
+    assert!(dropped > 0, "GRM-02 plans locations to a curved end");
+    let first = back(writer::write_bytes(&loaded, &earlier, None).unwrap().0);
+    let old = numbers(&first);
+    assert!(!old.is_empty());
+
+    let now = intent(&first);
+    assert!(
+        now.general
+            .iter()
+            .chain(&now.requirements)
+            .any(to_curved_end),
+        "reopened, the curved-end rows are planned"
+    );
+    let second = back(writer::write_bytes(&first, &now, None).unwrap().0);
+    let new = numbers(&second);
+    let high = old.iter().map(|c| c.number).max().unwrap();
+    for o in &old {
+        let n = new
+            .iter()
+            .find(|c| c.number == o.number)
+            .unwrap_or_else(|| panic!("#{} retired: {o:?}", o.number));
+        assert_eq!((&n.kind, &n.r#type), (&o.kind, &o.r#type), "#{}", o.number);
+        assert_eq!(
+            (&n.faces, &n.reference),
+            (&o.faces, &o.reference),
+            "#{}",
+            o.number
+        );
+    }
+    let added: Vec<u64> = new
+        .iter()
+        .map(|c| c.number)
+        .filter(|n| !old.iter().any(|o| o.number == *n))
+        .collect();
+    assert!(added.len() >= dropped, "{added:?}");
+    assert!(added.iter().all(|n| *n > high), "{added:?} after #{high}");
+}
