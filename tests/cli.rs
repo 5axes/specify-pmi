@@ -203,9 +203,18 @@ fn grm05_row<'a>(analysis: &'a Value, id: &str) -> &'a Value {
 }
 
 fn grm05_written(analysis: &Value, face: u64, nominal: f64) -> bool {
+    // Each length is written from its row's first face (`length:planes:<from>-<face>`): the
+    // 32 from face 3, the others from 2 (B).
+    let (id, ..) = GRM05_LENGTHS.iter().find(|l| l.1 == face).unwrap();
+    let from: u64 = id["length:planes:".len()..]
+        .split('-')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     analysis["existing"].as_array().unwrap().iter().any(|item| {
         item["type"] == "Location_LinearDistance"
-            && item["faces"] == json!([2])
+            && item["faces"] == json!([from])
             && item["faces2"] == json!([face])
             && item["value"].as_f64() == Some(nominal)
     })
