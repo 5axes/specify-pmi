@@ -805,8 +805,14 @@ pub(super) fn applied_pmi(
         lines = planned;
         lines.datum_sizes.extend(datum_sizes);
         lines.waiting = waiting;
-        keep_untouched(&mut pmi, before, &changed_items, &nominals)
-            .map_err(|e| whole(e.to_string()))?;
+        keep_untouched(
+            &mut pmi,
+            before,
+            &changed_items,
+            &nominals,
+            &crate::existing::file_length_unit(loaded_clean),
+        )
+        .map_err(|e| whole(e.to_string()))?;
         // A change replaces its row's own items: it never adds a location dimension beside
         // one the row shares with another feature (another tool's group dimension, say).
         if mode == Mode::Add {

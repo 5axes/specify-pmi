@@ -419,7 +419,7 @@ fn drill_point_depth_ends_at_the_cylindrical_shoulder_not_the_cone_length() {
     model.features = features.clone();
     model.dimensions = vec![{
         let mut dimension = Dimension::new(kind, DimTolerance::None);
-        dimension.nominal = Some(mm(planned.required.nominal).unwrap());
+        dimension.nominal = Some(mm(planned.required.nominal, &LengthUnit::Millimetre).unwrap());
         dimension
     }];
     let source = Source::of(&loaded.bytes).unwrap();
@@ -690,7 +690,7 @@ fn an_oblique_counterbore_entry_uses_a_derived_axial_point() {
     model.features = features;
     model.dimensions.push({
         let mut dimension = Dimension::new(kind, DimTolerance::None);
-        dimension.nominal = Some(mm(planned.required.nominal).unwrap());
+        dimension.nominal = Some(mm(planned.required.nominal, &LengthUnit::Millimetre).unwrap());
         dimension
     });
     let source = Source::of(&loaded.bytes).unwrap();
@@ -1110,4 +1110,74 @@ fn start_of(
         .iter()
         .find(|d| &d.role == role)
         .map_or_else(|| hole.start.clone(), |d| d.start.clone())
+}
+
+/// New lengths are written in the file's unit by exact decimal division of the millimetre
+/// value's Part 21 text: an exact quotient as is, else half-even at 1e-9 of the unit.
+#[test]
+fn lengths_divide_exactly_into_the_written_unit() {
+    let inch = |x: f64| {
+        written_decimal(x, &LengthUnit::Inch)
+            .unwrap()
+            .as_str()
+            .to_string()
+    };
+    assert_eq!(inch(101.6), "4.");
+    assert_eq!(inch(1.27), "0.05");
+    assert_eq!(inch(25.4), "1.");
+    assert_eq!(inch(0.0254), "0.001");
+    // Float noise on an inch value: no exact quotient, so 1e-9 inch, which is 4.
+    assert_eq!(inch(101.600_000_000_000_01), "4.");
+    // A metric value: 0.39370078740157… rounds to nine places.
+    assert_eq!(inch(10.), "0.393700787");
+    assert_eq!(inch(-1.27), "-0.05");
+    assert_eq!(inch(-10.), "-0.393700787");
+    assert_eq!(inch(0.), "0.");
+    // Half-even at the ninth place: 1.27e-8 mm is exactly 5e-10 in (exact, kept), and a value
+    // a hair from it is rounded, never to "-0.".
+    assert_eq!(inch(1.27e-8), "0.0000000005");
+    assert_eq!(inch(-1e-12), "0.");
+    assert_eq!(
+        written_decimal(304.8, &LengthUnit::Foot).unwrap().as_str(),
+        "1."
+    );
+    assert_eq!(
+        written_decimal(25.4, &LengthUnit::Foot).unwrap().as_str(),
+        "0.083333333"
+    );
+    assert_eq!(
+        written_decimal(12.5, &LengthUnit::Centimetre)
+            .unwrap()
+            .as_str(),
+        "1.25"
+    );
+    assert_eq!(
+        written_decimal(12.5, &LengthUnit::Metre).unwrap().as_str(),
+        "0.0125"
+    );
+    assert_eq!(
+        written_decimal(0.0125, &LengthUnit::Micrometre)
+            .unwrap()
+            .as_str(),
+        "12.5"
+    );
+    // Millimetres are the shortest REAL text, as before.
+    assert_eq!(
+        written_decimal(101.6, &LengthUnit::Millimetre)
+            .unwrap()
+            .as_str(),
+        "101.6"
+    );
+    // An unnamed unit whose size is not a power of ten (3 mm) rounds as inch does; a
+    // terminating quotient below the ninth place is kept whole.
+    let three = LengthUnit::Other {
+        name: "three".into(),
+        metres: Decimal::parse("0.003").unwrap(),
+    };
+    assert_eq!(
+        exact_quotient("0.0000000045", &three).unwrap(),
+        "0.0000000015"
+    );
+    assert_eq!(exact_quotient("1.", &three).unwrap(), "0.333333333");
+    assert_eq!(exact_quotient("2.", &three).unwrap(), "0.666666667");
 }
