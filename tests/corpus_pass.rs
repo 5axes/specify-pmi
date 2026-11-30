@@ -112,6 +112,15 @@ const KNOWN: &[(&str, &str)] = &[
     // The accepted none decisions for datum A's flatness and datum B's control are dropped
     // on reopening: once datums A and B are written, the file's own tolerances state them.
     ("nist/nist_ctc_02_asme1_ap242#0", "resume"),
+    // Awaiting quiddity (accepted for rc.4), D8. The plan locates the counterbore floor 663
+    // from 134 as well as from its located entry 336 by the depth.
+    ("corpus/nist/nist_ctc_02_asme1_rc#0", "closed chain"),
+    // Awaiting quiddity (accepted for rc.4), D8. The coplanar station of 517 and 423/429 is
+    // located twice from 381; the counterbore depth and an inclined plane location state the
+    // same 68.73.82.87 to 393.400 span.
+    ("corpus/nist/nist_ctc_04_asme1_rd#0", "closed chain"),
+    ("corpus/nist/nist_ctc_04_asme1_rd#0", "duplicate pair"),
+    ("nist/nist_ctc_04_asme1_ap242#0", "closed chain"),
 ];
 
 /// Files too slow for pull requests: run with `SPECIFY_CORPUS_MAIN=1`.

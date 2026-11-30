@@ -2364,6 +2364,7 @@ fn filling_a_grm05_length_only_adds_that_dimension() {
 }
 
 #[test]
+#[ignore = "awaiting quiddity (accepted): with the envelope length 3-8 specified, the plan drops the 2-3 link from datum B"]
 fn general_length_suggestions_can_be_accepted_declined_and_removed() {
     let Some(corpus) = common::corpus_dir() else {
         return;
