@@ -475,13 +475,31 @@ fn locations(
             continue;
         };
         // A location measured from a datum itself (`Feature::Datum`: NIST CTC-02's B, the
-        // centre plane its targets set up) has no face support to chain: its origin is the
-        // datum's plane, which these face rules do not read. The CTC-02 feature-table test
-        // checks those locations (written from the file's DATUM, read back to their rows).
-        if [from, to]
-            .iter()
-            .any(|f| matches!(pmi.features.get(f.0), Some(pmi::Feature::Datum(_))))
-        {
+        // centre plane its targets set up) is one end of a pair like any other: keyed by its
+        // datum (one per label), it must not repeat. It has no face support to chain (its
+        // origin is the datum's plane, which the face rules below do not read); the CTC-02
+        // feature-table test checks those locations (written from the file's DATUM, read back
+        // to their rows).
+        let datum_key = |f: &pmi::FeatureId| match pmi.features.get(f.0) {
+            Some(pmi::Feature::Datum(d)) => pmi
+                .datums
+                .get(d.0)
+                .map(|d| format!("datum:{}", d.label().as_str())),
+            _ => None,
+        };
+        if let (Some(_), _) | (_, Some(_)) = (datum_key(from), datum_key(to)) {
+            let end = |f: &pmi::FeatureId| {
+                datum_key(f).unwrap_or_else(|| format!("faces:{:?}", faces(pmi, *f)))
+            };
+            let (mut ka, mut kb) = (end(from), end(to));
+            if ka > kb {
+                std::mem::swap(&mut ka, &mut kb);
+            }
+            if !pairs.insert((ka.clone(), kb.clone())) && report {
+                errors
+                    .borrow_mut()
+                    .push(format!("duplicate pair: {} {ka} {kb}", at));
+            }
             continue;
         }
         let (mut a, mut b) = (faces(pmi, *from), faces(pmi, *to));
