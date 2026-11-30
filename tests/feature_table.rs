@@ -1730,7 +1730,10 @@ fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
     // written with another value.
     let picked = apply(json!({"fill": {"part.material": "Steel", "extra.1":
         {"faces": [12], "kind": "distance", "reference": [0], "value": "±0.2"}}}));
-    let refused = format!("{:?}", picked.err().expect("refused"));
+    let Err(refused) = picked else {
+        panic!("a picked distance from the curved face is refused")
+    };
+    let refused = format!("{refused:?}");
     assert!(
         refused.contains("measure a distance from flat faces"),
         "{refused}"
