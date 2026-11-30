@@ -302,9 +302,17 @@ pub(super) fn explicit_limits(row: &mut Dimension) {
     }
 }
 
+/// A planned nominal as the writer writes it: at Specify's six decimal places in mm
+/// (`writer.rs`), shortest (`32`, `56.855272`), so the value approved is the value saved and
+/// read back.
+fn nominal_text(nominal: f64) -> String {
+    let text = crate::pyfmt::repr(crate::rules::round(nominal, 6) + 0.);
+    text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+}
+
 fn notation(row: &Dimension, key: &str) -> Option<String> {
     let nominal = row.get(key)?.as_f64()?;
-    let mut text = crate::pyfmt::g(nominal);
+    let mut text = nominal_text(nominal);
     if let Some(upper) = row.get("upper").and_then(Value::as_f64) {
         text.push_str(&format!(" ±{}", crate::pyfmt::g(upper)));
     }

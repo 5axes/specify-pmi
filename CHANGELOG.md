@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A suggested general dimension shows its nominal as Save writes it** (six decimal places in mm,
+  shortest form): the cast bearing unit's length was offered as 56.8553 but written as 56.855272, so
+  the saved file read back another number and approving it again was an edit. Now it reads 56.855272
+  before and after Save.
 - **Tilted faces on machined, printed and sheet-metal parts are dimensioned; on moulded and cast
   parts faces within 5° are treated as draft.** The dimensioning plan takes its draft limit from the
   part's process (the answer, else the file's, else machined).
