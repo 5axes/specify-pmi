@@ -276,6 +276,13 @@ impl Case {
         Some(decompressed(&path, inner))
     }
 
+    /// The artifact `name` exactly as it was captured, with no refresh or backfill: for tests
+    /// about the frozen captures themselves.
+    pub fn captured(&self, name: &str) -> Option<Value> {
+        let path = self.dir.join(format!("{name}.json.gz"));
+        path.is_file().then(|| read_json_gz(&path))
+    }
+
     /// The artifact `name` (`analysis`, `apply`, `serve`, ..: `<name>.json.gz`), if the case
     /// has it. A recorded failure is an artifact too (`is_error`).
     pub fn artifact(&self, name: &str) -> Option<Value> {
