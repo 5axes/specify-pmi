@@ -1481,26 +1481,19 @@ fn writing_twice_gives_identical_bytes() {
 
 // --- requirements on no faces (question Q17) -----------------------------------------------------
 
-/// Python's own accept-defaults intent of a corpus case whose rules give a hole's requirements
-/// `faces: []` is reconciled by stable recognition identity where possible. Truly unbound
-/// requirements remain Q17 diagnostics; unsupported planner quantities are reported too.
+/// The accept-defaults intent of a corpus case, its analysis first changed by `edit`: a
+/// requirement whose rules give it `faces: []` is a Q17 diagnostic and the rest is written.
 /// Every writable requirement is verified by reading back. Skipped without the corpus.
-fn write_the_rest(name: &str, faceless: &[&str], frozen: bool) {
+fn write_the_rest(name: &str, edit: fn(&mut Value), faceless: &[&str]) {
     let case = common::case(name);
     let Some(input) = case.input() else {
         return;
     };
     let given = case.meta["answers"].as_object().cloned();
     let loaded = load(&input, None).unwrap();
-    // Retain the frozen radius-filter evidence. The shared input supplies exact
-    // recognition identities, so generated answered bores can recover their supports.
-    let live = specify_pmi::api::analyse(&loaded).unwrap();
-    let mut analysis = if frozen {
-        case.artifact("analysis").unwrap()
-    } else {
-        live.clone()
-    };
-    analysis["dimensioning"] = live["dimensioning"].clone();
+    let mut analysis = case.artifact("analysis").unwrap();
+    analysis["dimensioning"] = specify_pmi::api::analyse(&loaded).unwrap()["dimensioning"].clone();
+    edit(&mut analysis);
     let intent =
         specify_pmi::rules::apply_with_defaults(&analysis, given.as_ref().unwrap(), true).unwrap();
     let dir = temp(&name.replace('/', "_"));
@@ -1578,8 +1571,21 @@ fn write_the_rest(name: &str, faceless: &[&str], frozen: bool) {
 
 #[test]
 fn a_pattern_on_no_faces_is_listed_and_the_rest_written() {
+    // A fresh analysis gives cgb217's pattern its bores (quiddity's HoleRecord.bore_faces);
+    // the Q17 refusals came from the frozen 0.2.x capture's radius filter, which is no longer
+    // read. The guard is kept by a pattern whose holes record no bore faces.
+    fn no_bores(analysis: &mut Value) {
+        for f in analysis["features"].as_array_mut().unwrap() {
+            if ["holes:105.106", "holes:107.108", "holes:109.110"]
+                .contains(&f["id"].as_str().unwrap())
+            {
+                f["record"]["bore_faces"] = json!([]);
+            }
+        }
+    }
     write_the_rest(
         "corpus/cadgenbench_inputs/cgb217",
+        no_bores,
         &[
             "the size on hole_patterns.set:105.106.107.108.109.110",
             "the position tolerance on hole_patterns.set:105.106.107.108.109.110",
@@ -1592,9 +1598,8 @@ fn a_pattern_on_no_faces_is_listed_and_the_rest_written() {
 fn a_recognised_bore_recovers_its_answered_supports_instead_of_becoming_q17() {
     // Its H11 size, two basics and position were once lost to an exact radius comparison.
     // quiddity's exact bore faces (HoleRecord.bore_faces, joint list 1.10) now give the
-    // rules every bore, so the live analysis keeps them all; the frozen analysis predates
-    // bore_faces.
-    write_the_rest("corpus/mfcadpp/1004", &[], false);
+    // rules every bore; the capture predates them, so the case's analysis is read again.
+    write_the_rest("corpus/mfcadpp/1004", |_| {}, &[]);
 }
 
 #[test]
