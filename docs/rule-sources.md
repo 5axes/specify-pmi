@@ -188,8 +188,8 @@ default on the corpus and fixture analyses has one. Where it appears:
 | `datums.prismatic.b` | convention | — | largest flat face square to A |
 | `datums.prismatic.c` | convention | — | largest flat face square to A and B |
 | `datums.turned.a` | convention | — | axis of the largest plain turned seat |
-| `datums.turned.b` | convention | — | locating face perpendicular to A |
-| `datums.none` | convention | — | no face proposed (empty) |
+| `datums.turned.b` | convention | — | locating face perpendicular to A, proposed in position mode only while a tolerance cites B |
+| `datums.none` | convention | — | no face proposed (empty), including a turned shoulder no tolerance cites |
 | `datums.control.none` | convention | — | no flatness or datum control |
 | `holes.function.clearance` | standard | ISO 273 | `clearance:<bolt>` |
 | `holes.function.tapped` | convention | ISO 261 (coarse pitch: the thread size; the tap-drill match is Specify's) | `tapped:<size>` |

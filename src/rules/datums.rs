@@ -531,13 +531,63 @@ fn respecting_given(
     Ok((a, b, c))
 }
 
+/// Whether a turned part's proposed shoulder B is cited by nothing, so is not proposed. A datum
+/// is identified only where a tolerance refers to it (ISO 5459, ASME Y14.5): B is needed when
+/// a tolerance's datum frame names it (a position from A|B, a runout from an A|B frame, an
+/// added requirement citing B), or a tertiary C is given. A tolerance on the shoulder itself
+/// (its perpendicularity or axial runout to A) refers to A only, and a length measured from
+/// the shoulder is a dimension origin, not a datum reference: neither needs B. `qs` are the
+/// questions asked with B proposed, so the answers decide it each time: an answer that comes
+/// to cite B brings B back. Only a planar default B, in position mode, with no datum B given
+/// and none in the file; in ± mode the datums are where the part is measured from.
+pub(crate) fn shoulder_uncited(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    qs: &[Question],
+) -> Result<bool> {
+    if !ctx.in_file.is_empty()
+        || answers.contains_key("datum.B")
+        || answers.get("datum.C").is_some_and(py::truthy)
+        || py::is_str(
+            super::answer(answers, qs, "part.locating"),
+            super::LOCATING[1],
+        )
+        || turned_seat(ctx, answers)?.is_none()
+    {
+        return Ok(false);
+    }
+    let b: Vec<i64> = qs
+        .iter()
+        .find(|q| q.id == "datum.B")
+        .and_then(|q| q.default.as_ref())
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    if b.is_empty() || classify(&b, &ctx.faces)? != Some(DatumKind::Plane) {
+        return Ok(false);
+    }
+    if crate::extras::cited(answers)?.contains("B") {
+        return Ok(false);
+    }
+    let cites = qs.iter().any(|q| {
+        q.frame
+            .as_deref()
+            .is_some_and(|f| f.split('|').any(|x| x == "B"))
+            && super::answer(answers, qs, &q.id)
+                .is_some_and(|v| py::truthy(v) && !py::is_str(Some(v), NONE))
+    });
+    Ok(!cites)
+}
+
 /// `_datum_questions`: the letters in `propose`, A to C with their defaults (a letter beyond C
 /// asked empty); any letter the person has given or removed, always. A file with datums has its
-/// frame: only the letters it lacks are asked, and none is proposed.
+/// frame: only the letters it lacks are asked, and none is proposed. With `uncited_shoulder`
+/// ([`shoulder_uncited`]) B is asked empty.
 pub(crate) fn datum_questions(
     ctx: &Ctx<'_>,
     answers: &Map<String, Value>,
     propose: &str,
+    uncited_shoulder: bool,
 ) -> Result<Vec<Question>> {
     let by_dimensions = py::is_str(answers.get("part.locating"), super::LOCATING[1]);
     let why = if by_dimensions {
@@ -574,7 +624,12 @@ pub(crate) fn datum_questions(
         let (a, b, c) = &respecting_given(ctx, answers, ctx.default_datums_with(answers)?)?;
         for (x, d) in [('A', a), ('B', b), ('C', c)] {
             if propose.contains(x) {
-                defaults.push((x, d.clone()));
+                let d = if x == 'B' && uncited_shoulder {
+                    Vec::new()
+                } else {
+                    d.clone()
+                };
+                defaults.push((x, d));
             }
         }
         let mut contact = None;
@@ -623,6 +678,12 @@ pub(crate) fn datum_questions(
             format!("Which face(s), hole or boss is datum {letter}? (empty for none)")
         };
         let (basis, source) = match letter {
+            'B' if uncited_shoulder => (
+                "No tolerance refers to a shoulder datum: a datum is identified only where a \
+                 tolerance is measured from it. B is proposed once one is."
+                    .to_string(),
+                &sources::DATUM_NONE,
+            ),
             _ if default.is_empty() => (String::new(), &sources::DATUM_NONE),
             'A' => (basis_a.clone(), source_a),
             'B' => (basis_b.to_string(), source_b),

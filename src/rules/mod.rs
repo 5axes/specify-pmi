@@ -730,10 +730,25 @@ fn all_questions(
     Ok(out)
 }
 
+/// The questions, with a turned part's shoulder B proposed only while something cites it
+/// (`datums::shoulder_uncited`): asked with B, then again without it when nothing does.
 fn every_question(
     ctx: &Ctx<'_>,
     answers: &Map<String, Value>,
     propose: &str,
+) -> Result<Vec<Question>> {
+    let out = asked_questions(ctx, answers, propose, false)?;
+    if !datums::shoulder_uncited(ctx, answers, &out)? {
+        return Ok(out);
+    }
+    asked_questions(ctx, answers, propose, true)
+}
+
+fn asked_questions(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    propose: &str,
+    uncited_shoulder: bool,
 ) -> Result<Vec<Question>> {
     // Every front end reaches the rules here: an ID no question can have is refused, never
     // ignored (#126).
@@ -811,7 +826,7 @@ fn every_question(
     for (key, extra) in extras::given(answers) {
         extras::check(key, extra, &ctx.faces)?;
     }
-    let asked_datums = datums::datum_questions(ctx, answers, propose)?;
+    let asked_datums = datums::datum_questions(ctx, answers, propose, uncited_shoulder)?;
     let datums = datums::chosen_datums(ctx, answers, &asked_datums)?;
     let mut controls = Vec::new();
     for letter in datums.letters() {

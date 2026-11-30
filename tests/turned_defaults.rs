@@ -25,7 +25,10 @@ fn q<'a>(qs: &'a [Question], id: &str) -> &'a Question {
         .unwrap_or_else(|| panic!("missing {id}"))
 }
 
-fn check(a: &Value, axis: &[i64], shoulder: &[i64], hole: Option<&str>) {
+/// `cited`: whether a position the defaults propose is measured from the shoulder (an
+/// off-axis hole, from A|B). Only then is B proposed in position mode: a datum is identified
+/// only where a tolerance refers to it. In ± mode the shoulder is a measurement origin.
+fn check(a: &Value, axis: &[i64], shoulder: &[i64], hole: Option<&str>, cited: bool) {
     let ctx = Ctx::new(a).unwrap();
     let defaults = ctx.default_datums().unwrap();
     assert_eq!(defaults, &(axis.to_vec(), shoulder.to_vec(), vec![]));
@@ -55,9 +58,20 @@ fn check(a: &Value, axis: &[i64], shoulder: &[i64], hole: Option<&str>) {
             Some("A")
         );
         assert_eq!(q(&qs, "datum.A").default, Some(json!(axis)));
-        assert_eq!(q(&qs, "datum.B").default, Some(json!(shoulder)));
         assert!(q(&qs, "datum.A").basis.contains("plain turned seat"));
-        assert!(q(&qs, "datum.B").basis.contains("perpendicular to A"));
+        if cited {
+            assert_eq!(q(&qs, "datum.B").default, Some(json!(shoulder)));
+            assert!(q(&qs, "datum.B").basis.contains("perpendicular to A"));
+        } else {
+            assert_eq!(q(&qs, "datum.B").default, Some(json!([])));
+            assert!(q(&qs, "datum.B").basis.contains("No tolerance refers"));
+            assert!(
+                !problems(a, &Map::new())
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["message"].as_str().unwrap().contains("is not used"))
+            );
+        }
         assert!(!qs.iter().any(|q| q.id == "datum.A.flatness"));
         let intent = accepted_preview(a, &Map::new());
         let pos = intent
@@ -80,19 +94,29 @@ fn check(a: &Value, axis: &[i64], shoulder: &[i64], hole: Option<&str>) {
 
 #[test]
 fn real_turned_analyses_choose_an_axis_and_perpendicular_face() {
+    // string_post's holes:5 is off the axis, positioned from A|B; the thumbwheel's only hole
+    // is coaxial, positioned from A alone.
     check(
         &captured("gramel/string_post"),
         &[0],
         &[8],
         Some("holes:17.19"),
+        true,
     );
     check(
         &captured("gramel/GRM-03_thumbwheel_drive_screw"),
         &[6],
         &[0],
         Some("holes:12.13"),
+        false,
     );
-    check(&captured("gramel/GRM-05_depth_lock_bolt"), &[0], &[2], None);
+    check(
+        &captured("gramel/GRM-05_depth_lock_bolt"),
+        &[0],
+        &[2],
+        None,
+        false,
+    );
 }
 
 // Whether a part is turned (one principal axis, dominating the lateral planes) is quiddity's
@@ -225,9 +249,11 @@ fn live_corpus_turned_datums() {
         // The same assertions run against actual recognition. Quiddity #216 adds the
         // planar floors (19 and 13) to these hole IDs; datum expectations stay exact.
         match name {
-            "gramel/string_post" => check(&a, &[0], &[8], Some("holes:17.19")),
-            "gramel/GRM-03_thumbwheel_drive_screw" => check(&a, &[6], &[0], Some("holes:12.13")),
-            _ => check(&a, &[0], &[2], None),
+            "gramel/string_post" => check(&a, &[0], &[8], Some("holes:17.19"), true),
+            "gramel/GRM-03_thumbwheel_drive_screw" => {
+                check(&a, &[6], &[0], Some("holes:12.13"), false)
+            }
+            _ => check(&a, &[0], &[2], None, false),
         }
     }
 }
@@ -305,7 +331,9 @@ fn check_thumbwheel(a: &Value) {
     assert!(ctx.faces.at(2).unwrap().area().unwrap() > ctx.faces.at(9).unwrap().area().unwrap());
     let qs = questions(a, &given).unwrap();
     assert_eq!(q(&qs, "datum.A").default, Some(json!([2])));
-    assert_eq!(q(&qs, "datum.B").default, Some(json!([0])));
+    // The shoulder is the candidate B, but its only position (the coaxial M2) is from A
+    // alone, so nothing cites it and it is not proposed.
+    assert_eq!(q(&qs, "datum.B").default, Some(json!([])));
     assert!(!qs.iter().any(|q| q.id == "diameter.runout:turned_steps:2"));
     assert_eq!(
         q(&qs, "diameter.runout:turned_steps:3").frame.as_deref(),
@@ -313,7 +341,7 @@ fn check_thumbwheel(a: &Value) {
     );
     let intent = accepted_preview(a, &given);
     assert_eq!(intent.datums[0]["faces"], json!([2]));
-    assert_eq!(intent.datums[1]["faces"], json!([0]));
+    assert_eq!(intent.datums.len(), 1);
     assert!(
         intent
             .requirements
@@ -350,7 +378,7 @@ fn check_thumbwheel(a: &Value) {
 }
 
 #[test]
-fn thumbwheel_uses_the_plain_five_mm_seat_and_its_shoulder() {
+fn thumbwheel_uses_the_plain_five_mm_seat_and_proposes_no_uncited_shoulder() {
     check_thumbwheel(&captured("gramel/GRM-03_thumbwheel_drive_screw"));
     if let Some(root) = common::corpus_dir() {
         let loaded = specify_pmi::part::load(
@@ -480,11 +508,18 @@ fn interrupted_shaft_uses_main_axis_and_end_seat_instead_of_window_walls() {
     common::assert_near(ctx.faces.at(0).unwrap().radius().unwrap(), 4.0);
     let qs = questions(&a, &Map::new()).unwrap();
     assert_eq!(q(&qs, "datum.A").default, Some(json!([0])));
-    assert_eq!(q(&qs, "datum.B").default, Some(json!([7, 11])));
+    // Every position is from A alone, so the end seat, the candidate B, is not proposed
+    // until something cites it; a person who gives it has it.
+    assert_eq!(q(&qs, "datum.B").default, Some(json!([])));
     assert_eq!(q(&qs, "datum.C").default, Some(json!([])));
     let intent = accepted_preview(&a, &Map::new());
     assert_eq!(intent.datums[0]["faces"], json!([0]));
-    assert_eq!(intent.datums[1]["faces"], json!([7, 11]));
+    assert_eq!(intent.datums.len(), 1);
+    let chosen = json!({"datum.B": [7, 11]}).as_object().unwrap().clone();
+    assert_eq!(
+        accepted_preview(&a, &chosen).datums[1]["faces"],
+        json!([7, 11])
+    );
     assert!(
         intent
             .requirements

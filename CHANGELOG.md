@@ -6,6 +6,21 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A turned part's shoulder datum B is proposed only when a tolerance cites it.** A datum is
+  identified only where a tolerance refers to it (ISO 5459, ASME Y14.5), so with position
+  tolerances B is proposed while something's datum frame names it: an off-axis hole positioned
+  from A|B, an added requirement citing B, or a C the person gives. A coaxial hole, positioned from
+  A alone (the GRM-03 thumbwheel's M2), and a tolerance on the shoulder itself (perpendicularity or
+  axial runout to A) do not; neither does a length measured from the shoulder, which is a dimension
+  origin. Otherwise datum B is asked empty, saying why, so Specify's own default no longer earns
+  "Datum B is not used: no tolerance is measured from it." The decision is remade from the answers
+  each time: a hole's function or an added requirement answered after the datums brings B back. A
+  B the person chooses is kept, and still noted when nothing uses it. In ± mode the shoulder is
+  still proposed, as the face lengths are measured from. Without B the thumbwheel's lengths are
+  planned from its end face. Known: on cgb203 the planner without a planar datum measures from a
+  curved end it cannot write, so the 90 mm overall length is reported not written (as it was
+  before when a person removed B).
+
 - **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
   `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
   location axis, only that both face orders write the same origins.
