@@ -183,7 +183,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   const keepCalloutNote = useRef(false);
   const [show, setShow] = useState({
     // What the general tolerance covers can be a hundred callouts: drawn only when chosen.
-    defaults: true, existing: true, general: false, farSide: true, balloons: true,
+    defaults: true, existing: true, general: false, farSide: false, balloons: true,
   });
   // A face clicked that no question is about shows what the general tolerance says of it.
   const [peek, setPeek] = useState<number | null>(null);
