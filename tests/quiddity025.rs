@@ -132,18 +132,23 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         let unchanged = revision::diff(&loaded, &loaded).unwrap();
         assert!(unchanged.pmi.items.is_empty(), "{:?}", unchanged.pmi.items);
         assert!(unchanged.check.is_empty());
-        // #314: the plan measures from the round's tangent ends (faces 0, 1), which 0.2.4 never
-        // asked: those rows are new questions; every other row the file answered stays bound.
+        // #314 and the planner's turned envelope: the chamfered shaft's plan measures the
+        // flats from the turned diameter's tangent ends (faces 0, 1; a curved end, which v0.2.4
+        // dropped). v0.2.4 never asked those rows, so they are open (the browser twin,
+        // kernel_upgrade.rs, approves them and reads them back stated). Every other row the
+        // file answered stays bound (decision 3: the stored location on the channel plane
+        // reaches the planner). The round boss opens nothing.
         let review = api::review(&a, answers).unwrap();
-        assert!(
-            review["open"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|id| id.as_str().unwrap().starts_with("length:planes:0.1-")),
-            "{name}: open {}",
-            review["open"]
-        );
+        let new = if name == "chamfer" {
+            json!([
+                "length:planes:0.1-12",
+                "length:planes:0.1-4",
+                "length:planes:0.1-2.6"
+            ])
+        } else {
+            json!([])
+        };
+        assert_eq!(review["open"], new, "{name}");
         assert_eq!(
             json!(existing::read_existing(&loaded).unwrap()),
             base["existing"]

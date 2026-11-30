@@ -137,12 +137,85 @@ fn browser_resumes_v024_answers_on_bosses_with_corrected_end_heights() {
             json!(migrated)
         );
         assert!(snapshot["analysis"]["resume"]["unresolved"].is_null());
+        // #314 and the planner's turned envelope: the chamfered shaft's plan now measures the
+        // flats from the turned diameter's tangent (a curved end, which v0.2.4 dropped) and
+        // the envelope's length 2.6-8. v0.2.4 never asked those four rows, so they are open;
+        // approved as suggested, they are written and read back as stated, and no other row
+        // changes (as feature_table's a_0_2 spindle).
+        let new: &[&str] = if name == "chamfer" {
+            &[
+                "length:planes:0.1-12",
+                "length:planes:0.1-4",
+                "length:planes:0.1-2.6",
+                "length:planes:2.6-8",
+            ]
+        } else {
+            &[]
+        };
+        let review = session.review(&answers).unwrap();
+        let mut open: Vec<&str> = review["open"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        open.sort_unstable();
+        let mut want = new.to_vec();
+        want.sort_unstable();
+        assert_eq!(open, want, "{name}");
+        let mut approved = answers.clone();
+        for id in new {
+            let question = review["questions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|q| q["id"] == *id)
+                .unwrap();
+            approved.insert((*id).into(), question["default"].clone());
+        }
         assert!(
-            session.review(&answers).unwrap()["open"]
+            session.review(&approved).unwrap()["open"]
                 .as_array()
                 .unwrap()
                 .is_empty()
         );
+        if !new.is_empty() {
+            let fills: Map<String, Value> = approved
+                .iter()
+                .filter(|(id, _)| new.contains(&id.as_str()))
+                .map(|(id, v)| (id.clone(), v.clone()))
+                .collect();
+            let out = session.edit(&json!({ "fill": fills }).to_string());
+            assert_eq!(out["written"], json!(true), "{out}");
+            let bytes: Vec<u8> = serde_json::from_value(out["bytes"].clone()).unwrap();
+            let reopened = Session::open(name, &bytes).unwrap().snapshot();
+            let states = |snapshot: &Value| -> Vec<(String, Value)> {
+                snapshot["analysis"]["table"]["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r["id"].as_str().unwrap().to_string(), r["state"].clone()))
+                    .collect()
+            };
+            let (before, after) = (states(&snapshot), states(&reopened));
+            for id in new {
+                let row = |rows: &[(String, Value)]| {
+                    rows.iter().find(|(r, _)| r == id).map(|(_, s)| s.clone())
+                };
+                assert_eq!(row(&before), Some(json!("gap")), "{id}");
+                assert_eq!(row(&after), Some(json!("stated")), "{id}");
+            }
+            let others = |rows: Vec<(String, Value)>| -> Vec<_> {
+                rows.into_iter()
+                    .filter(|(id, _)| !new.contains(&id.as_str()))
+                    .collect()
+            };
+            assert_eq!(others(before), others(after));
+            assert_eq!(
+                reopened["analysis"]["resume"]["answers"],
+                snapshot["analysis"]["resume"]["answers"]
+            );
+        }
         for evidence in [Some(&base["evidence"]), None] {
             let out = session
                 .rematch_answers(base["answers"].as_object().unwrap(), evidence, None)
