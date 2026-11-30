@@ -97,13 +97,12 @@ fn write_depths_with_legacy_ids(
         }
     }
     let (bytes, report) = writer::write_bytes(&source, &intent, Some(&answers)).unwrap();
-    // The pin's datum diameter is omitted independently of the blind depth.
-    let expected: &[&str] = if name == "pin.step" {
-        &[common::PIN_DATUM_A_SIZE_OMISSION]
-    } else {
-        &[]
-    };
-    assert_eq!(report.not_written, expected);
+    // The pin's datum diameter is written too (#339): nothing is left out.
+    assert!(
+        report.not_written.is_empty(),
+        "{name}: {:?}",
+        report.not_written
+    );
     let doc = Document::parse(bytes).unwrap();
     let read = pmi::read(&doc, std::slice::from_ref(&source.definition)).unwrap();
     let p = read.parts.into_iter().next().unwrap();

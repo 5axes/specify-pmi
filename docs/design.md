@@ -538,7 +538,7 @@ written once in process with an edit list accepting the interview's suggestions 
 6061-T6 where it is open), and the written file analysed again; then every rule runs on it: the
 feature table's rows have faces where they can write PMI; the write is accepted (FTC-09 e1's
 surface-only part refuses for want of material) and adds no EXPRESS violation; no row is left
-open and `no_pmi` holds only approvals whose size a datum owns; the written locations have faces,
+open and nothing is stored under `no_pmi` (a datum's general size is written, #339); the written locations have faces,
 unique support pairs, parallel plane supports and no closed plane chains, and every requirement
 the shared planner plans for the answers given is written; a file of one part resumes what it
 stores. A failure names the rule and the part. Two known failures on NIST fixtures with PMI of

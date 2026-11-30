@@ -6,6 +6,17 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A datum feature of size keeps its size at Save** (#339). A general size on a datum's own
+  faces (a shaft or turned step that is datum A or B) was left out of the file and reported only
+  in `not_written` ("the faces establish a datum and the writer cannot mark a datum feature of
+  size"); the review and the preview never showed it, and the approval was stored as decided
+  (`no_pmi`). It is now written, on the datum's own feature, and marked like any other Specify
+  dimension (docs/pmi-provenance.md); reopening shows the row stated, and saving again with the
+  same answers keeps every byte. With defaults this affected 12 parts in the corpus and fixtures
+  (GRM-03, GRM-05, string_post, CTC-05 in both forms, the pin and its assembly, the stack, the
+  spindles); bores were already written. A file saved before stored that approval as decided:
+  it now reopens as an open row, and accepting it writes the size. GRM-03's ⌀5 datum A is a
+  committed fixture (`tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step`).
 - **A turned diameter answered with a fit, a thread or a knurl is stated once** (#340). GRM-03's
   ⌀4 answered h6 was written as "⌀4 h6" and a plain General "⌀4" (ISO 2768-m), and its M3 thread
   and straight knurl each had a General ⌀3 / ⌀10 under them. A size answer off a hole was kept

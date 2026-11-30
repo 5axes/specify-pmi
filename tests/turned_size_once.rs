@@ -125,9 +125,15 @@ fn check_written(analysis: &Value, case: &str) {
         .filter(|r| r["type"] == "Size_Diameter")
         .map(|r| (r["faces"].clone(), r["text"].clone()))
         .collect();
+    // One size per diameter: the h6 on 12, the General ⌀6 on 9, and datum A's own ⌀5 on 2 (a datum
+    // feature of size, written since #339); none under the M3 thread (6) or the knurl (3).
     assert_eq!(
         sizes,
-        [(json!([12]), json!("⌀4 h6")), (json!([9]), json!("⌀6"))],
+        [
+            (json!([12]), json!("⌀4 h6")),
+            (json!([2]), json!("⌀5")),
+            (json!([9]), json!("⌀6"))
+        ],
         "{case}"
     );
 }
