@@ -34,9 +34,11 @@ pub(super) fn planned_states(
     };
     let states = crate::characteristics::against(&planned, before, prov, &source.doc);
     // The datums kept above are the file's own, so they always read as stated the same. An
-    // answer the rules give requirements, none of which the plan wrote (a fit over a tapped
-    // hole, the file's thread standing in Add mode), is not shown to be the file's own.
-    if asked && states.iter().all(|(what, _)| what.starts_with("datum ")) {
+    // answer the rules give no requirement (a stated length the plan no longer plans: the
+    // spindle's 8-10, its 2.6-8 since decision 3), or requirements none of which the plan
+    // wrote (a fit over a tapped hole, the file's thread standing in Add mode), is not shown
+    // to be the file's own: it is never "unchanged" while it would do nothing.
+    if !asked || states.iter().all(|(what, _)| what.starts_with("datum ")) {
         return Vec::new();
     }
     states

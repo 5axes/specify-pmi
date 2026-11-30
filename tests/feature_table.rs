@@ -1620,3 +1620,58 @@ fn accepted_rows_keep_their_ids_across_save() {
     }
     assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
+
+/// A change to a stated length the plan no longer plans (the spindle's 3 from 10 to 8: since
+/// decision 3 the plan locates 8 from 2.6) applies to the file's own dimension, as any change
+/// to a stated row does: never "unchanged" while it does nothing. An id the file states no
+/// length for is refused with a reason.
+#[test]
+fn a_change_to_a_stated_length_the_plan_no_longer_plans_rewrites_the_files_dimension() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/spindle_pmi_after.step.gz"),
+    )
+    .unwrap();
+    let mut step = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut step).unwrap();
+    let loaded = load_bytes("spindle.step", step).unwrap();
+    let (before, _) = table(&loaded);
+    let stated = row(&before, "length:planes:8-10");
+    assert_eq!(stated["state"], "stated");
+    assert_eq!(stated["value"], "3");
+    let number = stated["requirements"][0]["number"].clone();
+    let list = json!({"change": {"length:planes:8-10": {"to": "±0.05", "expect": "3"}}});
+    let applied = specify_pmi::writer::apply::apply(
+        &loaded,
+        &specify_pmi::edits::read(&list.to_string()).unwrap(),
+    )
+    .unwrap();
+    assert!(!applied.unchanged, "the change does something");
+    let reopened = load_bytes("spindle.step", applied.bytes).unwrap();
+    let analysis = api::analyse(&reopened).unwrap();
+    let n = number
+        .as_str()
+        .unwrap()
+        .trim_start_matches('#')
+        .parse::<u64>()
+        .unwrap();
+    let item = analysis["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["number"] == n)
+        .unwrap();
+    assert_eq!(
+        [&item["value"], &item["upper"], &item["lower"]],
+        [&json!(3.0), &json!(0.05), &json!(-0.05)],
+        "{item}"
+    );
+    let (after, _) = table(&reopened);
+    assert_eq!(row(&after, "length:planes:8-10")["value"], "3 ±0.05");
+    // No stated length for the id: refused, with why.
+    let list = json!({"change": {"length:planes:8-12": {"to": "±0.05", "expect": "3"}}});
+    let refused = specify_pmi::writer::apply::apply(
+        &loaded,
+        &specify_pmi::edits::read(&list.to_string()).unwrap(),
+    );
+    assert!(refused.is_err(), "an id with no stated length is refused");
+}

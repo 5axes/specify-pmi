@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **A change to a stated length the plan no longer plans is written.** The spindle's 3 mm from
+  face 10 to 8 (since decision 3 the plan locates 8 from 2.6) changed to ±0.05 reported
+  "unchanged" and wrote nothing. It now rewrites the file's own dimension with that tolerance,
+  keeping its number; an id with no stated length is refused with why.
 - **An answered ± hole location waiting for its measurement datums is still listed.** With only
   datum A chosen, the plate's ±0.1 hole location had no planned row, so the preview showed
   nothing for the answer. It is now listed, not written, naming the datums it awaits (B, C), and
