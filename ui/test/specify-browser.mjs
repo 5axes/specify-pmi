@@ -51,13 +51,13 @@ try {
     await input.press('Enter');
     await panel(page).getByRole('tab', { name: /^Characteristics/ }).click();
     const material = panel(page).locator('.pmi-lab-table tr').filter({ hasText: 'Material: Steel' });
-    await check(material.locator('td').nth(1)).toHaveText('12');
+    await check(material.locator('td').nth(1)).toHaveText('14');
     const download = (name) => inspectionDownload(page, name);
     const csv = readFileSync(await download('Inspection list (CSV)'), 'utf8');
     const expected = [
       'M2×0.4-6H', '⌖ ⌀0.2', 'M4×0.7-6H', '⌖ ⌀0.25',
-      '36.1 from datum B', '10.4 from datum B', '4 from datum B', '3 from bottom face',
-      '4.9 from bottom face', '4.75 from back face', '37.6 from 2 left faces',
+      '6.375 from datum A', '1.625 from datum A', '4 from datum B', '10.4 from datum B', '36.1 from datum B',
+      '7.4 from 2 bottom faces', '4.9 from 2 bottom faces', '1.9 from 2 bottom faces', '37.6 from 2 left faces',
       'Material: Steel', 'General tolerance: ISO 2768-m', 'Surface finish: Ra 3.2', 'Edges: Break sharp edges 0.2 max',
     ];
     assert.deepEqual(csv.trimEnd().split('\n').slice(1).map((line) => [line.split(',')[0], line.split(',')[3]]), expected.map((text, i) => [String(i + 1), text]));
@@ -91,7 +91,7 @@ try {
     await panel(page).getByRole('checkbox', { name: 'Inspect 1', exact: true }).uncheck();
     const resume = () => downloadFrom(page, page.getByRole('button', { name: 'Resume download', exact: true }));
     const csv = readFileSync(await resume(), 'utf8');
-    assert.match(csv, /12,,Part,Material: Brass CW614N/);
+    assert.match(csv, /14,,Part,Material: Brass CW614N/);
     assert.doesNotMatch(csv, /Steel|M2×0.4-6H/);
     const book = await resume();
     const form2 = execFileSync('unzip', ['-p', book, 'xl/worksheets/sheet2.xml'], { encoding: 'utf8' });
@@ -145,7 +145,7 @@ try {
     await page.evaluate(() => { window.__questionReplies.shift()(); });
     const row = panel(page).locator('.pmi-lab-table tr').filter({ hasText: 'Material: Aluminium 6082-T6' });
     // This expectation follows origin/main's display; export data no longer replaces preview.
-    await check(row.getByRole('checkbox', { name: 'Inspect 12', exact: true })).toBeVisible();
+    await check(row.getByRole('checkbox', { name: 'Inspect 14', exact: true })).toBeVisible();
     // By the time the first preview is visible, a duplicate queued before release would
     // already have started its review.
     assert.deepEqual((await calls(page)).slice(before), ['questions', 'preview'], 'blur must not queue a second Material review');
