@@ -13,6 +13,80 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   else the feature on its faces); a line for the part or no row is listed above the rows. It stays
   until the next Save. Hosts get the lines as `notWritten` in the review props and from
   `notWrittenOf(report, part)`, and the row from `notWrittenRow`; `waiting` is unchanged.
+- **"Hide callouts facing away" is off by default** (#336). The review now shows every callout from any camera, as
+  answering a question turns the view to it; a person can still tick the box to hide those facing away. (The revision
+  diff's own "Hide far side" is unchanged.)
+- **Review notes read as Save writes them** (#338). Before Save, unsaved part answers showed as
+  their raw text in the notes block ("Brass CZ121", "ISO 2768-m", "machined", "⌖ tolerances"),
+  replacing the worded notes; process and locating, which write no note, were listed too. The
+  notes block now keeps the worded notes (marked unsaved) and takes each one's wording from the
+  engine's own notes block as the scene carries it, so "SURFACE FINISH Ra 3.2 UNLESS OTHERWISE
+  STATED" and "Break sharp edges 0.2 max" read the same before and after Save. Material still
+  reads "MATERIAL Brass CZ121" where the file says "MATERIAL: …" (the scene reader does not
+  carry the material's wording to the panel yet).
+- **View cube labels read correctly** (#338). The cube used BoxGeometry's Y-up texture layout in
+  a Z-up scene: BACK and BOTTOM were mirrored, RIGHT and LEFT on their sides. Each face's texture
+  is now laid out from outside, sides upright, TOP upright from the front, BOTTOM from below it.
+- **Planned general diameters are general dimensions** (#338). Planned diameters under the
+  general tolerance (⌀4, ⌀10, ⌀3 on GRM-03) have no question of their own, and were listed under
+  "Drawing annotations" as if another tool's; they are no longer, and where the review lists
+  general dimensions, clicking one opens its line there.
+- **Problems and notes are counted apart** (#338). An info note ("Datum B is not used: …") was
+  counted as "1 problem" in the warning style; the chip now reads "1 note" in the info style
+  (and "N problems" only for warnings). Clicking either unfolds the row holding the line, scrolls
+  to it and focuses it, outlined in the chip's colour.
+- **Callouts laid out again out of view are brought into it** (#338). After Save the re-laid
+  callouts could sit off-screen if the view had been moved. When a new layout puts a callout
+  outside the view, the view is framed again: from the opening view if unmoved, else from the
+  person's own direction, only widened to take in the callouts.
+- **The 3D view draws the engine's presentation; Specify no longer lays callouts out itself** (#335).
+  `drafting-layout.ts` (about 1,650 lines that re-placed every Specify callout, scored in one fixed
+  isometric camera) is gone: the view shows haecceity's planes, leaders and dimension ends as the
+  scene states them, and after Save the file's own graphics. The file-origin helpers it held
+  (`findStepOrigin`, `findStatedOrigin`, `resolveStatedOrigin`) moved to `ui/src/specify/origin.ts`.
+  `DrawnGraphic.balloonSlot`, `BalloonSlot`, `BALLOON_SLOT_W/H` and `DrawnPmi.draftingNormalized` are
+  deprecated (never set, ignored); `drawnScene`'s signature is unchanged; SpecifyReview's
+  `sceneSemantic` prop is ignored. The Best view is the view's own search (no reference camera).
+  Placement faults that remain are haecceity's (quiddity#403). Known: the live scene places some
+  callouts where Save then writes them elsewhere (the bent bracket's datum C by 74 mm); the
+  before/after-Save identity tests are kept as `todo` until the engine places them alike.
+- **Edge-on callouts are never drawn.** A graphic whose plane is turned more than 80° from square
+  to the view (|normal · view| < 0.17: its text a dash or a line) is hidden whatever "Hide callouts
+  facing away" says.
+- **View tabs group planes by the way they face only.** haecceity's differing x axes no longer
+  split one direction into tabs ("Front 1", "Front 2"); the tab stands up as most of its text reads,
+  and counts callouts (a size and its frame on one feature are one), not graphics.
+- **No "N×" in a patterned item's drawn text.** The scene put the count before the first text of
+  every graphic of a patterned item, so a position frame's first cell read "4× ⌖"; the drawn text
+  is now haecceity's, as Save writes it (the saved file's frame and size callout carry no count
+  either; the graphic's name still does).
+- **A balloon on a file's callout is never smaller than a fiftieth of the part's diagonal** (a
+  written datum symbol's balloon was a dot).
+
+- **A datum feature of size keeps its size at Save** (#339). A general size on a datum's own
+  faces (a shaft or turned step that is datum A or B) was left out of the file and reported only
+  in `not_written` ("the faces establish a datum and the writer cannot mark a datum feature of
+  size"); the review and the preview never showed it, and the approval was stored as decided
+  (`no_pmi`). It is now written, on the datum's own feature, and marked like any other Specify
+  dimension (docs/pmi-provenance.md); reopening shows the row stated, and saving again with the
+  same answers keeps every byte. With defaults this affected 12 parts in the corpus and fixtures
+  (GRM-03, GRM-05, string_post, CTC-05 in both forms, the pin and its assembly, the stack, the
+  spindles); bores were already written. A file saved before stored that approval as decided:
+  it now reopens as an open row, and accepting it writes the size. GRM-03's ⌀5 datum A is a
+  committed fixture (`tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step`).
+- **A turned diameter answered with a fit, a thread or a knurl is stated once** (#340). GRM-03's
+  ⌀4 answered h6 was written as "⌀4 h6" and a plain General "⌀4" (ISO 2768-m), and its M3 thread
+  and straight knurl each had a General ⌀3 / ⌀10 under them. A size answer off a hole was kept
+  from the planner, which then planned its own General size on the turned step too. A diameter
+  answered, stored or called out on a recognised turned or envelope diameter is now told to the
+  planner as specified, so it retires its General size there; an external thread or knurl tells
+  it the diameter it sits on the same way. The answer, thread or knurl is still written as before
+  and is the only statement of that diameter. An unanswered turned diameter keeps its General
+  size. Pinned on GRM-03 before Save, in the file read back and saved again. A file already saved
+  by 0.4.0-rc.2 or rc.3 keeps the extra General sizes it states (they are the file's own
+  dimensions); remove them in the review to clear them. A knurl the writer cannot state (a
+  pattern other than straight or diamond, or a non-standard pitch without its teeth, depth and
+  fillet) leaves its step's General size in place.
 - **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
   `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
   location axis, only that both face orders write the same origins.

@@ -504,7 +504,9 @@ pub(crate) fn against(
     doc: &Document,
 ) -> Vec<Against> {
     let stated = items(before, Some(prov), Some(doc));
-    items(planned, None, None)
+    let mut planned_items = items(planned, None, None);
+    as_the_file_keys_its_target_datums(&mut planned_items, planned, before);
+    planned_items
         .into_iter()
         .map(|item| {
             let k = &item.key;
@@ -726,6 +728,22 @@ fn attribute(h: &History) -> AttributeSet {
     )
 }
 
+/// A planned datum whose letter the file sets up by datum targets is the file's datum: the
+/// writer resolves it there (haecceity's add, on the faces the targets lie on) and writes no
+/// datum feature, so it reads back keyed as the file keys it, by its own feature's faces (none
+/// for a datum set up by targets alone). `items` are `planned`'s, whose datums come first.
+fn as_the_file_keys_its_target_datums(items: &mut [Item], planned: &PartPmi, before: &PartPmi) {
+    for (item, d) in items.iter_mut().zip(&planned.datums) {
+        if let Some(file) = before
+            .datums
+            .iter()
+            .find(|f| f.label() == d.label() && !f.targets().is_empty())
+        {
+            item.key.faces = faces_of(before, &file.feature().into_iter().collect::<Vec<_>>());
+        }
+    }
+}
+
 fn same_support(old: &Key, new: &Key) -> bool {
     let grows = |old: &[usize], new: &[usize]| {
         (old.is_empty() && new.is_empty())
@@ -909,7 +927,8 @@ pub(crate) fn allocate(
                 .max()
                 .unwrap_or(0),
         );
-    let new = items(p, None, None);
+    let mut new = items(p, None, None);
+    as_the_file_keys_its_target_datums(&mut new, p, before);
     let legacy_depths: BTreeSet<_> = before
         .dimensions
         .iter()

@@ -373,15 +373,10 @@ fn spindle_writes_approved_locations_and_sizes() {
     // Four standalone locations and three size approvals. The imported
     // general tolerance governs the approved sizes, including the cross-hole.
     assert_eq!(intent["general"].as_array().unwrap().len(), 7);
-    assert_eq!(
-        report["not_written"],
-        json!([
-            "general size 15 on turned_steps:6 faces [6]: the faces establish a datum and the writer cannot mark a datum feature of size",
-            "answer diameter.fit:turned_steps:6 ('general'): approved, but nothing of its kind was written on its feature (general size on a datum's own faces); stored as decided"
-        ])
-    );
+    // The ⌀15 on datum A's own faces is written like the others (#339).
+    assert_eq!(report["not_written"], json!([]));
     let reopened = api::analyse_file(&output, None).unwrap();
-    for (face, nominal) in [(2, 10.0), (7, 4.0)] {
+    for (face, nominal) in [(2, 10.0), (7, 4.0), (6, 15.0)] {
         assert!(
             reopened["existing"].as_array().unwrap().iter().any(|item| {
                 item["type"] == "Size_Diameter"
@@ -392,10 +387,7 @@ fn spindle_writes_approved_locations_and_sizes() {
             "missing diameter {nominal} on face {face}"
         );
     }
-    assert_eq!(
-        reopened["resume"]["answers"]["_specify"]["no_pmi"],
-        json!(["diameter.fit:turned_steps:6"])
-    );
+    assert!(reopened["resume"]["answers"].get("_specify").is_none());
     assert!(
         reopened["table"]["rows"]
             .as_array()

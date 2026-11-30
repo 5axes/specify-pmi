@@ -273,7 +273,7 @@ export class SpecifyHost {
     return sceneStateFor(forEngine(asEngineTakes(this.options.answers), read.stated), review.questions, read.stated.ids, false, this.pendingEdits());
   }
 
-  /** The 3D view's PMI for ``read``'s file under ``sceneState`` (SpecifyReview's ``drawn`` and ``sceneSemantic``), read and laid out as
+  /** The 3D view's PMI for ``read``'s file under ``sceneState`` (SpecifyReview's ``drawn`` and ``sceneSemantic``), read and drawn as
    * the local app draws it (``scene.ts``). ``review``: the engine's review as the screens show it (the hook's ``externalReview``).
    * Rejects when the engine refuses the state. */
   async drawnScene(read: HostRead, review: { questions: readonly PmiQuestion[] }): Promise<DrawnScene> {

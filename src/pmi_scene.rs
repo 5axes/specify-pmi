@@ -109,7 +109,77 @@ impl Scene {
         analysis: Option<&Value>,
         answers: Option<&Map<String, Value>>,
     ) -> Result<Value, String> {
-        self.scene_mode(loaded, analysis, answers, false, None, &BTreeSet::new())
+        let mut scene =
+            self.scene_mode(loaded, analysis, answers, false, None, &BTreeSet::new())?;
+        self.link_targets(loaded, &mut scene);
+        Ok(scene)
+    }
+
+    /// Each datum target the scene draws (#395's symbols) is shown as its datum is: with the
+    /// datum's status and question (`datum`: the datum's id), and on the faces haecceity
+    /// reports the target on (`faces`: stated, or measured for a target placed on a point,
+    /// [`pmi::target_faces`]), which the file's own link may not name.
+    fn link_targets(&self, loaded: &LoadedPart, scene: &mut Value) {
+        let found = pmi::target_faces(&loaded.part, &self.read.parts[self.index]);
+        let faces_of = |label: &str, number: u64| -> Option<Vec<usize>> {
+            found
+                .iter()
+                .find(|t| t.label.as_str() == label && u64::from(t.number) == number)
+                .and_then(|t| match &t.faces {
+                    pmi::TargetOn::Stated(f) | pmi::TargetOn::Measured(f) => {
+                        Some(f.iter().map(|f| f.0).collect())
+                    }
+                    _ => None,
+                })
+        };
+        let numbers: BTreeMap<String, u64> = scene["pmi"]["pmi"]["datum_targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                Some((
+                    t["id"].as_str()?.to_string(),
+                    t["value"]["number"].as_u64()?,
+                ))
+            })
+            .collect();
+        let mut links = Vec::new();
+        for d in scene["pmi"]["pmi"]["datums"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let (Some(id), Some(label)) = (d["id"].as_str(), d["value"]["label"].as_str()) else {
+                continue;
+            };
+            for target in d["value"]["targets"].as_array().into_iter().flatten() {
+                if let Some(target) = target.as_str() {
+                    let faces = numbers.get(target).and_then(|&n| faces_of(label, n));
+                    links.push((target.to_string(), id.to_string(), faces));
+                }
+            }
+        }
+        let Some(overlay) = scene["specify"].as_object_mut() else {
+            return;
+        };
+        for (target, datum, faces) in links {
+            let of_datum = overlay.get(&datum).cloned().unwrap_or_else(|| json!({}));
+            let meta = overlay.entry(target).or_insert_with(|| json!({}));
+            for key in ["status", "question"] {
+                match of_datum.get(key) {
+                    Some(v) => meta[key] = v.clone(),
+                    None => {
+                        if let Some(m) = meta.as_object_mut() {
+                            m.remove(key);
+                        }
+                    }
+                }
+            }
+            meta["datum"] = json!(datum);
+            if let Some(faces) = faces {
+                meta["faces"] = json!(faces);
+            }
+        }
     }
 
     // Revision comparisons need current semantic notation, never stale As Drawn text.
@@ -196,6 +266,8 @@ impl Scene {
                 }
                 graphics.planes.retain(|plane| !planes.contains(&plane.id));
             }
+            // A patterned item's name says its count; its drawn text is haecceity's, as Save
+            // writes it (#335: a count put in the text landed in a position frame's first cell).
             for (id, count) in counts {
                 if !comparison
                     && count > 1
@@ -203,9 +275,6 @@ impl Scene {
                 {
                     for item in items {
                         item.name = format!("{count}× {}", item.name);
-                        if let Some(first) = item.text.first_mut() {
-                            *first = format!("{count}× {first}");
-                        }
                     }
                 }
             }
@@ -478,14 +547,16 @@ impl Scene {
         state: &crate::tolerancing::State,
         suggested: &BTreeSet<String>,
     ) -> Result<Value, String> {
-        self.scene_mode(
+        let mut scene = self.scene_mode(
             loaded,
             analysis,
             Some(&state.answers),
             false,
             None,
             suggested,
-        )
+        )?;
+        self.link_targets(loaded, &mut scene);
+        Ok(scene)
     }
 
     fn planned(

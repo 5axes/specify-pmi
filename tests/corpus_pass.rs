@@ -10,8 +10,7 @@
 //!   faces (before and after the write);
 //! - the write: it is accepted (FTC-09 e1's surface-only part refuses for want of material);
 //!   it adds no EXPRESS violation the input does not have;
-//! - accepted defaults: the reopened table has no open row, and stores under `no_pmi` only
-//!   approvals whose size a datum owns;
+//! - accepted defaults: the reopened table has no open row, and stores nothing under `no_pmi`;
 //! - locations in the written PMI: every location has faces (a depth may end on a circular
 //!   centre or a derived point, checked against its real endpoints), no two state the same
 //!   pair of supports, parallel plane supports only, and no closed chain of plane intervals;
@@ -108,11 +107,7 @@ corpus_pass! {
 }
 
 /// Known failures, by part and rule: each must still fail exactly that rule.
-const KNOWN: &[(&str, &str)] = &[
-    // The accepted none decisions for datum A's flatness and datum B's control are dropped
-    // on reopening: once datums A and B are written, the file's own tolerances state them.
-    ("nist/nist_ctc_02_asme1_ap242#0", "resume"),
-];
+const KNOWN: &[(&str, &str)] = &[];
 
 /// Files too slow for pull requests: run with `SPECIFY_CORPUS_MAIN=1`.
 const MAIN_ONLY: &[&str] = &["corpus/cadgenbench_inputs/cgb202"];
@@ -295,34 +290,22 @@ fn feature_rows(at: &str, table: &Value, failures: &mut Vec<String>) {
     }
 }
 
-/// What the written file stores under `no_pmi`: only approvals whose size a datum owns.
-fn only_intentional_no_pmi(at: &str, back: &LoadedPart, after: &Value, failures: &mut Vec<String>) {
+/// What the written file stores under `no_pmi`: nothing, every approval writes its PMI (a
+/// datum's own general size too, #339).
+fn only_intentional_no_pmi(
+    at: &str,
+    back: &LoadedPart,
+    _after: &Value,
+    failures: &mut Vec<String>,
+) {
     let payloads = resume::stored(&back.bytes);
-    let Some(payload) = payloads.get(&back.binding.part) else {
-        return;
-    };
-    for id in payload
-        .get("no_pmi")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    if let Some(no_pmi) = payloads
+        .get(&back.binding.part)
+        .and_then(|payload| payload.get("no_pmi"))
     {
-        let id = id.as_str().unwrap();
-        let answer = &payload["answers"][id];
-        let row = row(&after["table"], id);
-        let datum_owns_size =
-            matches!(row["kind"].as_str(), Some("diameter.fit" | "hole.function"))
-                && answer == "general"
-                && after["existing"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|item| item["kind"] == "datum" && item["faces"] == row["faces"]);
-        if !datum_owns_size {
-            failures.push(format!(
-                "{at}: stored PMI-bearing approval {id} = {answer} under no_pmi"
-            ));
-        }
+        failures.push(format!(
+            "{at}: stored PMI-bearing approvals under no_pmi: {no_pmi}"
+        ));
     }
 }
 
@@ -478,6 +461,34 @@ fn locations(
         let pmi::DimensionKind::Location { from, to, .. } = &d.kind else {
             continue;
         };
+        // A location measured from a datum itself (`Feature::Datum`: NIST CTC-02's B, the
+        // centre plane its targets set up) is one end of a pair like any other: keyed by its
+        // datum (one per label), it must not repeat. It has no face support to chain (its
+        // origin is the datum's plane, which the face rules below do not read); the CTC-02
+        // feature-table test checks those locations (written from the file's DATUM, read back
+        // to their rows).
+        let datum_key = |f: &pmi::FeatureId| match pmi.features.get(f.0) {
+            Some(pmi::Feature::Datum(d)) => pmi
+                .datums
+                .get(d.0)
+                .map(|d| format!("datum:{}", d.label().as_str())),
+            _ => None,
+        };
+        if let (Some(_), _) | (_, Some(_)) = (datum_key(from), datum_key(to)) {
+            let end = |f: &pmi::FeatureId| {
+                datum_key(f).unwrap_or_else(|| format!("faces:{:?}", faces(pmi, *f)))
+            };
+            let (mut ka, mut kb) = (end(from), end(to));
+            if ka > kb {
+                std::mem::swap(&mut ka, &mut kb);
+            }
+            if !pairs.insert((ka.clone(), kb.clone())) && report {
+                errors
+                    .borrow_mut()
+                    .push(format!("duplicate pair: {} {ka} {kb}", at));
+            }
+            continue;
+        }
         let (mut a, mut b) = (faces(pmi, *from), faces(pmi, *to));
         let depth = claims.get(&dimension_index).filter(|r| matches!(&r.kind,
             quiddity::dimensioning::Kind::Size {kind:quiddity::dimensioning::SizeKind::Length, role,..} if role.ends_with(".depth")));

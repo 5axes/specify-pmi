@@ -51,13 +51,11 @@ export interface DrawnGraphic {
   readonly textPlacements?: readonly TextPlacement[];
   /** The annotation plane it is drawn on: an id in the presentation's ``planes``. */
   readonly planeId?: string;
-  /**
-   * Room the layout kept beside this callout for its inspection balloon, whatever the balloon says:
-   * the balloon touches ``edge`` and extends along ``dir`` (an in-plane axis), ``height`` the text's.
-   */
+  /** @deprecated Not set and ignored: the 3D view no longer lays callouts out itself (#335). */
   readonly balloonSlot?: BalloonSlot;
 }
 
+/** @deprecated Not used since the 3D view stopped laying callouts out itself (#335). */
 export interface BalloonSlot {
   readonly edge: DrawnPoint;
   readonly dir: DrawnPoint;
@@ -66,8 +64,9 @@ export interface BalloonSlot {
   readonly height: number;
 }
 
-/** A balloon slot's length along x, and across (its height), in text heights: room for a range such as "3-5". */
+/** @deprecated Not used since the 3D view stopped laying callouts out itself (#335). */
 export const BALLOON_SLOT_W = 3.4;
+/** @deprecated Not used since the 3D view stopped laying callouts out itself (#335). */
 export const BALLOON_SLOT_H = 2;
 
 /** An annotation plane as the file or haecceity states it: the in-plane y axis is normal × x axis. */
@@ -194,13 +193,13 @@ export interface DrawnPmi {
   readonly links: Readonly<Record<string, DrawnLink>>;
   readonly reviewItems?: Readonly<Record<string, { readonly row?: string; readonly existing?: number }>>;
   readonly sceneItems?: readonly SceneItemMeta[];
-  /** Structured semantic labels parsed from `haecceity.pmi/1` + `specify`, used for 3D drafting layout. */
+  /** Structured semantic labels parsed from `haecceity.pmi/1` + `specify` */
   readonly sceneSemantic?: Readonly<Record<string, SceneSemanticLabel>>;
-  /** Linear/basic location dimension metadata parsed from `haecceity.pmi/1` + `specify`, used for 3D drafting layout. */
+  /** Linear/basic location dimension metadata parsed from `haecceity.pmi/1` + `specify` */
   readonly sceneDimensions?: Readonly<Record<string, SceneDimMeta>>;
   /** Explicit coordinate system or isolated origin point stated in the STEP file, when provided on the scene. */
   readonly stepOrigin?: PartOrigin;
-  /** True once Specify-created graphics have been laid out on 3D drafting annotation planes. */
+  /** @deprecated Never set: the 3D view draws the engine's presentation as it is (#335). */
   readonly draftingNormalized?: true;
 }
 
@@ -497,6 +496,22 @@ function extractSceneItems(scene: Record<string, unknown>): {
     return typeof spec?.['notation'] === 'string' ? spec['notation'] : undefined;
   };
 
+  // A datum target's faces: those Specify reports it on (`specify[id].faces`: stated, or
+  // measured for a target placed on a point), else the features the file links it to.
+  const targetFaces = (tid: string): number[] => {
+    const spec = isObject(specify[tid]) ? specify[tid] as Record<string, unknown> : undefined;
+    const given = Array.isArray(spec?.['faces'])
+      ? (spec['faces'] as unknown[]).filter((f): f is number => typeof f === 'number')
+      : [];
+    if (given.length) return [...new Set(given)].sort((a, b) => a - b);
+    const target = targetById.get(tid);
+    const shape = isObject(target?.['shape']) ? target['shape'] as Record<string, unknown> : {};
+    const linked = new Set<number>(facesOf(target?.['on']));
+    for (const f of [...facesOf(shape['area']), ...facesOf(shape['curve'])]) linked.add(f);
+    return [...linked].sort((a, b) => a - b);
+  };
+  for (const tid of targetById.keys()) resolvedFaces.set(tid, targetFaces(tid));
+
   const dimFaces = new Map<string, number[]>();
   for (const d of arr('datums')) {
     const id = d['id'];
@@ -506,8 +521,7 @@ function extractSceneItems(scene: Record<string, unknown>): {
     const faces = new Set<number>(facesOf(val['feature']));
     if (!faces.size && Array.isArray(val['targets'])) {
       for (const tid of val['targets']) {
-        const target = typeof tid === 'string' ? targetById.get(tid) : undefined;
-        for (const f of facesOf(target?.['on'])) faces.add(f);
+        if (typeof tid === 'string') for (const f of targetFaces(tid)) faces.add(f);
       }
     }
     const sorted = [...faces].sort((a, b) => a - b);
@@ -1143,6 +1157,16 @@ export function partCentre(positions: readonly number[]): DrawnPoint | undefined
   return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
 }
 
+/**
+ * How nearly edge-on a plane may be seen and still be drawn: ``|normal · look|`` below this hides it,
+ * whatever the Show menu says. 0.17 is cos 80°: a plane turned more than 80° from square to the view
+ * shows its text at under a sixth of its height, a dash or a long line, never readable.
+ */
+export const EDGE_ON = 0.17;
+
+/** Whether a plane with ``normal`` is seen (nearly) edge-on by a camera looking along ``direction`` (a unit vector). */
+export const edgeOn = (normal: DrawnPoint, direction: DrawnPoint): boolean => Math.abs(dot(normal, direction)) < EDGE_ON;
+
 /** Whether a plane with ``normal`` is seen from behind by a camera looking along ``direction``. */
 export const facesAway = (normal: DrawnPoint, direction: DrawnPoint): boolean => dot(normal, direction) > 1e-9;
 
@@ -1183,8 +1207,8 @@ export function graphicAxes(
 
 /**
  * The camera view at which the most shown callouts face the viewer and read upright, framing
- * all shown callouts. When ``preferred`` is provided (e.g. from the file's saved view or
- * drafting reference view), uses that exact camera framing all shown callouts.
+ * all shown callouts. When ``preferred`` is provided, uses that exact camera framing all shown
+ * callouts.
  */
 export function bestDrawnView(
   pmi: DrawnPmi,
@@ -1317,8 +1341,8 @@ export function viewDirectionName(normal: DrawnPoint): string {
 /**
  * The views of the drawn PMI: the file's saved views that have a camera (not the views Specify
  * generates for its own graphics), then one for each way
- * the shown graphics' annotation planes face (planes facing alike, with the same up, are one
- * view), named by view-cube direction and callout count.
+ * the shown graphics' annotation planes face (planes facing alike are one view, whatever their
+ * x axes), named by view-cube direction and callout count.
  */
 export function drawnViews(
   pmi: DrawnPmi, shown: (g: DrawnGraphic, item: string | null) => boolean, centre?: DrawnPoint,
@@ -1331,10 +1355,15 @@ export function drawnViews(
   // One graphic under several items is one graphic, shown if shown under any of them.
   const byId = new Map<string, DrawnGraphic>();
   const graphics: DrawnGraphic[] = [];
+  // Each graphic's callout: the faces its item calls out (a size and its frame on one feature are
+  // one callout), else the graphic itself.
+  const calloutOf = new Map<DrawnGraphic, unknown>();
   for (const { g, item } of all) {
     if (!shown(g, item)) continue;
     if (g.id === undefined) graphics.push(g);
-    else if (!byId.has(g.id)) { byId.set(g.id, g); graphics.push(g); }
+    else if (!byId.has(g.id)) { byId.set(g.id, g); graphics.push(g); } else continue;
+    const faces = item === null ? [] : pmi.links[item]?.faces ?? [];
+    calloutOf.set(g, faces.length ? `faces:${[...faces].sort((a, b) => a - b).join(',')}` : g);
   }
   const box = (gs: readonly DrawnGraphic[]) => {
     const points = gs.flatMap(graphicPoints);
@@ -1373,25 +1402,34 @@ export function drawnViews(
     const up = view.up ? unit(view.up) : null;
     out.push({ key: `view:${view.id}`, name: view.name, title: members.map((g) => g.name).join('\n'), eye, ...(up ? { up } : {}), ...b });
   }
-  const groups = new Map<string, { eye: Vec; up: Vec | null; graphics: DrawnGraphic[] }>();
+  // Planes facing alike are one view, whatever their x axes: the view stands up the way most of
+  // its graphics' text reads.
+  type Group = { eye: Vec; ups: Map<string, { up: Vec; n: number }>; graphics: DrawnGraphic[] };
+  const groups = new Map<string, Group>();
   for (const g of graphics) {
     const eye = graphicNormal(g, presentation.planes, centre);
     if (!eye) continue;
     const x = presentation.planes.find((p) => p.id === g.planeId)?.xAxis ?? g.textPlacements?.[0]?.xAxis;
     const up = x ? unit(cross(eye, x)) : null;
-    const key = `${rounded(eye)}|${up ? rounded(up) : ''}`;
-    const group = groups.get(key) ?? { eye, up, graphics: [] };
+    const key = rounded(eye);
+    const group: Group = groups.get(key) ?? { eye, ups: new Map(), graphics: [] };
     group.graphics.push(g);
+    if (up) {
+      const seen = group.ups.get(rounded(up));
+      if (seen) seen.n += 1;
+      else group.ups.set(rounded(up), { up, n: 1 });
+    }
     groups.set(key, group);
   }
   const planeEntries: { key: string; direction: string; eye: Vec; up: Vec | null; names: string[]; count: number; min: Vec; max: Vec }[] = [];
   const dirCounts = new Map<string, number>();
-  for (const [key, { eye, up, graphics: gs }] of groups) {
+  for (const [key, { eye, ups, graphics: gs }] of groups) {
+    const up = [...ups.values()].reduce<{ up: Vec; n: number } | null>((a, b) => (!a || b.n > a.n ? b : a), null)?.up ?? null;
     const b = box(gs);
     if (!b) continue;
     const direction = viewDirectionName(eye);
     const names = [...new Set(gs.map((g) => g.name).filter(Boolean))];
-    const count = gs.length;
+    const count = new Set(gs.map((g) => calloutOf.get(g))).size;
     dirCounts.set(direction, (dirCounts.get(direction) ?? 0) + 1);
     planeEntries.push({ key, direction, eye, up, names, count, ...b });
   }

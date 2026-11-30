@@ -7,11 +7,11 @@ import { addedOf, CALL_OUTS, describe, kindsFor, MAY_HAVE_DATUM, nextKey } from 
 import { codeOf } from './choose';
 import { appliedByRule, chosenForYou, type Chosen } from './chosen';
 import { datumChips, freeLetter, removal } from './datums';
-import { bestReferenceView, normalizeDraftingPmi, resolveStatedOrigin } from './drafting-layout';
 import { bestDrawnView, drawnGroupOf, drawnShown, drawnViews, partCentre, splitDrawnViews, withoutNotesBlock, type DrawnPmi, type PartOrigin } from './drawn';
 import { optionHint, waitingHint } from './hints';
 import { notWrittenRow } from './host/waiting';
-import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, plannedQuestion, ranges, toCsv } from './characteristics';
+import { resolveStatedOrigin } from './origin';
+import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, notesAsWritten, plannedQuestion, ranges, toCsv } from './characteristics';
 import { as9102 } from './as9102';
 import { xlsx } from '../model/xlsx';
 import { readOnlyEngine } from './read-only';
@@ -58,7 +58,7 @@ function asError(error: unknown): PmiLabError {
   return { code: 'failed', message: String(error) };
 }
 
-export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, onExport, inspectionIntent, inspectionExports = true, gated, after, onPick, showFaces, tints, externalAnswers, externalReview, disabled, focusRequest, toReview, onKeep, kept, drawn: drawnPmi = null, datums = true, readOnly = false, oneView, sceneSemantic, partOrigin = null, view: hostView = null, stated: statedRows, addedByYou = true, callOutDimension, otherPmi, lengthUnit = 'mm', calledOutDimensions, calledOutNumbers, takenKeys, waiting, notWritten }: {
+export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, onExport, inspectionIntent, inspectionExports = true, gated, after, onPick, showFaces, tints, externalAnswers, externalReview, disabled, focusRequest, toReview, onKeep, kept, drawn: drawnPmi = null, datums = true, readOnly = false, oneView, partOrigin = null, view: hostView = null, stated: statedRows, addedByYou = true, callOutDimension, otherPmi, lengthUnit = 'mm', calledOutDimensions, calledOutNumbers, takenKeys, waiting, notWritten }: {
   engine: SpecifyEngine; session: PmiLabSession; slots: SpecifySlots;
   /** The question the queue's selected row is about: what the question slot shows. */
   slotQuestion?: string | null;
@@ -107,7 +107,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   /** What the last save did not write, each in the write report's own words (its ``not_written``, from
    * ``notWrittenOf``): shown on the row it belongs to (``notWrittenRow``), the rest above the rows, until the next save. */
   notWritten?: readonly { message: string; question?: string }[];
-  /** Structured semantic labels parsed from the active PMI scene. */
+  /** @deprecated Ignored: the 3D view draws haecceity's presentation as it is (#335). */
   sceneSemantic?: ReadonlyMap<string, SceneSemanticLabel>;
   /** Explicit coordinate system or datum origin stated by the file, rendered as an x/y/z triad. */
   partOrigin?: PartOrigin | null;
@@ -187,7 +187,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   const keepCalloutNote = useRef(false);
   const [show, setShow] = useState({
     // What the general tolerance covers can be a hundred callouts: drawn only when chosen.
-    defaults: true, existing: true, general: false, farSide: true, balloons: true,
+    defaults: true, existing: true, general: false, farSide: false, balloons: true,
   });
   // A face clicked that no question is about shows what the general tolerance says of it.
   const [peek, setPeek] = useState<number | null>(null);
@@ -255,7 +255,12 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     return Array.isArray(given) ? given.length > 0 : typeof given === 'string' ? given.trim() !== '' : given != null;
   })();
   const partNotes = [
-    ...noteStatements(preview, session.analysis).filter((n) => !readOnly || partSet(n.key.slice('part:'.length))),
+    // Worded as Save writes them: the engine's notes block wording, as the scene carries it.
+    ...notesAsWritten(
+      noteStatements(preview, session.analysis).filter((n) => !readOnly || partSet(n.key.slice('part:'.length))),
+      { ...session.analysis.part, ...preview?.part }, drawnPmi?.links ?? {},
+      drawnPmi?.sceneSemantic ? new Map(Object.entries(drawnPmi.sceneSemantic)) : undefined,
+    ),
     ...(Array.isArray(freeNotes) ? freeNotes : []).filter((n): n is string => typeof n === 'string' && n.trim() !== '')
       .map((text, i) => ({ key: `notes:${i}`, text, question: 'part.notes' })),
   ];
@@ -421,20 +426,15 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     return rows;
   }, [oneView, questions, statedRows, answers, otherPmi, readOnly, preview, session.analysis, chars]);
   const onePending = oneView?.pending ?? EMPTY_ONE_PENDING;
-  const normalizedDrawn = useMemo(() => {
-    if (!drawnPmi) return null;
-    const cleaned = withoutNotesBlock(drawnPmi);
-    if (cleaned.draftingNormalized) return cleaned;
-    const sem = sceneSemantic ?? (cleaned.sceneSemantic ? new Map(Object.entries(cleaned.sceneSemantic)) : undefined);
-    return normalizeDraftingPmi(cleaned, null, session.analysis, session.mesh, sem);
-  }, [drawnPmi, sceneSemantic, session.analysis, session.mesh]);
+  // The engine's presentation as Save writes it, without the notes block the panel lists.
+  const shownDrawn = useMemo(() => (drawnPmi ? withoutNotesBlock(drawnPmi) : null), [drawnPmi]);
   const resolvedOrigin = useMemo(
-    () => partOrigin ?? resolveStatedOrigin(drawnPmi?.stepOrigin ?? session.mesh.origin ?? null, session.analysis, normalizedDrawn),
-    [partOrigin, drawnPmi?.stepOrigin, session.mesh.origin, session.analysis, normalizedDrawn],
+    () => partOrigin ?? resolveStatedOrigin(drawnPmi?.stepOrigin ?? session.mesh.origin ?? null, session.analysis, shownDrawn),
+    [partOrigin, drawnPmi?.stepOrigin, session.mesh.origin, session.analysis, shownDrawn],
   );
   const oneFile = useMemo(
-    () => oneViewFile(normalizedDrawn, session.analysis, oneRows, onePending),
-    [normalizedDrawn, session.analysis, oneRows, onePending],
+    () => oneViewFile(shownDrawn, session.analysis, oneRows, onePending),
+    [shownDrawn, session.analysis, oneRows, onePending],
   );
   const openQuestions = useMemo(
     () => new Set(readOnly ? [] : questions.filter((q) => needs(q, answers)).map((q) => q.id)),
@@ -462,12 +462,12 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       const edit = q ? onePending.get(q) : undefined;
       const isPending = Boolean(edit && (edit.kind === 'fill' || edit.kind === 'change' || edit.kind === 'clear'));
       const isOpenGap = !readOnly && !isPending && !link.general && Boolean(row && row.state === 'gap' && row.open && (!edit || edit.kind === 'refused'));
-      const origStatus = normalizedDrawn?.links[item]?.status;
+      const origStatus = shownDrawn?.links[item]?.status;
       const isUnsetDefault = readOnly && !link.general && origStatus !== undefined && origStatus !== 'stated' && (!row || row.state === 'gap');
       links[item] = isOpenGap || isUnsetDefault ? { ...link, status: 'decided_none' } : link;
     }
     return { ...base, links };
-  }, [oneFile, oneRows, onePending, readOnly, normalizedDrawn]);
+  }, [oneFile, oneRows, onePending, readOnly, shownDrawn]);
   const drawnBalloonNumbers = useMemo(
     () => (seen.balloons ? drawnBalloons(oneFile.drawn) : new Map<string, number[]>()),
     [seen.balloons, oneFile],
@@ -545,7 +545,6 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       visibleDrawn,
       (g, item) => drawnShown(g.source, drawnGroupOf(visibleDrawn, item, g), drawnShow),
       partCentre(session.mesh.positions),
-      bestReferenceView(visibleDrawn, session.analysis, session.mesh),
     )
     : null), [visibleDrawn, drawnShow, session]);
   const { primary: primaryViews, overflow: overflowViews } = useMemo(
@@ -863,7 +862,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     ));
   const problemLines = (key: string) => problemsIn(key).map((p) => (
     <button
-      key={`${p.about}:${p.message}`} type="button" className={`problem ${p.severity}`}
+      key={`${p.about}:${p.message}`} type="button" className={`problem ${p.severity}`} data-problem={`${p.about}:${p.message}`}
       onClick={() => openProblem(p.about, p.faces)}
     >
       {p.message}
@@ -907,6 +906,21 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     else if (questions.some((q) => q.id === about)) setCurrent(about);
     if (faces.length) picker.current?.lookAt(faces);
   };
+
+  // The chip's problem or note: what it is about opened, its row unfolded, and its line scrolled to
+  // and focused (it reads in the chip's style).
+  const showProblem = (p: { about: string; message: string; faces: readonly number[] }) => {
+    openProblem(p.about, p.faces);
+    if (rowOf(p.about) === 'datums' && !questions.some((q) => q.id === p.about)) setUnfolded('datums');
+    window.setTimeout(() => {
+      const line = [...(rowsBox.current?.querySelectorAll<HTMLElement>('[data-problem]') ?? [])]
+        .find((el) => el.dataset['problem'] === `${p.about}:${p.message}`);
+      line?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      line?.focus({ preventScroll: true });
+    }, 60);
+  };
+  const warnings = problems.filter((p) => p.severity !== 'info');
+  const infos = problems.filter((p) => p.severity === 'info');
 
   // A datum whose removal has a consequence asks in its row (no native dialog: a host's page and tests are not blocked).
   const [removing, setRemoving] = useState<string | null>(null);
@@ -1033,7 +1047,9 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           selectCalloutRow(id, 'other');
           return;
         }
-        const dimRow = generalDims.find((r) => r.source === `general:${label.id}` || r.source === label.id);
+        const sameFaces = (faces: readonly number[]) => faces.length === label.faces.length && faces.every((f) => label.faces.includes(f));
+        const dimRow = generalDims.find((r) => r.source === `general:${label.id}` || r.source === label.id)
+          ?? (label.group === 'general' ? generalDims.find((r) => !r.source.startsWith('general:existing:') && sameFaces(r.faces)) : undefined);
         if (callOutDimension && dimRow) {
           setUnfolded('dims');
           setSelectedChar(dimRow.id);
@@ -1358,8 +1374,8 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           <details className="pmi-lab-partnotes" open>
             <summary title="The part's notes">Notes (unless otherwise specified):</summary>
             <ol>
-              {partNotes.filter((n) => !oneLabels.notes.some((label) => label.question === n.question)).map((n) => (
-                <li key={n.key}>
+              {partNotes.map((n) => (
+                <li key={n.key} className={onePending.has(n.question) ? 'unsaved' : undefined}>
                   {!readOnly && questions.some((q) => q.id === n.question)
                     ? <button type="button" title="Open its question" onClick={() => {
                       setView('review');
@@ -1514,12 +1530,14 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
                   ✓ Keep all
                 </button>
               )}
-              {problems.length > 0 && (
-                <button
-                  type="button" className="warn"
-                  onClick={() => openProblem(problems[0]?.about ?? '', problems[0]?.faces ?? [])}
-                >
-                  {problems.length} problem{problems.length === 1 ? '' : 's'}
+              {warnings[0] && (
+                <button type="button" className="warn" onClick={() => showProblem(warnings[0]!)}>
+                  {warnings.length} problem{warnings.length === 1 ? '' : 's'}
+                </button>
+              )}
+              {infos[0] && (
+                <button type="button" className="info" onClick={() => showProblem(infos[0]!)}>
+                  {infos.length} note{infos.length === 1 ? '' : 's'}
                 </button>
               )}
               <label>
@@ -1548,7 +1566,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           {generalProblems.length > 0 && (
             <div className="pmi-lab-problems" role="status">
               {generalProblems.map((p) => (
-                <div key={`${p.about}:${p.message}`} className={`problem ${p.severity}`}>
+                <div key={`${p.about}:${p.message}`} className={`problem ${p.severity}`} data-problem={`${p.about}:${p.message}`} tabIndex={-1}>
                   {p.message}
                 </div>
               ))}

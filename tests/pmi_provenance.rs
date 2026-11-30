@@ -572,3 +572,73 @@ fn settings_provenance_tracks_selected_values_and_each_ordered_note() {
     assert_eq!(sources["notes"], json!([null, MARKER]));
     assert_eq!(sources["coating"], MARKER);
 }
+
+/// #339: a general size on a datum's own faces (GRM-03's ⌀5 datum A, once the ⌀3 step is an
+/// M3 thread) is written, read back on the datum's feature, reopens stated and resaves unchanged.
+#[test]
+fn a_datum_feature_of_size_keeps_its_size_through_save_reopen_and_resave() {
+    let loaded = part::load(
+        &common::fixtures().join("parts/GRM-03_thumbwheel_drive_screw.step"),
+        None,
+    )
+    .unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let given = json!({
+        "part.material": "steel",
+        "diameter.fit:turned_steps:6": "thread:M3",
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let answers = rules::with_all_defaults(&analysis, &given).unwrap();
+    let intent = rules::apply_with_defaults(&analysis, &answers, false).unwrap();
+    let datum_a = intent
+        .datums
+        .iter()
+        .find(|d| d.get("letter") == Some(&json!("A")))
+        .unwrap_or_else(|| panic!("{:?}", intent.datums));
+    let faces = datum_a["faces"].clone();
+    assert_eq!(faces, json!([2]), "datum A is the ⌀5 step");
+    let (bytes, report) = writer::write_bytes(&loaded, &intent, Some(&answers)).unwrap();
+    assert!(
+        !report
+            .not_written
+            .iter()
+            .any(|l| l.contains("turned_steps:2") || l.contains("datum feature of size")),
+        "{:?}",
+        report.not_written
+    );
+    // Read back: a size on the datum's faces, on the very feature that establishes datum A.
+    let p = all_owned(&bytes);
+    let datum = p
+        .datums
+        .iter()
+        .find(|d| d.label().as_str() == "A")
+        .expect("datum A written");
+    let feature = datum.feature().expect("datum A has a feature");
+    let size = p
+        .dimensions
+        .iter()
+        .find(|d| matches!(&d.kind, pmi::DimensionKind::Size { feature: f, .. } if *f == feature))
+        .expect("a size on datum A's feature");
+    let nominal = size.nominal.as_ref().expect("nominal").si();
+    assert!((nominal - 5.0).abs() < 1e-9, "{size:?}");
+    // all_owned checked its representation carries Specify's marker.
+    let back = part::load_bytes("written.step", bytes.clone()).unwrap();
+    // Reopened, the row is stated by the file, not stored as an approval that wrote nothing.
+    let after = api::analyse(&back).unwrap();
+    let row = after["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "diameter.fit:turned_steps:2")
+        .expect("the ⌀5 row");
+    assert_eq!(row["state"], "stated", "{row}");
+    let stored = specify_pmi::resume::stored(&back.bytes);
+    assert!(stored[&0].get("no_pmi").is_none(), "{:?}", stored[&0]);
+    // A second Save with the same answers keeps every byte.
+    let mut again = intent.clone();
+    again.binding = serde_json::to_value(&back.binding).unwrap();
+    let (twice, _) = writer::write_bytes(&back, &again, Some(&answers)).unwrap();
+    assert_eq!(bytes, twice, "unchanged resumed write retains bytes");
+}

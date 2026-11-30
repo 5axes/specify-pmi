@@ -413,3 +413,71 @@ pub(crate) fn without_owned_except(
     plan.into_edit(&mut edit);
     doc.apply(&edit).map(|w| w.bytes).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(data: &str) -> Document {
+        Document::parse(
+            format!(
+                "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n\
+                 FILE_NAME('','',(''),(''),'','','');\n\
+                 FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\n\
+                 DATA;\n#1=PRODUCT_DEFINITION_SHAPE('','',$);\n{data}ENDSEC;\nEND-ISO-10303-21;\n"
+            )
+            .into_bytes(),
+        )
+        .unwrap()
+    }
+
+    /// A datum feature of size (CAx-IF PMI RP 4.1) written as one complex instance: its
+    /// inherited SHAPE_ASPECT description takes the marker like any complex carrier, and its
+    /// size's representation gains the marker description like any dimension's (#339).
+    const SIZE: &str = "#2=(DATUM_FEATURE()DIMENSIONAL_SIZE(#2,'diameter')\
+        DIMENSIONAL_SIZE_WITH_DATUM_FEATURE()SHAPE_ASPECT('','',#1,.T.));\n\
+        #3=SHAPE_DIMENSION_REPRESENTATION('',(),$);\n\
+        #4=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#2,#3);\n";
+
+    #[test]
+    fn a_new_dimensional_size_with_datum_feature_is_marked_as_feature_and_dimension() {
+        let before = doc("");
+        let after = doc(SIZE);
+        let edit = mark_new(&before, &after, &BTreeSet::new());
+        let marked_doc = Document::parse(after.apply(&edit).unwrap().bytes).unwrap();
+        assert!(marked(&marked_doc, &[2], "feature"));
+        assert!(dimension(&marked_doc, &[3]));
+        let Some(RawEntity::Complex { parts, .. }) = marked_doc.get(2) else {
+            panic!("{:?}", marked_doc.get(2));
+        };
+        // Only the SHAPE_ASPECT description changes; the size and its applies_to stay.
+        let names: Vec<_> = parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "DATUM_FEATURE",
+                "DIMENSIONAL_SIZE",
+                "DIMENSIONAL_SIZE_WITH_DATUM_FEATURE",
+                "SHAPE_ASPECT"
+            ]
+        );
+        assert_eq!(
+            parts[1].attributes,
+            [
+                Attribute::EntityRef(2),
+                Attribute::String("diameter".into())
+            ]
+        );
+        // Marking again adds nothing: a resumed write keeps its bytes.
+        assert!(mark_new(&marked_doc, &marked_doc, &BTreeSet::new()).is_empty());
+    }
+
+    #[test]
+    fn a_kept_dimensional_size_with_datum_feature_is_not_claimed() {
+        let source = doc(SIZE);
+        let edit = mark_new(&source, &source, &BTreeSet::new());
+        assert!(edit.is_empty());
+        assert!(!marked(&source, &[2], "feature"));
+        assert!(!dimension(&source, &[3]));
+    }
+}

@@ -16,7 +16,7 @@ import { drawnGroup, partCentre, type DrawnPmi, type DrawnPoint, type DrawnView 
 import { createDrawnLayer } from './drawn-layer';
 import { chooseFaceRoute, faceSamples, withFaceRoute, type Box, type HostPointerEvent, type HostView, type Vec3 } from './host-view';
 import { toLabels, type PmiLabel } from './labels';
-import { createLook, viewpointOf } from './look';
+import { createLook, outsideView, viewpointOf } from './look';
 import type { Picker, PickerEvents } from './picker';
 import { expand, faceOfTriangle, indexAnalysis, sameBinding, toggle, type PickMode } from './selection';
 
@@ -264,6 +264,7 @@ export function createReviewView(
     for (const f of listeners.change) f(sorted);
   });
   let framedLabels = false;
+  let drawnNow: DrawnPmi | null = null;
 
   const viewpoint = viewpointOf(host, diagonal);
   const lookAt = createLook(viewpoint, {
@@ -323,8 +324,18 @@ export function createReviewView(
     setLabelsVisible: (on) => overlays?.annotations.setVisible(on),
     drawn(pmi, visible, labels, balloons) {
       if (!overlays) return;
+      const relaid = pmi !== null && pmi !== drawnNow;
+      drawnNow = pmi;
       // Turned on: framed once with its callouts, so none starts out of view.
-      if (overlays.drawn(pmi, visible, labels, balloons) && !moved) homeView();
+      if (overlays.drawn(pmi, visible, labels, balloons)) {
+        if (!moved) homeView();
+        return;
+      }
+      // Laid out again with a callout out of view: an unmoved view is framed again to take it in. A
+      // view the person moved is theirs: answers re-place callouts too, so reframing it would undo
+      // their zoom on every answer (review of #342).
+      if (!relaid || !visible || !own || moved) return;
+      if (outsideView(overlays.drawnLayer.tightPoints(), own.cad.camera)) homeView();
     },
     lightDrawn: (item) => overlays?.drawnLayer.light(item),
     drawnFilter: (show, farSide, reveal) => overlays?.drawnLayer.filter(show, farSide, reveal),

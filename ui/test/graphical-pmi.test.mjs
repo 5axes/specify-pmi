@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { withoutNotesBlock, bestFitNormal, drawnFromScene, drawnGroup, drawnGroupOf, drawnShown, drawnViews, facesAway, graphicNormal, hasFileGraphics, hasGraphics, linksFromPmi, partCentre, readPresentation, splitDrawnViews, viewDirectionName } from '../src/specify/drawn.ts';
+import { withoutNotesBlock, bestFitNormal, drawnFromScene, drawnGroup, drawnGroupOf, drawnShown, drawnViews, edgeOn, facesAway, graphicNormal, hasFileGraphics, hasGraphics, linksFromPmi, partCentre, readPresentation, splitDrawnViews, viewDirectionName } from '../src/specify/drawn.ts';
 import { IntentEngine, pmiScene } from './engine-fixture.mjs';
 
 // The spindle's haecceity.presentation/1 and haecceity.pmi/1, from quiddity's json feature
@@ -141,6 +141,39 @@ test('a PMI scene: each item\'s faces, and Specify\'s status and question where 
   assert.match(drawnFromScene({ ...scene(), pmi: null }).reason, /not a haecceity.pmi\/1/);
 });
 
+// #395: a datum target's symbol is shown as its datum is, on the faces the target lies on.
+test('a datum target\'s symbol takes its datum\'s status and question, on the faces Specify reports it on', () => {
+  const targets = {
+    pmi: {
+      schema: 'haecceity.pmi/1',
+      pmi: {
+        features: [{ id: 'features:f', value: { items: [{ face: 9 }] } }],
+        datums: [{ id: 'datum:B', value: { label: 'B', feature: null, targets: ['target:1', 'target:2'] } }],
+        // B1 is placed on a point (no face linked), B2 lies on the feature f.
+        datum_targets: [
+          { id: 'target:1', value: { number: 1, shape: 'point', on: null } },
+          { id: 'target:2', value: { number: 2, shape: 'point', on: 'features:f' } },
+        ],
+      },
+    },
+    presentation: doc({
+      items: { 'target:1': [{ ...graphic, id: 'step:8', name: 'B1' }], 'target:2': [{ ...graphic, id: 'step:9', name: 'B2' }] },
+      semantic_ids: ['datum:B', 'features:f', 'target:1', 'target:2'],
+    }),
+    specify: {
+      'datum:B': { status: 'decided_none', question: 'datum.B' },
+      'target:1': { status: 'decided_none', question: 'datum.B', datum: 'datum:B', faces: [6, 4] },
+      'target:2': { status: 'decided_none', question: 'datum.B', datum: 'datum:B' },
+    },
+  };
+  const read = drawnFromScene(targets);
+  assert.ok(read.ok, read.reason);
+  assert.deepEqual(read.value.links['target:1'], { faces: [4, 6], question: 'datum.B', status: 'decided_none' });
+  assert.deepEqual(read.value.links['target:2'], { faces: [9], question: 'datum.B', status: 'decided_none' });
+  // The datum itself is on its targets' faces.
+  assert.deepEqual(read.value.sceneItems.find((i) => i.id === 'datum:B').faces, [4, 6, 9]);
+});
+
 test('planes, plane ids and saved views read as stated; absent, none', () => {
   const read = readPresentation(doc({
     items: { 1: [{ ...graphic, id: 'step:9', plane_id: 'p1' }] },
@@ -216,12 +249,21 @@ test('a general dimension is hidden by General dimensions off before Save (gener
   assert.equal(shown(foreign, 'x', other, { ...off, existing: false }), false);
 });
 
-test('facing: a callout faces away when its plane\'s normal is along the view; its normal from its plane, its text or its strokes', () => {
+test('facing: a callout faces away when its plane\'s normal is along the view, is edge-on when nearly square to it; its normal from its plane, its text or its strokes', () => {
   // Looking along +y at a plane read from -y: facing; turned 180°, away. Edge on: not away.
   assert.equal(facesAway([0, -1, 0], [0, 1, 0]), false);
   assert.equal(facesAway([0, -1, 0], [0, -1, 0]), true);
   assert.equal(facesAway([0, -1, 0], [1, 0, 0]), false);
   assert.equal(facesAway([0, -1, 0], [-0.6, 0.7, -0.4]), false);
+  // Edge on, its text a dash or a line (#335), from either side: turned more than 80° from square to the view.
+  // One turned 75° still reads.
+  const turned = (deg) => [Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180), 0];
+  assert.equal(edgeOn([0, -1, 0], [1, 0, 0]), true);
+  assert.equal(edgeOn([0, -1, 0], turned(85)), true);
+  assert.equal(edgeOn([0, 1, 0], turned(85)), true);
+  assert.equal(edgeOn([0, -1, 0], turned(75)), false);
+  assert.equal(edgeOn([0, -1, 0], [0, 1, 0]), false);
+  assert.equal(edgeOn([0, -1, 0], [0, -1, 0]), false);
   const planes = [{ id: 'p', name: 'p', origin: [0, 0, 0], xAxis: [1, 0, 0], normal: [0, 0, 2] }];
   const square = [[[0, 5, 0], [10, 5, 0]], [[10, 5, 0], [10, 5, 4]], [[10, 5, 4], [0, 5, 4]]];
   const g = { ...graphic, polylines: square };
@@ -313,8 +355,30 @@ test('views: direction names match the view cube, number duplicate directions, a
     links: {},
   };
   const views = drawnViews(pmi, () => true);
-  assert.deepEqual(views.map((v) => v.name), ['MBD_0', 'Front 1 · 2', 'Front 2 · 1', 'Left · 1']);
-  assert.deepEqual(views.map((v) => v.title), ['Datum A\n6.775', 'Datum A\n6.775', 'Datum B', '75.5']);
+  // Planes facing alike are one view whatever their x axes (#335: haecceity's differing x axes made Front 1 and
+  // Front 2), standing up as most of its text reads (frontA's, x along +x: up +z).
+  assert.deepEqual(views.map((v) => v.name), ['MBD_0', 'Front · 3', 'Left · 1']);
+  assert.deepEqual(views.map((v) => v.title), ['Datum A\n6.775', 'Datum A\n6.775\nDatum B', '75.5']);
+  assert.ok(views[1].up.every((v, k) => Math.abs(v - [0, 0, 1][k]) < 1e-12), `up ${views[1].up}`);
+  // Two directions that are not alike stay apart, numbered.
+  const two = { ...pmi, presentation: { ...pmi.presentation, planes: [...planes, { id: 'frontC', name: 'fC', origin: [0, 0, 0], xAxis: [1, 0, 0], normal: [0.3, -1, 0] }],
+    items: { ...pmi.presentation.items, e: [at('g5', '12', 'frontC', 8)] } } };
+  assert.deepEqual(drawnViews(two, () => true).map((v) => v.name), ['MBD_0', 'Front 1 · 3', 'Front 2 · 1', 'Left · 1']);
+});
+
+test('views: a tab counts callouts, a size and its frame on one feature being one', () => {
+  const plane = { id: 'bottom', name: 'b', origin: [0, 0, 0], xAxis: [0, 1, 0], normal: [0, 0, -1] };
+  const at = (id, name, x) => ({ ...graphic, id, name, planeId: 'bottom', polylines: [[[x, 0, 0], [x + 1, 1, 0]]] });
+  const pmi = {
+    presentation: {
+      items: { size: [at('s', '⌀28 H11', 0)], frame: [at('f', '⌖ ⌀4Ⓜ A B C', 0)], dim: [at('d', '50', 5)], free: [at('u', 'note', 9)] },
+      unlinked: [], semanticIds: [], planes: [plane], views: [],
+    },
+    links: { size: { faces: [22], status: 'gap' }, frame: { faces: [22], status: 'gap' }, dim: { faces: [0, 22], status: 'gap' }, free: { faces: [], status: 'gap' } },
+  };
+  const [bottom] = drawnViews(pmi, () => true);
+  assert.equal(bottom.name, 'Bottom · 3');
+  assert.equal(bottom.count, 3);
 });
 
 test('views: counts callouts rather than distinct callout names, and splits overflow into More views', () => {

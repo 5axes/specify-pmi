@@ -548,9 +548,14 @@ test('the drawn scene: an answer shows its value, an unanswered default is drawn
     if (held) host.answered(0, held[0], held[1], { read, review });
     const { drawn, semantic } = await host.drawnScene(read, review);
     assert.ok(drawn && semantic.size > 0, 'the scene is read and laid out');
-    assert.equal(drawn.draftingNormalized, true, 'laid out on the annotation planes, as the app lays it out');
+    // Drawn as the engine presents it (#335): every callout keeps the plane the engine put it on.
+    const planeIds = new Set(drawn.presentation.planes.map((p) => p.id));
+    const placed = Object.values(drawn.presentation.items).flat().filter((g) => g.source === 'generated' && g.planeId);
+    assert.ok(placed.length > 0 && placed.every((g) => planeIds.has(g.planeId)), 'each generated callout is on a plane the engine states');
+    assert.equal(drawn.draftingNormalized, undefined, 'not laid out again by the UI');
     const items = (q) => Object.entries(drawn.links).filter(([, l]) => l.question === q)
-      .map(([item, l]) => ({ number: l.number, status: l.status, text: (drawn.presentation.items[item] ?? []).flatMap((g) => g.text).join(' ') }));
+      // A graphic Save wrote draws its text as strokes, named by it.
+      .map(([item, l]) => ({ number: l.number, status: l.status, text: (drawn.presentation.items[item] ?? []).flatMap((g) => (g.text.length ? g.text : [g.name])).join(' ') }));
     return { host, read, review, items, state: host.sceneState(read, review) };
   };
   const plain = await drawnOf({});
@@ -593,7 +598,8 @@ test('the drawn scene: a held change of a stated tolerance draws the new value u
     const review = await host.review(read, read.stated);
     const { drawn } = await host.drawnScene(read, review);
     return { read, review, items: Object.entries(drawn.links).filter(([, l]) => l.question === position)
-      .map(([item, l]) => ({ status: l.status, number: l.number, text: (drawn.presentation.items[item] ?? []).flatMap((g) => g.text).join(' ') })) };
+      // A graphic Save wrote draws its text as strokes, named by it.
+      .map(([item, l]) => ({ status: l.status, number: l.number, text: (drawn.presentation.items[item] ?? []).flatMap((g) => (g.text.length ? g.text : [g.name])).join(' ') })) };
   };
   const before = await drawnNow();
   const frame = (items) => items.filter((i) => /⌀0\.\d/.test(i.text));
