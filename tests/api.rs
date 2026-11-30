@@ -145,6 +145,8 @@ fn analyses_have_python_layout() {
                 "schema",
                 "binding",
                 "faces",
+                // quiddity's datum candidates (joint list 2.5).
+                "datum_candidates",
                 "features",
                 "dimensioning",
                 "existing",
@@ -199,6 +201,7 @@ fn analyses_have_python_layout() {
                     "schema",
                     "binding",
                     "faces",
+                    "datum_candidates",
                     "features",
                     "dimensioning",
                     "mates",
