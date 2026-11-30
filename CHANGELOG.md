@@ -6,6 +6,24 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
+  `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
+  location axis, only that both face orders write the same origins.
+- **Test: rows new since an earlier save are numbered after its rows** (#319). Checked, not
+  reproduced: a reopened file keeps every stored characteristic number and new rows take numbers
+  above them (GRM-02 saved without its curved-end locations, then saved with them: #1–#13 kept,
+  the three curved-end rows #14–#16). The material balloon's 12 → 14 in the review came from a
+  host without number metadata numbering a file with no PMI in row order, where the plan now has
+  two more rows; nothing stored was renumbered.
+- **Test: the writer's upgrade of an old intent takes the process the file states** (#319). Fixed
+  in rc.2 (the draft limit is the answer's process, else the file's, else machined); now pinned on
+  NIST FTC-07 stating cast: an old intent that located its draft faces is upgraded with the 5°
+  limit, so none is written along its normal, as the review shows.
+- **A change to a stated length reads its tolerance as Call Out does.** "±0.05 mm", with its unit,
+  was accepted by Call Out but refused by a change to a stated length ("give a positive ±
+  tolerance in millimetres, such as ±0.2"); both now use one reader, so the change writes ±0.05.
+  A ± that is not a positive tolerance ("±0 mm") is refused with that reason; before, on a length
+  the plan no longer plans, it reported "unchanged" and wrote nothing.
 - **Save writes new lengths in the file's own length unit.** An inch part's new dimensions,
   deviations, limits, tolerance zones, thread and knurl values were all written in millimetres
   beside its inch PMI (NIST STEP File Analyzer on CTC-05: "Dimensions use both MM and INCH
