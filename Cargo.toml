@@ -38,12 +38,11 @@ bundle-test-fixture = []
 clap = { version = "4.6.1", features = ["derive"], optional = true }
 clap_complete = { version = "4.6", optional = true }
 # pzfreo/quiddity: feature recognition (quiddity) and the geometry kernel with STEP import and
-# AP242 semantic PMI (haecceity). TEMPORARY: both pinned to the reviewed, untagged
-# PR #398 head 82d48816 (0.7.0-rc.6) for datum targets (#317, #395).
-# Must move to the release tag (rc.6) before merge.
+# AP242 semantic PMI (haecceity). Both use release tag v0.7.0-rc.6 (datum targets, locations
+# from a datum, datum-target symbols: #317, #395).
 # See docs/design.md, "Dependency plan".
-quiddity = { version = "=0.7.0-rc.6", git = "https://github.com/pzfreo/quiddity", rev = "82d48816871cb5e1d780c480032aa1feb9d46728", default-features = false, features = ["presentation"] }
-haecceity = { version = "=0.7.0-rc.6", git = "https://github.com/pzfreo/quiddity", rev = "82d48816871cb5e1d780c480032aa1feb9d46728", features = ["json"] }
+quiddity = { version = "=0.7.0-rc.6", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.6", default-features = false, features = ["presentation"] }
+haecceity = { version = "=0.7.0-rc.6", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.6", features = ["json"] }
 # The kernel's own unit reader also converts planner supplemental points into file units.
 step-io = "0.4.0"
 base64 = "0.22.1"
