@@ -825,27 +825,31 @@ fn compare_paired(
         if let Some(&j) = pairs.get(&i) {
             let now = &new[j];
             let support_changed = support_changed(was, now, faces);
+            let renumbered = (was.number != now.number).then(|| {
+                format!(
+                    "characteristic number {} → {}",
+                    was.number.map_or("none".into(), |n| format!("#{n}")),
+                    now.number.map_or("none".into(), |n| format!("#{n}"))
+                )
+            });
+            // One row per requirement: a changed requirement that was also renumbered is
+            // `changed`, its reason naming the number change; `renumbered` is a number change
+            // alone (the requirement itself unchanged).
             if !same(was, now, faces) {
-                let reason = (was.text == now.text).then(|| {
+                let why = (was.text == now.text).then(|| {
                     if support_changed {
-                        "support changed".into()
+                        "support changed".to_string()
                     } else {
-                        "semantic fields changed".into()
+                        "semantic fields changed".to_string()
                     }
                 });
+                let reason = match (why, renumbered) {
+                    (Some(why), Some(number)) => Some(format!("{why}; {number}")),
+                    (why, number) => why.or(number),
+                };
                 result.push(change("changed", Some(was), Some(now), reason));
-            }
-            if was.number != now.number {
-                result.push(change(
-                    "renumbered",
-                    Some(was),
-                    Some(now),
-                    Some(format!(
-                        "characteristic number {} → {}",
-                        was.number.map_or("none".into(), |n| format!("#{n}")),
-                        now.number.map_or("none".into(), |n| format!("#{n}"))
-                    )),
-                ));
+            } else if renumbered.is_some() {
+                result.push(change("renumbered", Some(was), Some(now), renumbered));
             }
         } else {
             // Only a carried history retires a number. Fresh plan numbers are reserved by
@@ -1373,18 +1377,17 @@ mod tests {
         new[1].number = Some(2);
         let faces = BTreeMap::from([(0, Bind::To(10)), (1, Bind::To(11))]);
         let changes = compare(&old, &new, &faces, &[], &[], false);
-        assert_eq!(changes.len(), 2);
-        assert!(
-            changes
-                .iter()
-                .all(|c| c.old_id.as_deref() == Some("old-grow") && c.id == "new-grow")
+        // One row: the grown requirement changed, its renumbering named in the reason.
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        let c = &changes[0];
+        assert_eq!(
+            (c.class.as_str(), c.old_id.as_deref(), c.id.as_str()),
+            ("changed", Some("old-grow"), "new-grow")
         );
-        assert!(
-            changes
-                .iter()
-                .any(|c| c.class == "changed" && c.reason.as_deref() == Some("support changed"))
+        assert_eq!(
+            c.reason.as_deref(),
+            Some("support changed; characteristic number #1 → #20")
         );
-        assert!(changes.iter().any(|c| c.class == "renumbered"));
         // #96 still keeps differently numbered items distinct on weak matches.
         let carried = compare(&old, &new, &faces, &[], &[], true);
         assert_eq!(carried.len(), 2);
@@ -1557,12 +1560,16 @@ mod tests {
         new[0].number = Some(7);
         let faces = BTreeMap::from([(0, Bind::To(0))]);
         let changes = compare(&old, &new, &faces, &[], &[], true);
-        assert_eq!(changes.len(), 2);
-        for class in ["changed", "renumbered"] {
-            let item = changes.iter().find(|c| c.class == class).unwrap();
-            assert_eq!(item.old_id.as_deref(), Some("old"));
-            assert_eq!(item.id, "new");
-        }
+        // A changed requirement that was also numbered is one `changed` row.
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        let item = &changes[0];
+        assert_eq!(item.class, "changed");
+        assert_eq!(
+            item.reason.as_deref(),
+            Some("characteristic number none → #7")
+        );
+        assert_eq!(item.old_id.as_deref(), Some("old"));
+        assert_eq!(item.id, "new");
         new[0].id = "old".into();
         for item in compare(&old, &new, &faces, &[], &[], true) {
             assert!(serde_json::to_value(item).unwrap().get("old_id").is_none());

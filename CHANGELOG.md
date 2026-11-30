@@ -113,6 +113,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   (which does not load it) got an unstyled tree: no flex column or scroll box, rows with no height, so one empty
   `/Part` node and no `.tv-node-label`. It now logs a `console.error` naming the fix: import `three-cad-viewer/css`
   (or `@draftwright/specify-ui/style.css`) in the host.
+- **Diff: a PMI requirement that changed and was renumbered is one `changed` item.** It was listed twice under the same
+  id, once `changed` and once `renumbered` (Markdown calling it "unchanged"), and counted among the numbers changed with
+  "requirements unchanged": the cast bearing unit's flange thickness 11 → 13, renumbered #4 → #3 by fresh defaults. It is
+  now one `changed` item whose `reason` names the number change (`characteristic number #4 → #3`, after `support
+  changed` when that applies); `renumbered` is left for a number change alone.
 - **`@draftwright/specify-ui`: `PmiExisting.provenance` and `waitingOf` are public.** An existing item's
   `provenance` (the STEP authorship token, `specify-core:written:v1` when Specify wrote it) is now in the
   `PmiExisting` type, as the engine already sent it; `waitingOf(report, part)` and `WaitingAnswer` are exported from the

@@ -1473,3 +1473,64 @@ fn the_only_remaining_requirement_of_a_kind_is_not_paired_with_a_different_measu
         "{items:?}"
     );
 }
+
+#[test]
+fn a_requirement_both_changed_and_renumbered_is_one_changed_row() {
+    // The editor's cast bearing unit revisions (the same bytes as `bearing_flange`), each
+    // written with Specify's defaults and numbered afresh: the flange 11 → 13 thick moves its
+    // thickness from #4 to #3, and the 12 it passed from #3 to #4.
+    let old = with_defaults(&load("revisions/bearing_flange.old.step.gz"));
+    let new = with_defaults(&load("revisions/bearing_flange.new.step.gz"));
+    let report = revision::diff(&old, &new).unwrap();
+    let items: Vec<_> = report
+        .pmi
+        .items
+        .iter()
+        .map(|c| {
+            (
+                c.class.as_str(),
+                c.number,
+                c.old.as_deref(),
+                c.new.as_deref(),
+                c.reason.as_deref(),
+            )
+        })
+        .collect();
+    // One row per requirement: the thickness is `changed` (its renumbering in the reason),
+    // never also `renumbered`; only the 12, a number change alone, is `renumbered`.
+    assert_eq!(
+        items,
+        [
+            (
+                "changed",
+                Some(3),
+                Some("11"),
+                Some("13"),
+                Some("characteristic number #4 → #3")
+            ),
+            (
+                "renumbered",
+                Some(4),
+                Some("12"),
+                Some("12"),
+                Some("characteristic number #3 → #4")
+            ),
+            ("changed", Some(5), Some("⌀10 H11"), Some("⌀9 H11"), None),
+            ("changed", Some(9), Some("⌖ ⌀2Ⓜ A"), Some("⌖ ⌀1Ⓜ A"), None),
+        ]
+    );
+    let ids: std::collections::BTreeSet<_> = report.pmi.items.iter().map(|c| &c.id).collect();
+    assert_eq!(ids.len(), report.pmi.items.len(), "{:?}", report.pmi.items);
+    assert!(
+        report.summary.starts_with(
+            "2 holes changed, 8 rounds and surfaces with them, 3 changes to the PMI, \
+             1 characteristic number changed (requirements unchanged)."
+        ),
+        "{}",
+        report.summary
+    );
+    let md = report.markdown("Bearing", None);
+    assert!(md.contains("#3 11 → 13 ("), "{md}");
+    assert!(md.contains("; characteristic number #4 → #3)"), "{md}");
+    assert!(!md.contains("#3 13: unchanged"), "{md}");
+}
