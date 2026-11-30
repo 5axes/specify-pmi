@@ -23,10 +23,18 @@ pub(super) fn specified_rows(
     let mut undirected = Vec::new();
     for r in &intent.requirements {
         let kind = r.get("kind").and_then(Value::as_str).unwrap_or("");
+        // The file's own location between two supports the planner knows is always stated to
+        // it, even on a feature quiddity defers: the planner locates those planes too (stage 2
+        // levels), and must not plan a second location the file's chain already gives (D8).
+        // It is an authority only, never written.
+        let file_location = r.get("stored") == Some(&json!(true))
+            && kind == "location"
+            && support(input, &ids(r, "faces"), group_supports).is_some()
+            && support(input, &ids(r, "reference"), group_supports).is_some();
         // Answered hole locations are contracts (`Input::contracts`), not specified rows.
         if answered_location(r)
             || !matches!(kind, "size" | "location")
-            || deferred(without_levels, r)
+            || (deferred(without_levels, r) && !file_location)
         {
             continue;
         }

@@ -152,6 +152,8 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         .map(|h| &h.support)
         .chain(input.planes.iter().map(|p| &p.support))
         .chain(input.inclined.iter().map(|p| &p.support))
+        .chain(input.steps.heights.iter())
+        .chain(input.ends.iter().map(|p| &p.support))
         .find(|s| !faces.is_empty() && faces.iter().all(|i| s.faces.contains(i)))
         .cloned()
         .or_else(|| {
