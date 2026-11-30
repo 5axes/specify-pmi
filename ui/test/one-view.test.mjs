@@ -274,7 +274,7 @@ test('drafting layout on GRM-01: feature-attached datums, rim-attached hole lead
     assert.ok(minDistToFaceMesh(tip, hole20.faces, mesh) < 2.5, 'hole leader tip lands near the hole opening rim');
 
     // Linear/basic dimensions have 2 extension lines and 2 filled arrowheads.
-    const dimIds = Object.keys(normBefore.presentation.items).filter((k) => k.startsWith('planner:dim:plane:'));
+    const dimIds = Object.keys(normBefore.presentation.items).filter((k) => /^planner:(contract:)?dim:plane:/.test(k));
     assert.equal(dimIds.length, 3, 'three basic locating dimensions');
     for (const id of dimIds) {
       const g = normBefore.presentation.items[id][0];
@@ -561,7 +561,7 @@ test('end-on saved cameras along X, Y, and Z never throw in normalizeDraftingPmi
           },
         };
         const norm = normalizeDraftingPmi(withAxisCam, raw, analysis, mesh, sem);
-        const dimIds = Object.keys(norm.presentation.items).filter((k) => k.startsWith('planner:dim:plane:'));
+        const dimIds = Object.keys(norm.presentation.items).filter((k) => /^planner:(contract:)?dim:plane:/.test(k));
         assert.equal(dimIds.length, 3, `GRM-01 places all 3 linear dimensions for camera ${direction}`);
         for (const id of dimIds) {
           assert.equal(norm.presentation.items[id]?.[0]?.triangles.length, 2, `${id} placed cleanly for camera ${direction}`);
