@@ -2293,11 +2293,19 @@ fn clear_takes_back_a_stored_decision_and_never_pmi() {
     // file, so a fill over it is refused like any other stated row's.
     let id = "diameter.fit:turned_steps:6";
     let spindle = fixture("spindle.step");
-    let saved = applied(&spindle, json!({"fill": {id: "general"}}));
+    let approval = json!({"fill": {id: "general"}});
+    let saved = applied(&spindle, approval.clone());
     let reopened = reload(&saved.bytes);
     let size = row(&table(&reopened), id);
     assert_eq!(size["state"], "stated", "{size}");
     assert!(stored_answers(&saved.bytes).get(id).is_none());
+    // Re-sending the same approval over the size the file now states changes nothing.
+    let check = specify_pmi::writer::apply::check(&reopened, &approval.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged, [format!("fill[{}]", json!(id))]);
+    let unchanged = applied(&reopened, approval);
+    assert!(unchanged.unchanged);
+    assert_eq!(unchanged.bytes, saved.bytes);
     for value in ["thread:M3", "none"] {
         let list = edits::parse_value(json!({"fill": {id: value}})).unwrap();
         let failures = apply(&reopened, &list)
@@ -2305,6 +2313,12 @@ fn clear_takes_back_a_stored_decision_and_never_pmi() {
             .unwrap_or_else(|| panic!("fill {value:?} was accepted over the stated size"));
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].entry, format!("fill[{}]", json!(id)));
+        // Said why: the file states this row, so another value is a change, not a fill.
+        assert!(
+            failures[0].reason.contains("already states"),
+            "{}",
+            failures[0].reason
+        );
     }
 }
 

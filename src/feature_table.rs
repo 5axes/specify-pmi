@@ -278,10 +278,11 @@ pub fn is_requirement(id: &str) -> bool {
 /// general size on a datum's own faces here; that approval reopens open (it is written now).
 pub const NO_PMI: &str = "no_pmi";
 
-/// The only nonempty requirement approval that can deliberately leave no PMI.
-///
-/// A hole's location left to the general tolerance (`hole.location` "general", the question's
-/// default) is the same kind of decision: no ± is written, the general tolerance governs.
+/// A "general" approval on a size or hole function, or a hole's location left to the general
+/// tolerance. Since #339 a general size on a datum's own faces is written, so in practice only a
+/// hole's location left general (`hole.location` "general", the question's default) leaves no
+/// PMI: no ± is written, the general tolerance governs. The size kinds are still matched so a
+/// client sending older `_specify.no_pmi` metadata is read consistently.
 pub(crate) fn is_datum_size_approval(id: &str, value: &Value) -> bool {
     id.split_once(':')
         .is_some_and(|(kind, _)| matches!(kind, "diameter.fit" | "hole.function" | "hole.location"))
