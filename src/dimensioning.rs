@@ -173,6 +173,30 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         })
 }
 
+/// The supports a stated side lies on: the one support that holds all its faces, else the
+/// planner's planes that together hold exactly those faces (a file location to a group of
+/// faces quiddity keeps as separate planes, CTC-04's 381 to 423, 429 and 517). Empty when
+/// neither.
+fn sides(input: &Input, faces: &[usize], groups: &[Support]) -> Vec<Support> {
+    if let Some(s) = support(input, faces, groups) {
+        return vec![s];
+    }
+    let mut parts: Vec<Support> = Vec::new();
+    for s in input.planes.iter().map(|p| &p.support) {
+        if !s.faces.is_empty() && s.faces.iter().all(|f| faces.contains(f)) && !parts.contains(s) {
+            parts.push(s.clone());
+        }
+    }
+    let covered = faces
+        .iter()
+        .all(|f| parts.iter().any(|s| s.faces.contains(f)));
+    if parts.len() > 1 && covered {
+        parts
+    } else {
+        Vec::new()
+    }
+}
+
 /// A stated location from `from` to `to`, named as the planner names its own
 /// (`dim:<from>/to/<to>/<axis or normal>`), along the direction the planner's rule gives
 /// (`Input::location_direction`); `None` when it gives none.

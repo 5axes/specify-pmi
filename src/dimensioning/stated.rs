@@ -18,7 +18,10 @@ pub(crate) fn stated_where(
         .filter(|(i, _)| include(*i))
         .filter_map(|(_, d)| {
             let mut r = Map::new();
-            let value = crate::existing::value(d.nominal.as_ref()?);
+            // A location the file states without a value still joins its stations (D8: CTC-01
+            // AP242's "linear distance, no value stated"), so it is an authority too, with no
+            // distance; a size needs its value.
+            let value = d.nominal.as_ref().map(crate::existing::value);
             match &d.kind {
                 DimensionKind::Size {
                     feature,
@@ -46,7 +49,7 @@ pub(crate) fn stated_where(
                         "faces".into(),
                         json!(crate::existing::faces_of(p, &[*feature])),
                     );
-                    r.insert("nominal".into(), json!(value));
+                    r.insert("nominal".into(), json!(value?));
                 }
                 DimensionKind::Location {
                     from,
@@ -60,7 +63,9 @@ pub(crate) fn stated_where(
                         "reference".into(),
                         json!(crate::existing::faces_of(p, &[*from])),
                     );
-                    r.insert("distance".into(), json!(value));
+                    if let Some(value) = value {
+                        r.insert("distance".into(), json!(value));
+                    }
                 }
                 _ => return None,
             }

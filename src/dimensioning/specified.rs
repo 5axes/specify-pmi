@@ -9,7 +9,7 @@ use crate::rules::Intent;
 
 use super::contracts::answered_location;
 use super::deferred::deferred;
-use super::{contract, ids, location, overlaps, support};
+use super::{contract, ids, location, overlaps, sides, support};
 
 pub(super) fn specified_rows(
     input: &mut Input,
@@ -29,7 +29,7 @@ pub(super) fn specified_rows(
         // It is an authority only, never written.
         let file_location = r.get("stored") == Some(&json!(true))
             && kind == "location"
-            && support(input, &ids(r, "faces"), group_supports).is_some()
+            && !sides(input, &ids(r, "faces"), group_supports).is_empty()
             && support(input, &ids(r, "reference"), group_supports).is_some();
         // Answered hole locations are contracts (`Input::contracts`), not specified rows.
         if answered_location(r)
@@ -39,7 +39,7 @@ pub(super) fn specified_rows(
             continue;
         }
         let faces = ids(r, "faces");
-        let mut required = if kind == "size" {
+        let required: Vec<Required> = if kind == "size" {
             let selected: BTreeSet<_> = input
                 .holes
                 .iter()
@@ -56,7 +56,7 @@ pub(super) fn specified_rows(
                         && s.covers.iter().cloned().collect::<BTreeSet<_>>() == selected
                 })
                 .cloned();
-            whole.or_else(|| {
+            let size = whole.or_else(|| {
                 let feature = if selected.len() == 1 {
                     selected.first()?.clone()
                 } else {
@@ -95,30 +95,38 @@ pub(super) fn specified_rows(
                 );
                 required.covers = selected.into_iter().collect();
                 Some(required)
-            })
+            });
+            size.into_iter().collect()
         } else {
-            let to = support(input, &faces, group_supports);
+            // One location per planner support its faces lie on: a file location to a group
+            // of separately recognised planes locates each of them (D8).
+            let to = sides(input, &faces, group_supports);
             let from = support(input, &ids(r, "reference"), group_supports);
-            match (from, to) {
-                (Some(from), Some(to)) => {
-                    let located = location(
-                        input,
-                        from,
-                        to,
-                        r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
-                        contract(r),
-                    );
+            match from {
+                Some(from) if !to.is_empty() => {
+                    let located: Option<Vec<Required>> = to
+                        .into_iter()
+                        .map(|to| {
+                            location(
+                                input,
+                                from.clone(),
+                                to,
+                                r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
+                                contract(r),
+                            )
+                        })
+                        .collect();
                     // The file's own dimensions (stored) stay the file's; only an answer
                     // the planner cannot direct is reported.
                     if located.is_none() && r.get("stored") != Some(&json!(true)) {
                         undirected.push(r.clone());
                     }
-                    located
+                    located.unwrap_or_default()
                 }
-                _ => None,
+                _ => Vec::new(),
             }
         };
-        if let Some(s) = &mut required {
+        for mut s in required {
             // Preserve the exact stated nominal and tolerance. Full-group answers use the
             // planner's group identity, so specified-wins retires its generated equivalent.
             s.id = format!(

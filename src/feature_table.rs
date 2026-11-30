@@ -1442,6 +1442,80 @@ pub(crate) fn build_with_depths(
         };
         rows.push(row);
     }
+    // The file's own plane lengths (D8): a linear distance between planes that the file
+    // states is that length's row, stated from the file's PMI. The plan is told the file's
+    // locations, so it does not plan that span again, and no planned row stands for it.
+    let planar = |faces: &[usize]| {
+        !faces.is_empty()
+            && faces
+                .iter()
+                .all(|&f| geometry.get(f).and_then(|g| g["kind"].as_str()) == Some("plane"))
+    };
+    for i in 0..existing.len() {
+        let item = existing[i];
+        let (from, to) = (faces_of(item, "faces"), faces_of(item, "faces2"));
+        if claimed[i]
+            || item["kind"] != "dimension"
+            || item["type"] != "Location_LinearDistance"
+            || !planar(&from)
+            || !planar(&to)
+        {
+            continue;
+        }
+        let id = crate::rules::general_rows::plane_length_id(&from, &to);
+        let at = match rows.iter().position(|r| r.id == id) {
+            Some(at) if rows[at].state == State::Gap => at,
+            Some(_) => continue,
+            None => {
+                let (kind, feature) = kind_and_feature(&id);
+                rows.push(Row {
+                    id: id.clone(),
+                    kind,
+                    feature,
+                    scope: Scope::Feature,
+                    faces: to,
+                    state: State::Gap,
+                    value: None,
+                    requirements: Vec::new(),
+                    suggestion: None,
+                    missing: Vec::new(),
+                    located: Vec::new(),
+                    open: false,
+                });
+                rows.len() - 1
+            }
+        };
+        let row = &mut rows[at];
+        let requirements: Vec<Requirement> = (i..existing.len())
+            .filter(|&j| {
+                !claimed[j]
+                    && existing[j]["type"] == "Location_LinearDistance"
+                    && crate::rules::general_rows::plane_length_id(
+                        &faces_of(existing[j], "faces"),
+                        &faces_of(existing[j], "faces2"),
+                    ) == id
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|j| {
+                claimed[j] = true;
+                requirement(existing[j])
+            })
+            .collect();
+        row.value = Some(Value::String(
+            requirements
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+        row.requirements = requirements;
+        row.state = State::Stated;
+        row.suggestion = None;
+        row.missing = Vec::new();
+        row.located = Vec::new();
+        row.open = false;
+    }
     let mut file_pmi: Vec<Requirement> = existing
         .iter()
         .zip(&claimed)
