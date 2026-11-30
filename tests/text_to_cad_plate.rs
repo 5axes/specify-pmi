@@ -163,7 +163,7 @@ fn assert_round_trip(
             _ => None,
         })
         .unwrap();
-    assert_eq!(diameter.0.nominal.as_ref().unwrap().si(), 10.0);
+    common::assert_near(diameter.0.nominal.as_ref().unwrap().si(), 10.0);
     assert_eq!(pmi_supports(written, model, diameter.1), [BORE]);
     assert!(model.dimensions.iter().any(|dimension| {
         let pmi::DimensionKind::Location { from, to, .. } = dimension.kind else {
@@ -171,7 +171,7 @@ fn assert_round_trip(
         };
         pmi_supports(written, model, from) == [BOTTOM]
             && pmi_supports(written, model, to) == [TOP]
-            && dimension.nominal.as_ref().unwrap().si() == 10.0
+            && common::near(dimension.nominal.as_ref().unwrap().si(), 10.0)
     }));
     let position = model
         .tolerances
@@ -234,21 +234,21 @@ fn cadgen_exports_have_real_names_geometry_and_no_source_pmi() {
             (5, [1., 0., 0.]),
         ] {
             assert_eq!(faces[i].kind, "plane");
-            assert_eq!(faces[i].direction, Some(direction));
+            common::assert_near(faces[i].direction, Some(direction));
         }
-        assert_eq!(faces[0].centroid.unwrap()[0], -50.0);
-        assert_eq!(faces[5].centroid.unwrap()[0], 50.0);
-        assert_eq!(faces[1].centroid.unwrap()[1], -30.0);
-        assert_eq!(faces[3].centroid.unwrap()[1], 30.0);
-        assert_eq!(faces[2].centroid.unwrap()[2], thickness / 2.0);
-        assert_eq!(faces[4].centroid.unwrap()[2], -thickness / 2.0);
+        common::assert_near(faces[0].centroid.unwrap()[0], -50.0);
+        common::assert_near(faces[5].centroid.unwrap()[0], 50.0);
+        common::assert_near(faces[1].centroid.unwrap()[1], -30.0);
+        common::assert_near(faces[3].centroid.unwrap()[1], 30.0);
+        common::assert_near(faces[2].centroid.unwrap()[2], thickness / 2.0);
+        common::assert_near(faces[4].centroid.unwrap()[2], -thickness / 2.0);
         assert_eq!(faces[6].kind, "cylinder");
-        assert_eq!(faces[6].radius, Some(radius));
-        assert_eq!(faces[6].origin, Some([0., 0., -thickness / 2.0]));
+        common::assert_near(faces[6].radius, Some(radius));
+        common::assert_near(faces[6].origin, Some([0., 0., -thickness / 2.0]));
         let added_area = if revision == "rev3" {
             assert_eq!(faces[7].kind, "cylinder");
-            assert_eq!(faces[7].radius, Some(3.0));
-            assert_eq!(faces[7].origin, Some([30., 15., -5.]));
+            common::assert_near(faces[7].radius, Some(3.0));
+            common::assert_near(faces[7].origin, Some([30., 15., -5.]));
             std::f64::consts::PI * 9.0
         } else {
             0.0

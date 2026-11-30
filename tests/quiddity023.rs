@@ -205,7 +205,7 @@ fn profiles_and_inside_rounds_keep_material_side_and_plain_descriptions() {
     assert_eq!(
         profiles
             .iter()
-            .filter(|f| f["record"]["radius"] == 203.2)
+            .filter(|f| common::near_json(&f["record"]["radius"], 203.2))
             .count(),
         4
     );
@@ -227,7 +227,7 @@ fn profiles_and_inside_rounds_keep_material_side_and_plain_descriptions() {
             f["description"],
             format!("R{radius} {side} profile surface")
         );
-        assert_eq!(f["record"]["radius"], radius);
+        common::assert_near(&f["record"]["radius"], radius);
         assert_eq!(f["record"]["side"], side);
         assert!(f["record"]["sweep"].as_f64().unwrap() < std::f64::consts::PI);
         assert_eq!(
@@ -243,7 +243,7 @@ fn profiles_and_inside_rounds_keep_material_side_and_plain_descriptions() {
         .filter(|f| {
             f["family"] == "fillets"
                 && f["record"]["side"] == "concave"
-                && f["record"]["radius"] == 6.35
+                && common::near_json(&f["record"]["radius"], 6.35)
         })
         .flat_map(|f| f["faces"].as_array().unwrap())
         .map(|i| i.as_u64().unwrap() as usize)
@@ -267,7 +267,7 @@ fn profiles_and_inside_rounds_keep_material_side_and_plain_descriptions() {
         .filter(|f| {
             f["family"] == "fillets"
                 && f["record"]["side"] == "concave"
-                && f["record"]["radius"] == 6.35
+                && common::near_json(&f["record"]["radius"], 6.35)
         })
         .flat_map(|f| f["faces"].as_array().unwrap())
         .map(|i| i.as_u64().unwrap() as usize)

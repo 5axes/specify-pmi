@@ -5,6 +5,8 @@
 //!
 //! `CENSUS_WRITE=1` records the census again (only at the commit the baseline names).
 
+mod common;
+
 use serde_json::{Map, Value, json};
 use specify_pmi::{api, part, rules};
 use std::{
@@ -786,14 +788,36 @@ fn tolerance(row: &Map<String, Value>) -> String {
     .to_string()
 }
 
-fn census(file: &Path) -> BTreeSet<String> {
+/// A census entry split around its nominal: the text before, the nominal, the text after; None
+/// for an entry without one (a refused approval).
+fn split_nominal(entry: &str) -> Option<(&str, f64, &str)> {
+    let (head, rest) = entry.split_once(" = ")?;
+    let (number, tail) = rest.split_once(" [")?;
+    Some((head, number.parse().ok()?, tail))
+}
+
+/// Whether the recorded entry `recorded` is the current `entry`, whose nominal before it was
+/// written to four decimals is `raw` (#320): the text either side of the nominal exactly, and
+/// the computed nominal within half the recorded last place (plus `common::NEAR`), so a value
+/// on a rounding tie, whose last digits differ by platform, still matches.
+fn same_entry(recorded: &str, entry: &str, raw: Option<f64>) -> bool {
+    match (split_nominal(recorded), split_nominal(entry), raw) {
+        (Some((rh, rn, rt)), Some((h, _, t)), Some(raw)) => {
+            rh == h && rt == t && (raw - rn).abs() <= 0.5e-4 + common::NEAR
+        }
+        _ => recorded == entry,
+    }
+}
+
+/// Each census entry, with its computed nominal before it was written to four decimals.
+fn census(file: &Path) -> BTreeMap<String, Option<f64>> {
     let loaded = part::load(file, None).unwrap();
     let analysis = api::analyse(&loaded).unwrap();
     let given = json!({"part.material": "steel"});
     let mut answers = rules::with_all_defaults(&analysis, given.as_object().unwrap()).unwrap();
     // A default approval that `apply` refuses (its suggestion disagrees) is answered none and
     // recorded, so the rest of the part is still counted.
-    let mut refused = BTreeSet::new();
+    let mut refused = BTreeMap::new();
     let intent = loop {
         match rules::apply(&analysis, &answers) {
             Ok(intent) => break intent,
@@ -805,7 +829,7 @@ fn census(file: &Path) -> BTreeSet<String> {
                     .filter(|id| answers.contains_key(id))
                     .unwrap_or_else(|| panic!("{}: {message}", file.display()));
                 answers.insert(id, json!("none"));
-                refused.insert(format!("refused approval: {message}"));
+                refused.insert(format!("refused approval: {message}"), None);
             }
         }
     };
@@ -824,12 +848,15 @@ fn census(file: &Path) -> BTreeSet<String> {
                     .get("nominal")
                     .or_else(|| r.get("distance"))
                     .and_then(Value::as_f64)?;
-                Some(format!(
-                    "{kind} {:?} from {:?} = {:.4} [{}]",
-                    faces(r, "faces"),
-                    faces(r, "reference"),
-                    nominal,
-                    tolerance(r)
+                Some((
+                    format!(
+                        "{kind} {:?} from {:?} = {:.4} [{}]",
+                        faces(r, "faces"),
+                        faces(r, "reference"),
+                        nominal,
+                        tolerance(r)
+                    ),
+                    Some(nominal),
                 ))
             }),
     );
@@ -854,32 +881,46 @@ fn the_planner_states_every_dimension_the_census_recorded() {
         };
         let current = census(&file);
         if let Some(before) = recorded.get(name) {
-            let listed = |change: &str, entry: &String| {
-                DIFFERENCES
+            // Entries match by `same_entry`: computed nominals within a tolerance (#320).
+            let in_current =
+                |recorded: &str| current.iter().any(|(e, raw)| same_entry(recorded, e, *raw));
+            let in_before =
+                |entry: &str, raw: Option<f64>| before.iter().any(|b| same_entry(b, entry, raw));
+            for lost in before.iter().filter(|b| !in_current(b)) {
+                let listed = DIFFERENCES
                     .iter()
-                    .any(|(p, c, e, _)| *p == name && *c == change && e == entry)
-            };
-            for lost in before.difference(&current) {
-                if !listed("lost", lost) {
+                    .any(|(p, c, e, _)| *p == name && *c == "lost" && e == lost);
+                if !listed {
                     unexplained.push(format!("{name}: lost {lost}"));
                 }
             }
-            for added in current.difference(before) {
-                if !listed("added", added) {
+            for (added, raw) in current.iter().filter(|(e, raw)| !in_before(e, **raw)) {
+                let listed = DIFFERENCES
+                    .iter()
+                    .any(|(p, c, e, _)| *p == name && *c == "added" && same_entry(e, added, *raw));
+                if !listed {
                     unexplained.push(format!("{name}: added {added}"));
                 }
             }
             for (p, c, e, _) in DIFFERENCES.iter().filter(|(p, ..)| *p == name) {
                 let holds = match *c {
-                    "lost" => before.contains(*e) && !current.contains(*e),
-                    _ => current.contains(*e) && !before.contains(*e),
+                    "lost" => before.contains(*e) && !in_current(e),
+                    _ => {
+                        let added = current
+                            .iter()
+                            .find(|(entry, raw)| same_entry(e, entry, **raw));
+                        added.is_some_and(|(entry, raw)| !in_before(entry, *raw))
+                    }
                 };
                 if !holds {
                     unexplained.push(format!("{p}: listed {c} no longer holds: {e}"));
                 }
             }
         }
-        now.insert(name.to_string(), current);
+        now.insert(
+            name.to_string(),
+            current.into_keys().collect::<BTreeSet<_>>(),
+        );
     }
     if write {
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();

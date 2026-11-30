@@ -360,19 +360,13 @@ fn a_python_fingerprint_differs_only_in_signs_of_zero() {
     let ours = fingerprint_v1(&loaded).unwrap();
     assert_ne!(ours, sha(PYTHON_PLATE));
     let python: Value = serde_json::from_str(PYTHON_PLATE).unwrap();
+    // Each centroid as computed, not rounded: it must round to Python's three places, so it is
+    // within half that last place of them (#320: a computed value on a rounding tie can round
+    // either way by platform).
     let rust: Vec<Value> = specify_pmi::features::describe_faces(&loaded)
         .unwrap()
         .iter()
-        .map(|f| {
-            json!([
-                f.kind,
-                f.centroid
-                    .unwrap()
-                    .iter()
-                    .map(|c| specify_pmi::pyfmt::round_half_even(*c, 3))
-                    .collect::<Vec<_>>()
-            ])
-        })
+        .map(|f| json!([f.kind, f.centroid.unwrap()]))
         .collect();
     let python = python.as_array().unwrap();
     assert_eq!(python.len(), rust.len());
@@ -384,7 +378,8 @@ fn a_python_fingerprint_differs_only_in_signs_of_zero() {
             .iter()
             .zip(r[1].as_array().unwrap())
         {
-            assert_eq!(a.as_f64(), b.as_f64(), "{p} {r}"); // -0.0 == 0.0
+            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            assert!((a - b).abs() <= 0.5e-3 + common::NEAR, "{p} {r}"); // -0.0 == 0.0
         }
     }
     let written = common::case("parts/plate").written_step().unwrap();

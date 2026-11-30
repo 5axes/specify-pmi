@@ -94,13 +94,13 @@ fn the_closed_part_is_analysed_without_the_unmeasured_face() {
     // The through hole (radius 4) is described, with its depth the box's 20, not 0.
     let hole = described
         .iter()
-        .find(|f| f["family"] == "holes" && f["record"]["diameter"] == json!(8.0))
+        .find(|f| f["family"] == "holes" && common::near_json(&f["record"]["diameter"], 8.0))
         .unwrap_or_else(|| panic!("the through hole: {described:?}"));
-    assert_eq!(hole["record"]["depth"], json!(20.0), "{hole}");
+    common::assert_near_msg(&hole["record"]["depth"], 20.0, hole);
     assert!(
         !described
             .iter()
-            .any(|f| f["family"] == "holes" && f["record"]["depth"] == json!(0.0)),
+            .any(|f| f["family"] == "holes" && common::near_json(&f["record"]["depth"], 0.0)),
         "{described:?}"
     );
 
@@ -358,7 +358,7 @@ fn a_diff_reads_the_faces_after_the_unmeasured_one_by_their_own_index() {
     let described = api::analyse(&old).unwrap();
     let face = moved[0].old.unwrap();
     assert_eq!(described["faces"][face]["kind"], json!("plane"));
-    assert_eq!(described["faces"][face]["centroid"][0], json!(30.0));
+    common::assert_near(&described["faces"][face]["centroid"][0], 30.0);
 }
 
 #[test]

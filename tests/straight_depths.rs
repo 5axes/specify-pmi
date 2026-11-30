@@ -165,7 +165,7 @@ fn check_enclosure(legacy: bool) {
     assert_eq!(roles, BTreeSet::from(["bore.depth".into()]));
     let depths: Vec<_> = p.dimensions.iter().filter(|d|
         matches!(d.kind, pmi::DimensionKind::Location { .. })
-        && matches!(&d.nominal.as_ref().unwrap().quantity, pmi::Quantity::Length(l) if l.mm() == 8.)).collect();
+        && matches!(&d.nominal.as_ref().unwrap().quantity, pmi::Quantity::Length(l) if common::near(l.mm(), 8.))).collect();
     assert_eq!(depths.len(), 1);
     let pmi::DimensionKind::Location { from, to, .. } = depths[0].kind else {
         unreachable!()

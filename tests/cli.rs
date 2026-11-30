@@ -431,7 +431,7 @@ fn spindle_writes_approved_locations_and_sizes() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["nominal"] == 24.0)
+            .any(|r| common::near_json(&r["nominal"], 24.0))
     );
     // The imported position tolerance is untouched, down to the original entity bytes.
     let before = std::fs::read_to_string(input).unwrap();
@@ -545,7 +545,7 @@ fn freecad_write_roundtrip(name: &str) {
                         ..
                     }
                 ) && d.nominal.as_ref().is_some_and(
-                    |v| matches!(&v.quantity, pmi::Quantity::Length(l) if l.mm() == 19.0),
+                    |v| matches!(&v.quantity, pmi::Quantity::Length(l) if common::near(l.mm(), 19.0)),
                 )
             })
             .map(|d| {

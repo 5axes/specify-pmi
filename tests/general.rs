@@ -5,6 +5,8 @@
 //! `test_listed_but_not_written`'s write is the writer's (stage 3); its rules side (listed in
 //! the intent, not among the requirements, kept by an intent's JSON round trip) is here.
 
+mod common;
+
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
@@ -75,14 +77,14 @@ fn pin_lengths_are_baseline_from_the_shoulder_datum_b() {
         .collect();
     distances.sort_by(|x, y| x.0.total_cmp(&y.0));
     assert_eq!(distances.len(), 2);
-    assert_eq!(distances[0], (20.0, &b["faces"]));
+    common::assert_near(distances[0], (20.0, &b["faces"]));
     // The other end face (6) is located by the overall length to datum B's face, 32 (the
     // turned envelope's extent between its end faces), not by a second baseline from B.
-    assert_eq!(distances[1], (32.0, &json!([6])));
+    common::assert_near(distances[1], (32.0, [6]));
     assert!(
         lengths
             .iter()
-            .any(|g| g["faces"] == b["faces"] && g["distance"] == 32.0)
+            .any(|g| g["faces"] == b["faces"] && common::near_json(&g["distance"], 32.0))
     );
     for g in lengths {
         let upper = g["upper"].as_f64().unwrap();
@@ -138,7 +140,7 @@ fn a_diameter_sized_otherwise_is_not_listed_again() {
     // (The 60 and 100 were Basic only while the per-member position chain ran through those
     // planes; the holes' location contract now states their Basic locations from the datum
     // planes, so the outline lengths between two planes are General, as the census lists.)
-    assert_eq!(outline, [10.0, 60.0, 100.0]);
+    common::assert_near(&outline, [10.0, 60.0, 100.0]);
 }
 
 // test_general.py::test_listed_but_not_written (the rules side)

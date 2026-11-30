@@ -161,7 +161,7 @@ fn choosing_a_thread_writes_what_typing_it_writes() {
     assert_eq!(thread["pitch"], 1.25);
     assert_eq!(thread["spec"], "M10x1.25");
     assert_eq!(thread["class"], "6g");
-    assert_eq!(thread["nominal"], 10.0);
+    common::assert_near(&thread["nominal"], 10.0);
 }
 
 #[test]

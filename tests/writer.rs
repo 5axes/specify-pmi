@@ -401,7 +401,7 @@ fn the_spool_is_written_verified_and_read_back() {
                 && d.nominal
                     .as_ref()
                     .is_some_and(|n| matches!(&n.quantity,pmi::Quantity::Length(l)
-            if l.value.to_f64()==90.)))
+            if common::near(l.value.to_f64(), 90.))))
             .count(),
         1
     );
@@ -416,7 +416,7 @@ fn the_spool_is_written_verified_and_read_back() {
     // The bolt circle's Ø90 is a size too, Basic (above), with no fit.
     for req in intent.requirements.iter().filter(|r| r["kind"] == "size") {
         let Some(fit) = req.get("fit").and_then(Value::as_str) else {
-            assert_eq!(req["nominal"], 90.0, "{req:?}");
+            common::assert_near_msg(&req["nominal"], 90.0, format!("{req:?}"));
             continue;
         };
         assert!(classes.iter().any(|c| c == fit), "{fit} not in {classes:?}");
@@ -1706,7 +1706,7 @@ fn a_straight_knurl_is_written_through_turned_knurl() {
     );
     let (pattern, lengths, teeth, angle, hand) = knurl_back(&out);
     assert_eq!(pattern, pmi::KnurlPattern::Straight);
-    assert_eq!(lengths, [10.0, 10.0, 1.0, 0.5, 0.1]);
+    common::assert_near(&lengths, [10.0, 10.0, 1.0, 0.5, 0.1]);
     assert_eq!((teeth, angle, hand), (Some(31), None, false));
     assert!(flat(&out).contains(&format!(
         "TURNED_KNURL('{}','straight')",
@@ -1754,7 +1754,7 @@ fn a_diamond_knurl_states_a_helix_angle_and_no_hand() {
     );
     let (pattern, lengths, teeth, angle, hand) = knurl_back(&out);
     assert_eq!(pattern, pmi::KnurlPattern::Diamond);
-    assert_eq!(lengths, [10.0, 10.0, 1.0, 0.5, 0.1]);
+    common::assert_near(&lengths, [10.0, 10.0, 1.0, 0.5, 0.1]);
     assert_eq!(teeth, Some(31));
     assert!((angle.unwrap() - 30.0).abs() < 1e-9, "{angle:?}");
     assert!(!hand);
@@ -1816,7 +1816,7 @@ fn a_knurl_without_its_parameters_is_filled_in_on_write() {
         report.warnings
     );
     let (_, lengths, teeth, _, _) = knurl_back(&out);
-    assert_eq!((teeth, lengths[3]), (Some(32), 0.42));
+    common::assert_near((teeth, lengths[3]), (Some(32), 0.42));
 }
 
 /// A knurl the standard does not give (a pitch off DIN 82's series, a pattern other than

@@ -303,7 +303,7 @@ fn default_datum_a_takes_every_coplanar_face() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["kind"] == "plane" && f["centroid"][2] == json!(-5.0))
+        .filter(|f| f["kind"] == "plane" && common::near_json(&f["centroid"][2], -5.0))
         .map(|f| f["id"].as_i64().unwrap())
         .collect();
     assert_eq!(bottoms.len(), 2);

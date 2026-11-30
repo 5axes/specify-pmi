@@ -223,7 +223,7 @@ fn general_dimensions_run_over_the_plates_plane_levels() {
         .map(|g| g["distance"].as_f64().unwrap())
         .collect();
     distances.sort_by(f64::total_cmp);
-    assert_eq!(distances, [10.0, 60.0, 100.0], "{:?}", i.general);
+    common::assert_near_msg(&distances, [10.0, 60.0, 100.0], format!("{:?}", i.general));
     for g in lengths {
         let faces = g["faces"].as_array().unwrap();
         let reference = g["reference"].as_array().unwrap();

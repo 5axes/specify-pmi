@@ -189,11 +189,15 @@ fn parts_and_bindings_are_pythons() {
 #[test]
 fn a_parts_listing_serialises_as_pythons() {
     let listed = part::parts(&fixture("assembly.step")).unwrap();
-    let json = serde_json::to_string(&listed[1]).unwrap();
-    assert_eq!(
-        json,
-        r#"{"part":1,"name":"pin","product_id":"pin","faces":7,"instances":2,"placements":[[[1.0,0.0,0.0,-30.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,5.0]],[[1.0,0.0,0.0,30.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,5.0]]]}"#
-    );
+    let json: serde_json::Value = serde_json::to_value(&listed[1]).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(
+        r#"{"part":1,"name":"pin","product_id":"pin","faces":7,"instances":2,"placements":[[[1.0,0.0,0.0,-30.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,5.0]],[[1.0,0.0,0.0,30.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,5.0]]]}"#,
+    )
+    .unwrap();
+    // Python's key order exactly; the placements are computed, so within common::NEAR.
+    let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&json), keys(&expected));
+    common::assert_near(&json, &expected);
     let binding = part::load(&fixture("plate.step"), None).unwrap().binding;
     assert_eq!(
         serde_json::to_string(&binding).unwrap(),
@@ -411,7 +415,7 @@ fn each_part_is_listed_once_with_where_its_instances_are() {
         .iter()
         .map(|p| p.iter().map(|row| row[3]).collect())
         .collect();
-    assert_eq!(translations, [[-30.0, 0.0, 5.0], [30.0, 0.0, 5.0]]);
+    common::assert_near(&translations, [[-30.0, 0.0, 5.0], [30.0, 0.0, 5.0]]);
 }
 
 // --- haecceity's own Part of every part, and its unresolved lists ----------------------------

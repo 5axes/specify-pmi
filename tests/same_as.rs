@@ -87,7 +87,7 @@ fn outer_counterbores_separate_questions_and_keep_bore_requirements() {
     let qs = questions(&spool, &Map::new()).unwrap();
     let functions: Vec<_> = qs
         .iter()
-        .filter(|q| q.id.starts_with("hole.function:") && q.diameter == Some(8.0))
+        .filter(|q| q.id.starts_with("hole.function:") && common::near_json(q.diameter, Some(8.0)))
         .collect();
     assert_eq!(functions.len(), 2);
     assert!(functions.iter().all(|q| q.parts.is_empty()));
@@ -106,7 +106,7 @@ fn outer_counterbores_separate_questions_and_keep_bore_requirements() {
     assert_eq!(fit[0]["feature"], *id);
     // The planner's faces are in face order, the question's in member order.
     assert_eq!(set(&fit[0]["faces"]), set(&json!(q.parts[0].1)));
-    assert_eq!(fit[0]["nominal"], 8.0);
+    common::assert_near(&fit[0]["nominal"], 8.0);
 }
 
 // test_same_as.py::test_each_group_keeps_its_own_size_and_position

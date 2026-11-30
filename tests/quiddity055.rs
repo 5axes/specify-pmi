@@ -209,11 +209,8 @@ fn string_post_fillets_are_recognised_without_rows() {
         .iter()
         .filter(|feature| feature["family"] == "fillets")
         .collect();
-    assert!(
-        fillets
-            .iter()
-            .any(|feature| feature["faces"] == json!([7]) && feature["record"]["radius"] == 0.25)
-    );
+    assert!(fillets.iter().any(|feature| feature["faces"] == json!([7])
+        && common::near_json(&feature["record"]["radius"], 0.25)));
     assert!(
         rows(&analysis)
             .iter()

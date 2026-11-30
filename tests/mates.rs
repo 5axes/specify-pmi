@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
@@ -36,26 +35,55 @@ fn diameter(part: &LoadedPart, face: usize) -> Option<f64> {
     }
 }
 
-/// The suggestions of `found` by the diameter of their face: diameter (to 3 decimals) ->
-/// (value, reason) of every face of that size, which must agree.
-fn by_diameter(
-    part: &LoadedPart,
-    found: &Map<String, Value>,
-) -> BTreeMap<String, (String, String)> {
-    let mut out: BTreeMap<String, (String, String)> = BTreeMap::new();
+/// The suggestions of a part by the diameter of their face: (value, reason) of every face of
+/// that size, which must agree. Looked up by a diameter as text (`"5.500"`, to 3 decimals): the
+/// computed diameter within half that last place (plus `common::NEAR`), never by formatting the
+/// computed number (#320).
+struct ByDiameter(Vec<(f64, (String, String))>);
+
+impl ByDiameter {
+    fn find(&self, stated: &str) -> Option<&(String, String)> {
+        let stated: f64 = stated.parse().unwrap();
+        let mut found = self
+            .0
+            .iter()
+            .filter(|(d, _)| (d - stated).abs() <= 0.5e-3 + common::NEAR);
+        let first = found.next().map(|(_, entry)| entry);
+        assert!(found.next().is_none(), "two diameters read as {stated}");
+        first
+    }
+
+    fn contains_key(&self, stated: &str) -> bool {
+        self.find(stated).is_some()
+    }
+}
+
+impl std::ops::Index<&str> for ByDiameter {
+    type Output = (String, String);
+    fn index(&self, stated: &str) -> &(String, String) {
+        self.find(stated)
+            .unwrap_or_else(|| panic!("no face of Ø{stated}"))
+    }
+}
+
+fn by_diameter(part: &LoadedPart, found: &Map<String, Value>) -> ByDiameter {
+    let mut out: Vec<(f64, (String, String))> = Vec::new();
     for (face, s) in found {
         let d = diameter(part, face.parse().unwrap()).expect("a mate is on a cylinder");
         let entry = (
             s["value"].as_str().unwrap().to_owned(),
             s["reason"].as_str().unwrap().to_owned(),
         );
-        let previous = out.insert(format!("{d:.3}"), entry.clone());
-        assert!(
-            previous.is_none_or(|p| p == entry),
-            "faces of Ø{d} disagree"
-        );
+        // Faces of one size: as the lookup reads them, within half a micrometre.
+        match out
+            .iter()
+            .find(|(o, _)| (o - d).abs() <= 0.5e-3 + common::NEAR)
+        {
+            Some((_, previous)) => assert_eq!(*previous, entry, "faces of Ø{d} disagree"),
+            None => out.push((d, entry)),
+        }
     }
-    out
+    ByDiameter(out)
 }
 
 /// test_mates.py `test_a_screw_through_a_clearance_hole_into_a_tap_drill` (what reaches the

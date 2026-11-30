@@ -72,13 +72,7 @@ fn each_part_is_listed_once_with_where_its_instances_are() {
                 .collect()
         })
         .collect();
-    assert_eq!(
-        offsets,
-        vec![
-            vec![json!(-30.0), json!(0.0), json!(5.0)],
-            vec![json!(30.0), json!(0.0), json!(5.0)]
-        ]
-    );
+    common::assert_near(&offsets, [[-30.0, 0.0, 5.0], [30.0, 0.0, 5.0]]);
     assert_eq!(plate["written"], json!(false));
     assert_eq!(pin["written"], json!(false));
     assert_eq!(pin["same_as"], json!(null));

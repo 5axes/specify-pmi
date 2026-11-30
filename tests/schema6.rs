@@ -61,10 +61,7 @@ fn golden_oriented_slots_end_planes_questions_defaults_and_written_pmi_move_rigi
             .collect();
     assert!(published.keys().all(|k| !k.starts_with("oriented_")));
     assert_eq!(published["slot_patterns"].len(), 1);
-    assert_eq!(
-        published["slot_patterns"][0]["direction"],
-        json!([-1., 0., 0.])
-    );
+    common::assert_near(&published["slot_patterns"][0]["direction"], [-1., 0., 0.]);
     let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
     let z30 = [
         [c, -s, 0.0, 37.0],
@@ -107,8 +104,8 @@ fn golden_oriented_slots_end_planes_questions_defaults_and_written_pmi_move_rigi
         assert_eq!(slots.len(), 3, "{name}: {slots:?}");
         for f in &slots {
             let r = &f["record"];
-            assert_eq!(r["width"], 6.0);
-            assert_eq!(r["length"], 24.0);
+            common::assert_near(&r["width"], 6.0);
+            common::assert_near(&r["length"], 24.0);
             assert!(r.get("_local").is_none() && r.get("_frame").is_none());
             let d = vector(&r["end_direction"]);
             // Each end plane agrees with an actual planar end wall (not a box or provenance).
@@ -344,13 +341,13 @@ fn corrected_round_inventory_agrees_with_material_side() {
             }
         }
         if name == "cgb241" {
-            assert_eq!(
-                features
+            common::assert_near(
+                &features
                     .iter()
                     .find(|f| f.id == "fillets:47")
                     .unwrap()
                     .record["radius"],
-                23.0
+                23.0,
             );
         }
         if name == "cgb217" {
@@ -358,7 +355,7 @@ fn corrected_round_inventory_agrees_with_material_side() {
                 .iter()
                 .find(|f| f.id == "fillets:58.63.66.71.74.79.82.87")
                 .unwrap();
-            assert_eq!(small.record["radius"], 0.5);
+            common::assert_near(&small.record["radius"], 0.5);
             // quiddity #120: all sixteen R1 rounds are now fillets, on the same faces.
             for face in [
                 177, 182, 191, 196, 205, 210, 219, 224, 233, 238, 247, 252, 261, 266, 296, 301,
@@ -367,7 +364,7 @@ fn corrected_round_inventory_agrees_with_material_side() {
                     .iter()
                     .find(|f| f.family == "fillets" && f.faces.contains(&face))
                     .unwrap();
-                assert_eq!(fillet.record["radius"], 1.0);
+                common::assert_near(&fillet.record["radius"], 1.0);
                 assert_eq!(loaded.part.frame_points_outward(face), Some(true));
                 assert!(
                     !features
@@ -442,10 +439,10 @@ fn merged_chamfer_10252_has_the_same_support_and_run() {
     let f = found.iter().find(|f| f.id == "chamfers:2").unwrap();
     assert_eq!(f.faces, [2]);
     let r = &f.record;
-    assert_eq!(r["angle"], 45.0);
-    assert_eq!(r["leg1"], 0.54);
-    assert_eq!(r["leg2"], 0.54);
-    assert_eq!(r["length"], 18.694);
+    common::assert_near(&r["angle"], 45.0);
+    common::assert_near(&r["leg1"], 0.54);
+    common::assert_near(&r["leg2"], 0.54);
+    common::assert_near(&r["length"], 18.694);
     assert_eq!(r["turned"], false);
     let axis = vector(&r["axis"]);
     let leg1 = vector(&r["leg1_direction"]);
