@@ -346,6 +346,10 @@ pub struct Datum {
     pub faces: Vec<i64>,
     pub kind: DatumKind,
     pub existing: bool,
+    /// The normal of the file's datum plane when the file states it by targets rather than by
+    /// its faces (haecceity's simulated datum: NIST CTC-02's B, a centre plane between faces
+    /// drafted 2°). `faces` are then the faces its targets lie on, not on its plane.
+    pub normal: Option<[f64; 3]>,
 }
 
 /// The datums, in letter order (Python's `_datums` dict).
@@ -390,6 +394,10 @@ pub struct Ctx<'a> {
     pub toleranced: HashSet<i64>,
     /// The file's datum letters and their faces (`_file_datums`), in the order first seen.
     pub in_file: Vec<(String, Vec<i64>)>,
+    /// The file's datums stated by a plane rather than their faces (`existing::datum_planes`):
+    /// letter, faces and plane. From its `existing` datums, and from the analysis's
+    /// [`super::DATUM_PLANES`] when the feature table sets the file's PMI aside.
+    pub file_planes: Vec<(String, Vec<i64>, &'a Value)>,
     /// What the file states of the part (`analysis["part"]`).
     pub stated: Option<&'a Map<String, Value>>,
     /// Suggested answers from the assembly (`analysis["mates"]`).
@@ -472,6 +480,8 @@ struct Existing<'a> {
     kind: &'a str,
     kind_type: Option<&'a str>,
     faces: Option<Vec<i64>>,
+    /// A datum's stated plane (`existing::datum_planes`), when it has a normal.
+    plane: Option<&'a Value>,
 }
 
 impl<'a> Ctx<'a> {
@@ -497,6 +507,30 @@ impl<'a> Ctx<'a> {
         let mut positioned = HashSet::new();
         let mut toleranced = HashSet::new();
         let mut in_file: Vec<(String, Vec<i64>)> = Vec::new();
+        let mut file_planes: Vec<(String, Vec<i64>, &'a Value)> = Vec::new();
+        for (n, e) in map
+            .get(super::DATUM_PLANES)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let plane = e.get("plane").filter(|p| p.get("normal").is_some());
+            if let (Some(letter), Some(plane)) = (e.get("type").and_then(Value::as_str), plane) {
+                let faces = e
+                    .get("faces")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|i| {
+                        i.as_i64().ok_or_else(|| {
+                            Error::Invalid(format!("datum plane {n}: 'faces' are not face numbers"))
+                        })
+                    })
+                    .collect::<Result<Vec<i64>>>()?;
+                file_planes.push((letter.to_string(), faces, plane));
+            }
+        }
         for (n, e) in existing.iter().enumerate() {
             let need =
                 |what: &str| Error::Invalid(format!("existing PMI entry {n} has no '{what}'"));
@@ -515,6 +549,11 @@ impl<'a> Ctx<'a> {
                             }
                         }
                         _ => {
+                            if let Some(plane) = e.plane
+                                && !file_planes.iter().any(|(t, _, _)| t == kind_type)
+                            {
+                                file_planes.push((kind_type.to_string(), ids.clone(), plane));
+                            }
                             // A datum: the first with faces wins over one without.
                             let known = in_file.iter().position(|(t, _)| t == kind_type);
                             if !ids.is_empty() || known.is_none() {
@@ -549,6 +588,7 @@ impl<'a> Ctx<'a> {
             positioned,
             toleranced,
             in_file,
+            file_planes,
             stated,
             mates,
             candidates: DatumCandidates::from_analysis(analysis)?,
@@ -653,6 +693,32 @@ impl<'a> Ctx<'a> {
             .map(|(_, f)| f.as_slice())
     }
 
+    /// The file's datum `letter` stated by a plane (`existing::datum_planes`) on `faces` (in
+    /// any order): its `point`, `normal`, `basis`, `grade` and `body`.
+    pub fn file_plane(&self, letter: char, faces: &[i64]) -> Option<&'a Value> {
+        let mut buf = [0u8; 4];
+        let key = letter.encode_utf8(&mut buf);
+        let mut wanted = faces.to_vec();
+        wanted.sort_unstable();
+        self.file_planes
+            .iter()
+            .find(|(t, f, _)| {
+                let mut f = f.clone();
+                f.sort_unstable();
+                t == key && f == wanted
+            })
+            .map(|(_, _, p)| *p)
+    }
+
+    /// The normal of [`Self::file_plane`].
+    pub fn file_plane_normal(&self, letter: char, faces: &[i64]) -> Option<[f64; 3]> {
+        let n = self.file_plane(letter, faces)?.get("normal")?.as_array()?;
+        match n.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()?[..] {
+            [x, y, z] => Some([x, y, z]),
+            _ => None,
+        }
+    }
+
     /// `_default_datums(faces, features)`, worked out once.
     pub fn default_datums(&self) -> Result<&DefaultDatums> {
         self.default_datums
@@ -712,6 +778,7 @@ fn read_existing(map: &Map<String, Value>) -> Result<Vec<Existing<'_>>> {
                 kind,
                 kind_type: e.get("type").and_then(Value::as_str),
                 faces,
+                plane: e.get("plane").filter(|p| p.get("normal").is_some()),
             })
         })
         .collect()

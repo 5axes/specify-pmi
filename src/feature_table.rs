@@ -1603,8 +1603,18 @@ pub(crate) fn name_file_pmi(table: &mut FeatureTable, located: &[crate::characte
 /// datums standing for their questions, so the controls are on the faces the file gives them.
 fn set_aside(analysis: &Value, answers: &Map<String, Value>) -> (Value, Map<String, Value>) {
     let mut bare = analysis.clone();
+    // A file datum stated by its plane (one set up by targets on several faces, NIST CTC-02's
+    // B) keeps its plane, so the rules take its faces as that datum.
+    let planes: Vec<Value> = analysis["existing"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["kind"] == "datum" && item["plane"].get("normal").is_some())
+        .cloned()
+        .collect();
     if let Some(object) = bare.as_object_mut() {
         object.insert("existing".into(), Value::Array(Vec::new()));
+        object.insert(crate::rules::DATUM_PLANES.into(), Value::Array(planes));
         object.insert("part".into(), Value::Object(Map::new()));
         object.remove("resume");
         object.remove("table");

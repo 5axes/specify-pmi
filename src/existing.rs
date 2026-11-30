@@ -593,6 +593,7 @@ impl Reading {
 
         let mut seen = Vec::new();
         let datum_faces = datum_faces(&loaded.part, pmi);
+        let datum_planes = datum_planes(&loaded.part, pmi, &datum_faces);
         for (i, datum) in pmi.datums.iter().enumerate() {
             if selection.skips("datums", i) {
                 continue;
@@ -610,6 +611,22 @@ impl Reading {
                 item.provenance = owned.then(|| provenance::MARKER.into());
                 item.number = crate::characteristics::on(doc, &prov.datums[i], "datum");
                 item.question = selection.question("datums", i);
+                if let Some(plane) = &datum_planes[i] {
+                    // Said with how its plane was found, or why it was not.
+                    if let Some(basis) = plane.get("basis").and_then(Value::as_str) {
+                        let grade = match plane.get("grade").and_then(Value::as_str) {
+                            Some("quoted") => "; source quoted from the standard",
+                            Some("quoted_unverified") => "; source as quoted, unverified",
+                            Some("secondary") => "; secondary source",
+                            Some("inferred") => "; inferred, no source states it",
+                            _ => "",
+                        };
+                        item.text = format!("datum {}: {basis}{grade}", key.0);
+                    } else if let Some(why) = plane.get("not_determined").and_then(Value::as_str) {
+                        item.text = format!("datum {}: plane not determined ({why})", key.0);
+                    }
+                    item.fields.insert("plane".into(), plane.clone());
+                }
                 out.push(item);
                 seen.push(key);
             }
@@ -1715,42 +1732,126 @@ fn default_finish(text: &str) -> Option<&str> {
 /// Each datum's faces, in `pmi.datums` order: its datum feature's, and the union of the faces
 /// its targets lie on as haecceity reports them ([`pmi::target_faces`]: stated, or measured; a
 /// target on an edge or on no face adds none). That union is what haecceity's add takes as the
-/// file's datum (NIST CTC-02's A on 411, C on 18, K on 635; CTC-05's C on 2, D on 9), so a plan
-/// that cites the datum puts it on exactly those faces. Targets measured on several faces
-/// (CTC-02's B on 4, 6, 13 and 19) set up a datum plane no face carries: until haecceity
-/// reports that plane the datum gets none of its targets' faces, so it is never cited on a
-/// part of them. Specify derives nothing.
+/// file's datum (NIST CTC-02's A on 411, B on 4, 6, 13, 19, C on 18, K on 635; CTC-05's C on 2,
+/// D on 9), so a plan that cites the datum puts it on exactly those faces. Specify derives
+/// nothing.
 pub(crate) fn datum_faces(part: &haecceity::Part, pmi: &PartPmi) -> Vec<Vec<usize>> {
-    let n = pmi.datums.len();
-    let (mut targets, mut measured) = (vec![BTreeSet::new(); n], vec![BTreeSet::new(); n]);
+    let mut out: Vec<BTreeSet<usize>> = pmi
+        .datums
+        .iter()
+        .map(|d| {
+            faces_of(pmi, &d.feature().into_iter().collect::<Vec<_>>())
+                .into_iter()
+                .collect()
+        })
+        .collect();
     for t in pmi::target_faces(part, pmi) {
-        let (Some(all), Some(m)) = (targets.get_mut(t.datum.0), measured.get_mut(t.datum.0)) else {
+        let Some(faces) = out.get_mut(t.datum.0) else {
             continue;
         };
         match t.faces {
-            pmi::TargetOn::Stated(on) => all.extend(on.iter().map(|f| f.0)),
-            pmi::TargetOn::Measured(on) => {
-                all.extend(on.iter().map(|f| f.0));
-                m.extend(on.iter().map(|f| f.0));
+            pmi::TargetOn::Stated(on) | pmi::TargetOn::Measured(on) => {
+                faces.extend(on.iter().map(|f| f.0));
             }
             // On an edge or vertex, on no face, or with nothing to measure: no faces.
             _ => {}
         }
     }
-    pmi.datums
+    out.into_iter().map(|f| f.into_iter().collect()).collect()
+}
+
+/// For each datum (in `pmi.datums` order) that its targets alone set up on several faces
+/// (`faces`, as [`datum_faces`] gives them; NIST CTC-02's B on 4, 6, 13 and 19), the simulated
+/// datum haecceity reports for it ([`pmi::datum_frames`], from the first datum system that
+/// cites it with a plane), as the existing item's `plane`: `point` and `normal` (part
+/// coordinates, mm), the `basis` it was derived by and its source `grade`, the solid its faces
+/// share (`body`), and what haecceity found (`inclined`: "face 4 inclined 2° to datum B");
+/// or `not_determined` with haecceity's reason. `None` for every other datum, which its faces
+/// state. Specify derives nothing.
+pub(crate) fn datum_planes(
+    part: &haecceity::Part,
+    pmi: &PartPmi,
+    faces: &[Vec<usize>],
+) -> Vec<Option<Value>> {
+    let wanted: Vec<bool> = pmi
+        .datums
         .iter()
-        .zip(targets.into_iter().zip(measured))
-        .map(|(d, (targets, measured))| {
-            let mut faces: BTreeSet<usize> =
-                faces_of(pmi, &d.feature().into_iter().collect::<Vec<_>>())
-                    .into_iter()
-                    .collect();
-            if measured.len() <= 1 {
-                faces.extend(targets);
+        .zip(faces)
+        .map(|(d, f)| d.feature().is_none() && !d.targets().is_empty() && f.len() > 1)
+        .collect();
+    if !wanted.contains(&true) {
+        return vec![None; pmi.datums.len()];
+    }
+    let frames = pmi::datum_frames(part, pmi);
+    let found = |i: usize| {
+        frames
+            .iter()
+            .flat_map(|f| &f.datums)
+            .filter(move |d| d.datum.0 == i)
+    };
+    let mut out = vec![None; pmi.datums.len()];
+    for (i, slot) in out.iter_mut().enumerate() {
+        if !wanted[i] {
+            continue;
+        }
+        let label = pmi.datums[i].label().as_str();
+        let planed = found(i).find(|d| matches!(d.simulated, pmi::Simulated::Plane { .. }));
+        *slot = match planed.or_else(|| found(i).next()) {
+            Some(d) => match &d.simulated {
+                pmi::Simulated::Plane { plane, basis, .. } => {
+                    let solids: BTreeSet<Option<usize>> = faces[i]
+                        .iter()
+                        .map(|&f| part.faces.get(f).and_then(|f| f.solid))
+                        .collect();
+                    let body = match solids.into_iter().collect::<Vec<_>>()[..] {
+                        [Some(b)] => Value::from(b),
+                        _ => Value::Null,
+                    };
+                    let inclined: Vec<Value> = d
+                        .findings
+                        .iter()
+                        .filter_map(|f| match f {
+                            pmi::FrameFinding::Draft { face, degrees } => {
+                                Some(Value::from(format!(
+                                    "face {} inclined {}° to datum {label}",
+                                    face.0,
+                                    crate::pyfmt::g((degrees * 100.0).round() / 100.0)
+                                )))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let mut m = Map::new();
+                    m.insert("point".into(), Value::from(plane.point.to_vec()));
+                    m.insert("normal".into(), Value::from(plane.normal.to_vec()));
+                    m.insert("basis".into(), Value::from(basis.describe()));
+                    m.insert(
+                        "grade".into(),
+                        serde_json::to_value(basis.grade()).unwrap_or(Value::Null),
+                    );
+                    m.insert("body".into(), body);
+                    m.insert("inclined".into(), Value::Array(inclined));
+                    Some(Value::Object(m))
+                }
+                pmi::Simulated::NotDetermined { text, .. } => {
+                    let mut m = Map::new();
+                    m.insert("not_determined".into(), Value::from(text.as_str()));
+                    Some(Value::Object(m))
+                }
+                _ => None,
+            },
+            // No tolerance cites it, so no frame says where it is.
+            None => {
+                let mut m = Map::new();
+                m.insert(
+                    "not_determined".into(),
+                    Value::from("no tolerance of the file cites it in a datum system"),
+                );
+                Some(Value::Object(m))
             }
-            faces.into_iter().collect()
-        })
-        .collect()
+        };
+    }
+    out
 }
 
 /// The faces of `features`, following groups and derived features to what they are made of

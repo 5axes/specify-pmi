@@ -1739,12 +1739,13 @@ fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
     );
 }
 
-/// NIST CTC-02 sets up datums A, B, C and K by datum targets (#317). A's three point targets lie
-/// on face 411, C's on 18 and K's circle on 635, as haecceity reports them, so those are the
-/// file's datums on those faces: no default places them, frames cite them, and Save keeps the
-/// file's datums and targets. B's four targets lie on four faces (a datum plane no face carries)
-/// and it stays faceless and uncited. An accepted "none" for A's flatness survives reopening
-/// (#307).
+/// NIST CTC-02 sets up datums A, B, C and K by datum targets (#317). As haecceity reports them,
+/// A's three point targets lie on face 411, C's on 18 and K's circle on 635, so those are the
+/// file's datums on those faces; B's four targets lie on the drafted faces 4, 6, 13 and 19, and
+/// B is their centre plane x = 0 (haecceity's simulated datum, its faces inclined 2° to it). No
+/// default places them, holes are located from A and B, new positions cite A|B|C, and Save
+/// keeps the file's datums and targets. Accepted "none"s for A's flatness and B's control
+/// survive reopening (#307).
 #[test]
 fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
     let name = "nist/nist_ctc_02_asme1_ap242.stp.gz";
@@ -1763,16 +1764,55 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
     };
     let stated = vec![
         ("A".to_string(), json!([411])),
-        ("B".to_string(), json!([])),
+        ("B".to_string(), json!([4, 6, 13, 19])),
         ("C".to_string(), json!([18])),
         ("K".to_string(), json!([635])),
     ];
     assert_eq!(datums(&analysis), stated);
+    let b = analysis["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "datum" && e["type"] == "B")
+        .unwrap();
+    let plane = &b["plane"];
+    // x = 0 to the precision of the file's targets, which CTC-02 writes as single-precision
+    // floats (about 6e-5 mm at 700 mm, as haecceity's FRAME_LINEAR_TOLERANCE notes).
+    let x = plane["point"][0].as_f64().unwrap();
+    assert!(x.abs() < 1e-3, "{plane}");
+    common::assert_near_msg(
+        [
+            &plane["normal"][0],
+            &plane["normal"][1],
+            &plane["normal"][2],
+        ],
+        [1.0, 0.0, 0.0],
+        plane,
+    );
+    assert_eq!(
+        plane["basis"],
+        "centre plane from opposed targets (equalizing)"
+    );
+    assert_eq!(plane["grade"], "quoted_unverified");
+    assert_eq!(
+        plane["inclined"],
+        json!([
+            "face 4 inclined 2° to datum B",
+            "face 19 inclined 2° to datum B",
+            "face 6 inclined 2° to datum B",
+            "face 13 inclined 2° to datum B"
+        ])
+    );
+    for e in analysis["existing"].as_array().unwrap() {
+        if e["kind"] == "datum" && e["type"] != "B" {
+            assert!(e["plane"].is_null(), "{e}");
+        }
+    }
     let rows = analysis["table"]["rows"].as_array().unwrap();
     // No default places A, B or C: before #317 the bare plan guessed A on 74 and B on 362
     // (and C on 363, a face the plan may still measure from as a face, not as datum C). Now
-    // the plan locates from the file's A, and B, which no face carries, is cited nowhere.
-    let mut from_a = 0;
+    // the plan locates from the file's A and B.
+    let (mut from_a, mut from_b) = (0, 0);
     for r in rows {
         let id = r["id"].as_str().unwrap();
         if r["state"] != "gap" {
@@ -1785,25 +1825,25 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
                 "{id} is located from a guess"
             );
             let suggestion = r["suggestion"].as_str().unwrap_or("");
-            assert!(
-                !suggestion.ends_with("from B") && !suggestion.ends_with("from C"),
-                "{r}"
-            );
+            assert!(!suggestion.ends_with("from C"), "{r}");
             from_a += usize::from(from == "411" && suggestion.ends_with("from A"));
+            from_b += usize::from(from == "4.6.13.19" && suggestion.ends_with("from B"));
         }
         if id.starts_with("hole.frame:") {
-            assert_eq!(r["suggestion"], "A|C", "{r}");
+            assert_eq!(r["suggestion"], "A|B|C", "{r}");
         }
     }
     assert!(from_a > 0, "a hole is located from the file's datum A");
+    assert!(from_b > 0, "a hole is located from the file's datum B");
     for letter in ["A", "B", "C"] {
         assert_eq!(
             row(&analysis["table"], &format!("datum.{letter}"))["state"],
             "stated"
         );
     }
-
     let answers = map(json!({"part.material":"6061-T6"}));
+    let accepted_here = accepted(&analysis, &answers);
+
     let scratch = scratch("ctc02-targets");
     let output = scratch.join("saved.step");
     cli_write(&part, &analysis, &answers, &output, true);
@@ -1829,24 +1869,35 @@ fn ctc02_datums_set_up_by_targets_are_the_files_on_their_faces_across_save() {
     .unwrap();
     let saved = std::fs::read_to_string(&output).unwrap();
     assert_eq!(entities(&input), [10, 6, 9, 9, 14]);
-    // The file's datums, datum features and targets are kept, with no datum feature made on
-    // 411 or 18; the one new datum system is the frame A|C the new positions cite.
-    assert_eq!(entities(&saved), [10, 6, 9, 9, 15]);
+    // The file's datums, datum features, targets and datum systems are kept, with no datum
+    // feature made on 411, 18 or B's faces; the new positions cite the file's own A|B|C system.
+    assert_eq!(entities(&saved), [10, 6, 9, 9, 14]);
 
     let reopened = load(&output, None).unwrap();
     let after = api::analyse(&reopened).unwrap();
     assert_eq!(datums(&after), stated);
     assert_eq!(
-        row(&after["table"], "datum.A.flatness")["state"],
-        "decided_none"
+        row(&after["table"], "datum.B")["value"],
+        "datum B: centre plane from opposed targets (equalizing); source as quoted, unverified"
     );
+    for id in ["datum.A.flatness", "datum.B.control"] {
+        assert_eq!(row(&after["table"], id)["state"], "decided_none", "{id}");
+    }
+    let rows: Vec<&Value> = after["table"]["rows"].as_array().unwrap().iter().collect();
+    for id in &accepted_here {
+        let r = rows.iter().find(|r| r["id"] == id.as_str());
+        assert!(
+            r.is_some_and(|r| r["state"] != "gap") || positioned(&rows, id),
+            "{id} changed across Save"
+        );
+    }
     let cited = after["existing"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|e| e["type"] == "Position" && e["datums"] == json!(["A", "C"]))
+        .filter(|e| e["type"] == "Position" && e["datums"] == json!(["A", "B", "C"]))
         .count();
-    assert!(cited > 0, "the new positions cite the file's A and C");
+    assert!(cited > 0, "the new positions cite the file's A, B and C");
     std::fs::remove_dir_all(scratch).unwrap();
 }
 
