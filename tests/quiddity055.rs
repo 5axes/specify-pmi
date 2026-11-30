@@ -174,7 +174,9 @@ fn ftc07_stated_location_between_retired_levels_is_the_planned_row_when_machined
     };
     let row = stated(&analysis);
     assert_eq!(row["state"], "stated");
-    assert_eq!(row["value"], "9.517274 ±0.1");
+    // FTC-07 is an inch part: Save states the intent's 9.517274 ±0.1 mm in inches, and the
+    // row shows the file's PMI as stated.
+    assert_eq!(row["value"], "0.374695827 ±0.003937008");
 
     // An unrelated edit keeps the file's location as it is.
     let output = edit(&annotated, json!({"fill": {"part.coating": "anodised"}}));
@@ -355,7 +357,9 @@ fn ftc07_tilted_length_is_stated_changeable_and_removable() {
     let before = api::analyse(&annotated).unwrap();
     let stated = row(&before);
     assert_eq!(stated["state"], "stated");
-    assert_eq!(stated["value"], "258.205 ±0.5");
+    // FTC-07 is an inch part: Save states the intent's 258.205 ±0.5 mm in inches, and the
+    // row shows the file's PMI as stated.
+    assert_eq!(stated["value"], "10.16555118 ±0.019685039");
     // Draft by process (Paul 29 Nov): machined, so 173 from 84 is the plan's own row too, and
     // nothing is left under Other PMI.
     let other = &before["table"]["file_pmi"];
@@ -369,7 +373,8 @@ fn ftc07_tilted_length_is_stated_changeable_and_removable() {
     let after = api::analyse(&reopened).unwrap();
     let updated = row(&after);
     assert_eq!(updated["state"], "stated");
-    assert_eq!(updated["value"], "258.205 ±0.2");
+    // The change's ±0.2 is millimetres, written as 0.007874016 in.
+    assert_eq!(updated["value"], "10.16555118 ±0.007874016");
     assert_eq!(
         updated["requirements"][0]["faces"],
         stated["requirements"][0]["faces"]
