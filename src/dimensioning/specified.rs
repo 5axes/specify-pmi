@@ -100,7 +100,9 @@ pub(super) fn specified_rows(
                         r.get("distance").and_then(Value::as_f64).unwrap_or(0.),
                         contract(r),
                     );
-                    if located.is_none() {
+                    // The file's own dimensions (stored) stay the file's; only an answer
+                    // the planner cannot direct is reported.
+                    if located.is_none() && r.get("stored") != Some(&json!(true)) {
                         undirected.push(r.clone());
                     }
                     located
