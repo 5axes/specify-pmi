@@ -125,6 +125,8 @@ try {
     for (const label of ['Suggested by Specify', 'In the file', 'General dimensions', 'Hide callouts facing away']) {
       await check(view.getByLabel(label, { exact: true })).toBeVisible();
     }
+    // Callouts facing away are shown by default (Paul, #336): hiding them is the person's choice.
+    await check(view.getByLabel('Hide callouts facing away', { exact: true })).not.toBeChecked();
     await page.close();
   }
   // Display keeps the host preview (Material is balloon 12); inspection is an export-only

@@ -6,6 +6,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **"Hide callouts facing away" is off by default** (#336). The review now shows every callout from any camera, as
+  answering a question turns the view to it; a person can still tick the box to hide those facing away. (The revision
+  diff's own "Hide far side" is unchanged.)
 - **Review notes read as Save writes them** (#338). Before Save, unsaved part answers showed as
   their raw text in the notes block ("Brass CZ121", "ISO 2768-m", "machined", "⌖ tolerances"),
   replacing the worded notes; process and locating, which write no note, were listed too. The
