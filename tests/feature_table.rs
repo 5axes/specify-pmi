@@ -1842,3 +1842,52 @@ fn a_datum_given_on_another_datums_default_face_reselects_it() {
         }
     }
 }
+
+/// On a turned part the defaults are the seat axis (A) and a shoulder (B): the seat given to B
+/// makes the shoulder A, and the shoulder given to A makes the seat B, rather than leaving a
+/// letter empty (which dropped datum A and the positions located from it).
+#[test]
+fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
+    let part = fixture("parts/GRM-02_shaft.step");
+    let analysis = api::analyse(&part).unwrap();
+    let material = map(json!({"part.material": "416 stainless"}));
+    let base = specify_pmi::rules::with_all_defaults(&analysis, &material).unwrap();
+    let count = |answers: &Map<String, Value>| {
+        api::apply(&analysis, answers, true)
+            .unwrap()
+            .requirements
+            .len()
+    };
+    let (seat, shoulder) = (base["datum.A"].clone(), base["datum.B"].clone());
+    assert!(
+        seat.as_array().is_some_and(|f| !f.is_empty())
+            && shoulder.as_array().is_some_and(|f| !f.is_empty()),
+        "GRM-02 defaults a seat and a shoulder: {base:?}"
+    );
+    for (given, a, b) in [
+        ("datum.B", shoulder.clone(), seat.clone()),
+        ("datum.A", shoulder.clone(), seat.clone()),
+    ] {
+        let mut answers = material.clone();
+        answers.insert(
+            given.into(),
+            if given == "datum.B" {
+                seat.clone()
+            } else {
+                shoulder.clone()
+            },
+        );
+        let all = specify_pmi::rules::with_all_defaults(&analysis, &answers).unwrap();
+        assert_eq!(
+            (&all["datum.A"], &all["datum.B"]),
+            (&a, &b),
+            "{given}: {all:?}"
+        );
+        assert_eq!(
+            count(&all),
+            count(&base),
+            "{given}: requirements kept: {all:?}"
+        );
+        write(&part, &all, true);
+    }
+}

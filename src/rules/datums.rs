@@ -457,15 +457,30 @@ fn respecting_given(
     let group = |ids: &[i64]| flats.iter().find(|f| ids.contains(&f.id)).map(|f| f.group);
     let clear = |d: &[i64]| !d.iter().any(|id| taken.contains(id));
     if turned_seat(ctx, answers)?.is_some() {
-        // A turned part's datums are its seat and shoulder: only the one-datum-per-face rule.
-        let free = |x: char, d: Vec<i64>| {
-            if of(x).is_some() || clear(&d) {
-                d
-            } else {
-                Vec::new()
+        // A turned part's datums are its seat axis and a shoulder. A letter whose default the
+        // person gave the other letter takes that letter's default instead (the seat given to B
+        // makes the shoulder A); a default no letter can take is left out.
+        let pool = [a.clone(), b.clone()];
+        let mut used: Vec<Vec<i64>> = given.iter().map(|(_, f)| f.clone()).collect();
+        let mut pick = |x: char, own: Vec<i64>| -> Vec<i64> {
+            if of(x).is_some() {
+                return own;
             }
+            let choice = std::iter::once(own)
+                .chain(pool.iter().cloned())
+                .find(|d| !d.is_empty() && clear(d) && !used.contains(d))
+                .unwrap_or_default();
+            used.push(choice.clone());
+            choice
         };
-        return Ok((free('A', a), free('B', b), free('C', c)));
+        let a = pick('A', a);
+        let b = pick('B', b);
+        let c = if of('C').is_some() || clear(&c) {
+            c
+        } else {
+            Vec::new()
+        };
+        return Ok((a, b, c));
     }
     let a = match of('A') {
         Some(_) => a,
