@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **An answered ± hole location waiting for its measurement datums is still listed.** With only
+  datum A chosen, the plate's ±0.1 hole location had no planned row, so the preview showed
+  nothing for the answer. It is now listed, not written, naming the datums it awaits (B, C), and
+  is planned once they are answered.
 - **Saved answers on holes that are now one set keep binding.** Equal through holes are one set
   (one question, like the callout), so answers saved for each hole on its own (cgb217's two M8
   clearance holes, `holes:26` and `holes:28`) are the set's answer when they agree. When they

@@ -1414,6 +1414,7 @@ pub fn preview(analysis: &Value, answers: &Map<String, Value>) -> Result<Intent>
     let qs = questions_in(&ctx, answers)?;
     let mut intent = intent(&ctx, answers, &qs, IntentMode::Preview)?;
     mark_defaults(&mut intent, answers);
+    awaiting_locations(&ctx, answers, &mut intent)?;
     // ADR P11: a preview never plans what the file states. A general dimension the file already
     // has (a reopened file's, whoever wrote it) is the file's row, not a second planned one.
     if let Some(Value::Array(existing)) = ctx.analysis.get("existing")
@@ -1434,6 +1435,85 @@ pub fn preview(analysis: &Value, answers: &Map<String, Value>) -> Result<Intent>
             .retain(|g| !crate::feature_table::requirement_stated(g, existing, located, features));
     }
     Ok(intent)
+}
+
+/// No silent drop: an answered hole location whose measurement datums are not all chosen yet
+/// has no planned row (its contract locates nothing from the datums so far). It is listed,
+/// not written, with the datums its frame awaits: those the settled answers (defaults
+/// standing in) measure it from that are not yet accepted or answered.
+fn awaiting_locations(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    intent: &mut Intent,
+) -> Result<()> {
+    let question =
+        |r: &Map<String, Value>| r.get("question").and_then(Value::as_str).map(str::to_owned);
+    let unplanned: Vec<&String> = answers
+        .keys()
+        .filter(|id| id.starts_with("hole.location:"))
+        .filter(|id| {
+            !intent
+                .requirements
+                .iter()
+                .any(|r| question(r).as_deref() == Some(id.as_str()))
+        })
+        .collect();
+    if unplanned.is_empty() {
+        return Ok(());
+    }
+    let chosen: BTreeSet<String> = intent
+        .datums
+        .iter()
+        .filter_map(|d| Some(d.get("letter")?.as_str()?.to_owned()))
+        .collect();
+    let (proposed, _, _) = proposed_in(ctx, answers)?;
+    for id in unplanned {
+        let rows: Vec<&Map<String, Value>> = proposed
+            .requirements
+            .iter()
+            .filter(|r| {
+                question(r).as_deref() == Some(id.as_str())
+                    && r.get("kind").and_then(Value::as_str) == Some("location")
+            })
+            .collect();
+        let Some(first) = rows.first() else {
+            continue;
+        };
+        let mut missing: Vec<String> = Vec::new();
+        for letter in rows
+            .iter()
+            .filter_map(|r| r.get("datums").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !chosen.contains(letter) && !missing.iter().any(|m| m == letter) {
+                missing.push(letter.to_owned());
+            }
+        }
+        if missing.is_empty() {
+            continue;
+        }
+        let mut row = (*first).clone();
+        for key in ["planner", "distance", "reference"] {
+            row.remove(key);
+        }
+        row.insert(
+            "not_written_reason".into(),
+            Value::from(format!(
+                "awaits measurement datum{} {}: the location is planned once {} answered",
+                if missing.len() == 1 { "" } else { "s" },
+                missing.join(", "),
+                if missing.len() == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                },
+            )),
+        );
+        row.insert("awaiting".into(), Value::from(missing));
+        intent.requirements.push(row);
+    }
+    Ok(())
 }
 
 /// Gate dimensions with a question by its approval. Free-standing dimensions each have
