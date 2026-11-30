@@ -126,10 +126,38 @@ fn intent_from_defaults() {
         .collect();
     kinds.sort_unstable();
     assert_eq!(kinds, ["position", "position", "size", "thread"]);
-    // A position is a location contract (joint list 3.1): its Basic dimensions from B and C
-    // are planned from it, not listed per member here. This captured analysis has no planner
-    // input, so the writer plans them when it upgrades the intent.
-    assert!(!intent.requirements.iter().any(|r| r["kind"] == "location"));
+    // A position is a location contract (joint list 3.1): its Basic dimensions from the datum
+    // planes are the planner's claims for it, one per feature and direction (the grid's Y is
+    // the coincident line it shares with hole 12), plus the grid's pitches.
+    let mut locations: Vec<(String, String, String, i64)> = intent
+        .requirements
+        .iter()
+        .filter(|r| r["kind"] == "location")
+        .map(|r| {
+            assert_eq!(r["basic"], true, "{r:?}");
+            let id = r["planner"]["required"]["id"].as_str().unwrap();
+            assert!(id.starts_with("contract:"), "{id}");
+            (
+                r["question"].as_str().unwrap().to_owned(),
+                r["feature"].as_str().unwrap().to_owned(),
+                r["reference"].to_string(),
+                r["distance"].as_f64().unwrap().round() as i64,
+            )
+        })
+        .collect();
+    locations.sort();
+    let grid = "hole_patterns.grid:6.7.8.10.11.13";
+    let row = |q: &str, f: &str, r: &str, d| (q.to_owned(), f.to_owned(), r.to_owned(), d);
+    assert_eq!(
+        locations,
+        [
+            row(&format!("hole.position:{grid}"), grid, "[0]", 50),
+            row(&format!("hole.position:{grid}"), "holes:10", "[6]", 30),
+            row(&format!("hole.position:{grid}"), "holes:11", "[10]", 30),
+            row("hole.position:holes:12", "holes:12", "[0]", 95),
+            row("hole.position:holes:12", "holes:12", "[1]", 30),
+        ]
+    );
     let letters: Vec<&Value> = intent.datums.iter().map(|d| &d["letter"]).collect();
     assert_eq!(letters, [&json!("A"), &json!("B"), &json!("C")]);
 }
