@@ -18,6 +18,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   comparing row values with millimetre answers must allow for the unit. Re-sending the same
   answers to a saved inch file changes nothing (a general dimension's default is the length the
   file states, compared in millimetres).
+- **Default datums follow the datums you choose.** A datum you give on a flat face is kept, and the others are chosen
+  around it by the stated rule (B the largest flat face square to A, C the largest square to A and B); a datum whose
+  default face you gave to another letter is chosen again, never left empty, and no default takes a face another
+  datum was given. On the plate, choosing face 0 for A left C on its default face 0, so Accept all could not be saved
+  ("datum_feature.WR1: 2 relationships to a datum"). A datum given as a hole or boss axis leaves the other defaults as
+  they were, less any face it took.
 - **An analysis from before the dimensioning planner is refused whatever the general tolerance**, with
   "the analysis predates the dimensioning planner and has no general dimensions: analyse the part
   again (specify-pmi analyse STEP)". Before, it was refused only when a general tolerance applied;

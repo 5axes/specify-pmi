@@ -1937,3 +1937,159 @@ fn reapplying_the_same_answers_to_a_saved_inch_file_changes_nothing() {
     let report = cli_write(&saved, &reopened, &answers, &again, false);
     assert_eq!(report["unchanged"], true, "{report}");
 }
+
+/// Datum A given on a face other than its default: the defaults for B and C are taken square to
+/// that A (B square to A, C square to A and B), never on A's own face, so Accept all saves
+/// (before, C kept its default face 0 when A was given face 0, and Save was refused:
+/// "datum_feature.WR1: 2 relationships to a datum").
+#[test]
+fn defaults_for_b_and_c_follow_a_datum_the_person_gave() {
+    let part = plate();
+    let analysis = api::analyse(&part).unwrap();
+    let defaults = specify_pmi::rules::with_all_defaults(&analysis, &Map::new()).unwrap();
+    assert_eq!(defaults["datum.C"], json!([0]), "the plate's default C");
+    let given = map(json!({"part.material": "6061-T6", "datum.A": [0]}));
+    let all = specify_pmi::rules::with_all_defaults(&analysis, &given).unwrap();
+    let faces = |x: &str| -> Vec<i64> {
+        all[&format!("datum.{x}")]
+            .as_array()
+            .unwrap_or_else(|| panic!("datum.{x}: {all:?}"))
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect()
+    };
+    let (a, b, c) = (faces("A"), faces("B"), faces("C"));
+    assert_eq!(a, [0]);
+    assert!(
+        !b.is_empty() && !c.is_empty(),
+        "B and C still defaulted: {all:?}"
+    );
+    for (x, y) in [(&a, &b), (&a, &c), (&b, &c)] {
+        assert!(
+            x.iter().all(|f| !y.contains(f)),
+            "one datum per face: {all:?}"
+        );
+    }
+    // Written and read back: three datums on three faces.
+    let bytes = write(&part, &all, true);
+    let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
+    for (x, f) in [("A", &a), ("B", &b), ("C", &c)] {
+        let r = row(&t, &format!("datum.{x}"));
+        assert_eq!(r["state"], "stated", "datum.{x}: {r}");
+        assert_eq!(r["faces"], json!(f), "datum.{x}: {r}");
+    }
+}
+
+/// A datum given on another datum's default face displaces it: the displaced letter is chosen
+/// again by the same rule (never left empty, which dropped datum A and every hole position),
+/// and C given alone still has B defaulted.
+#[test]
+fn a_datum_given_on_another_datums_default_face_reselects_it() {
+    let part = plate();
+    let analysis = api::analyse(&part).unwrap();
+    let positions = |answers: &Map<String, Value>| {
+        api::apply(&analysis, answers, true)
+            .unwrap()
+            .requirements
+            .iter()
+            .filter(|r| r.get("kind") == Some(&json!("position")))
+            .count()
+    };
+    let base =
+        specify_pmi::rules::with_all_defaults(&analysis, &map(json!({"part.material": "6061-T6"})))
+            .unwrap();
+    let expected = positions(&base);
+    assert!(expected > 0, "the plate's holes are positioned: {base:?}");
+    for given in [
+        json!({"datum.B": [2]}),
+        json!({"datum.C": [2]}),
+        json!({"datum.C": [1]}),
+    ] {
+        let mut answers = map(given.clone());
+        answers.insert("part.material".into(), json!("6061-T6"));
+        let all = specify_pmi::rules::with_all_defaults(&analysis, &answers).unwrap();
+        let faces: Vec<Vec<i64>> = ["A", "B", "C"]
+            .iter()
+            .map(|x| {
+                all[&format!("datum.{x}")]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{given}: datum.{x}: {all:?}"))
+                    .iter()
+                    .map(|v| v.as_i64().unwrap())
+                    .collect()
+            })
+            .collect();
+        for (x, f) in ["A", "B", "C"].iter().zip(&faces) {
+            assert!(!f.is_empty(), "{given}: datum.{x} defaulted: {all:?}");
+        }
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            assert!(
+                faces[i].iter().all(|f| !faces[j].contains(f)),
+                "{given}: one datum per face: {all:?}"
+            );
+        }
+        assert_eq!(
+            positions(&all),
+            expected,
+            "{given}: hole positions kept: {all:?}"
+        );
+        let bytes = write(&part, &all, true);
+        let (t, _) = table(&load_bytes("plate.step", bytes).unwrap());
+        for x in ["A", "B", "C"] {
+            assert_eq!(
+                row(&t, &format!("datum.{x}"))["state"],
+                "stated",
+                "{given}: {x}"
+            );
+        }
+    }
+}
+
+/// On a turned part the defaults are the seat axis (A) and a shoulder (B): the seat given to B
+/// makes the shoulder A, and the shoulder given to A makes the seat B, rather than leaving a
+/// letter empty (which dropped datum A and the positions located from it).
+#[test]
+fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
+    let part = fixture("parts/GRM-02_shaft.step");
+    let analysis = api::analyse(&part).unwrap();
+    let material = map(json!({"part.material": "416 stainless"}));
+    let base = specify_pmi::rules::with_all_defaults(&analysis, &material).unwrap();
+    let count = |answers: &Map<String, Value>| {
+        api::apply(&analysis, answers, true)
+            .unwrap()
+            .requirements
+            .len()
+    };
+    let (seat, shoulder) = (base["datum.A"].clone(), base["datum.B"].clone());
+    assert!(
+        seat.as_array().is_some_and(|f| !f.is_empty())
+            && shoulder.as_array().is_some_and(|f| !f.is_empty()),
+        "GRM-02 defaults a seat and a shoulder: {base:?}"
+    );
+    for (given, a, b) in [
+        ("datum.B", shoulder.clone(), seat.clone()),
+        ("datum.A", shoulder.clone(), seat.clone()),
+    ] {
+        let mut answers = material.clone();
+        answers.insert(
+            given.into(),
+            if given == "datum.B" {
+                seat.clone()
+            } else {
+                shoulder.clone()
+            },
+        );
+        let all = specify_pmi::rules::with_all_defaults(&analysis, &answers).unwrap();
+        assert_eq!(
+            (&all["datum.A"], &all["datum.B"]),
+            (&a, &b),
+            "{given}: {all:?}"
+        );
+        assert_eq!(
+            count(&all),
+            count(&base),
+            "{given}: requirements kept: {all:?}"
+        );
+        write(&part, &all, true);
+    }
+}
