@@ -1201,17 +1201,8 @@ impl Lines {
                 "the plan supplied no writable PMI on this feature",
                 String::as_str,
             );
-            // A row held because it is measured from a datum's simulated plane: the answer is
-            // neither written nor stored (ADR P11 keeps no answer that writes PMI), so say so.
-            if reason.contains("simulated plane") {
-                self.not_written.push(format!(
-                    "answer {id} ({value}): NOT kept, neither written nor stored: {reason}; \
-                     the row reopens open, with its suggestion"
-                ));
-            } else {
-                self.not_written
-                    .push(format!("answer {id} ({value}): {reason}; remains open"));
-            }
+            self.not_written
+                .push(format!("answer {id} ({value}): {reason}; remains open"));
         }
         deliberate
     }
@@ -3043,6 +3034,7 @@ fn planned_kind(
     features: &mut Features<'_>,
     geometry: &mut Vec<pmi::Geometry>,
     unit: &LengthUnit,
+    letters: &[String],
 ) -> Result<DimensionKind, WriteError> {
     fn resolve(
         id: &str,
@@ -3051,14 +3043,25 @@ fn planned_kind(
         geometry: &mut Vec<pmi::Geometry>,
         cache: &mut std::collections::BTreeMap<String, FeatureId>,
         unit: &LengthUnit,
+        letters: &[String],
     ) -> Result<FeatureId, WriteError> {
         if let Some(id) = cache.get(id) {
             return Ok(*id);
         }
-        let feature = if let Some(members) = planned.groups.get(id) {
+        let feature = if let Some(label) = id.strip_prefix("datum:") {
+            // A location from a datum given by its plane (one its targets set up: NIST CTC-02's
+            // B) is measured from the datum itself, not from the faces its targets lie on: its
+            // end is the datum (`Feature::Datum`), which haecceity's add resolves to the file's.
+            let at = letters.iter().position(|x| x == label).ok_or_else(|| {
+                WriteError::Invalid(format!(
+                    "planner support {id} names datum {label}, which the intent does not define"
+                ))
+            })?;
+            Feature::Datum(pmi::DatumId(at))
+        } else if let Some(members) = planned.groups.get(id) {
             let members = members
                 .iter()
-                .map(|id| resolve(id, planned, f, geometry, cache, unit))
+                .map(|id| resolve(id, planned, f, geometry, cache, unit, letters))
                 .collect::<Result<Vec<_>, _>>()?;
             Feature::Group {
                 members,
@@ -3145,14 +3148,36 @@ fn planned_kind(
     let mut ids = std::collections::BTreeMap::new();
     match &planned.required.kind {
         quiddity::dimensioning::Kind::Size { feature, .. } => {
-            resolve(feature, planned, features, geometry, &mut ids, unit)?;
+            resolve(
+                feature, planned, features, geometry, &mut ids, unit, letters,
+            )?;
         }
         quiddity::dimensioning::Kind::Location { from, to, .. } => {
-            resolve(&from.feature, planned, features, geometry, &mut ids, unit)?;
-            resolve(&to.feature, planned, features, geometry, &mut ids, unit)?;
+            resolve(
+                &from.feature,
+                planned,
+                features,
+                geometry,
+                &mut ids,
+                unit,
+                letters,
+            )?;
+            resolve(
+                &to.feature,
+                planned,
+                features,
+                geometry,
+                &mut ids,
+                unit,
+                letters,
+            )?;
             if let Some([a, b]) = &planned.witnesses {
-                let af = resolve(&a.feature, planned, features, geometry, &mut ids, unit)?;
-                let bf = resolve(&b.feature, planned, features, geometry, &mut ids, unit)?;
+                let af = resolve(
+                    &a.feature, planned, features, geometry, &mut ids, unit, letters,
+                )?;
+                let bf = resolve(
+                    &b.feature, planned, features, geometry, &mut ids, unit, letters,
+                )?;
                 ids.insert(from.feature.clone(), af);
                 ids.insert(to.feature.clone(), bf);
             }
@@ -3163,7 +3188,7 @@ fn planned_kind(
                 } else {
                     &alias
                 };
-                let group = resolve(target, planned, features, geometry, &mut ids, unit)?;
+                let group = resolve(target, planned, features, geometry, &mut ids, unit, letters)?;
                 ids.insert(to.feature.clone(), group);
             }
         }
@@ -3868,35 +3893,6 @@ fn part_pmi_observed(
                 }
                 continue;
             }
-            // A location from a datum given by its simulated plane (`datum:<label>`, a datum the
-            // file sets up by targets on several faces: NIST CTC-02's B) is measured from that
-            // plane, not from the faces its targets lie on. The writer can relate a location
-            // only to faces, which readers would measure from, so it is held, said, until it
-            // can relate one to the file's datum.
-            if let quiddity::dimensioning::Kind::Location { from, to, .. } = &planned.required.kind
-                && let Some(label) = [from, to]
-                    .into_iter()
-                    .chain(planned.witnesses.iter().flatten())
-                    .find_map(|s| s.feature.strip_prefix("datum:"))
-            {
-                let basis = intent
-                    .datums
-                    .iter()
-                    .find(|d| d.get("letter").and_then(Json::as_str) == Some(label))
-                    .and_then(|d| d.get("plane")?.get("basis")?.as_str())
-                    .map_or_else(String::new, |b| format!(" ({b})"));
-                let reason = format!(
-                    "location {} is measured from datum {label}'s simulated plane{basis}, not \
-                     from its faces; written once the writer can locate from a datum (quiddity \
-                     0.7.0-rc.7)",
-                    planned.required.id
-                );
-                skip(&reason);
-                if !general_row {
-                    lines.not_written.push(reason);
-                }
-                continue;
-            }
             if mode == Mode::Add && thread_carries_planned(before, &planned) {
                 skip("the file's thread manufacturing data already states it");
                 continue;
@@ -3936,7 +3932,7 @@ fn part_pmi_observed(
                 step_stages(&mut planned, || {
                     depth_input.get_or_insert_with(threaded_input).as_ref().ok()
                 });
-                planned_kind(&planned, &mut f, &mut p.geometry, &point_unit)?
+                planned_kind(&planned, &mut f, &mut p.geometry, &point_unit, &letters)?
             };
             // Keep generated measurements at Specify's established six decimal places in mm;
             // sub-nanometre frame-inference noise must not create inspection revisions.

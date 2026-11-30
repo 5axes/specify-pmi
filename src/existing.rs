@@ -420,6 +420,8 @@ impl Reading {
             ..
         } = self;
         let mut out = Vec::new();
+        let datum_faces = datum_faces(&loaded.part, pmi);
+        let end = |f: FeatureId| end_faces(pmi, f, &datum_faces);
 
         for (i, dimension) in pmi.dimensions.iter().enumerate() {
             if selection.skips("dimensions", i) {
@@ -445,8 +447,8 @@ impl Reading {
                     ..
                 } => (
                     location_type(kind, path.is_some(), angle.is_some()),
-                    faces_of(pmi, &[*from]),
-                    faces_of(pmi, &[*to]),
+                    end(*from),
+                    end(*to),
                 ),
                 // A kind this build does not know is not listed, never listed as a known one.
                 _ => continue,
@@ -530,7 +532,13 @@ impl Reading {
                 ToleranceTarget::Feature(f) => faces_of(pmi, &[*f]),
                 ToleranceTarget::Dimension(d) => match pmi.dimensions.get(d.0).map(|d| &d.kind) {
                     Some(DimensionKind::Size { feature, .. }) => faces_of(pmi, &[*feature]),
-                    Some(DimensionKind::Location { from, to, .. }) => faces_of(pmi, &[*from, *to]),
+                    Some(DimensionKind::Location { from, to, .. }) => {
+                        let mut faces = end(*from);
+                        faces.extend(end(*to));
+                        faces.sort_unstable();
+                        faces.dedup();
+                        faces
+                    }
                     None => Vec::new(),
                     // A dimension kind this build does not know: the tolerance is not listed.
                     Some(_) => continue,
@@ -592,7 +600,6 @@ impl Reading {
         }
 
         let mut seen = Vec::new();
-        let datum_faces = datum_faces(&loaded.part, pmi);
         let datum_planes = datum_planes(&loaded.part, pmi, &datum_faces);
         for (i, datum) in pmi.datums.iter().enumerate() {
             if selection.skips("datums", i) {
@@ -869,6 +876,7 @@ pub(crate) fn items_of(
         m
     };
     let mut out = Vec::new();
+    let datum_faces = datum_faces(&loaded.part, pmi);
     // The dimension or datum each item lists.
     let mut refs: Vec<Option<PmiRef>> = Vec::new();
     for (i, d) in pmi.dimensions.iter().enumerate() {
@@ -894,9 +902,12 @@ pub(crate) fn items_of(
                 let mut m = item(
                     "dimension",
                     location_type(kind, path.is_some(), angle.is_some()),
-                    faces_of(pmi, &[*from]),
+                    end_faces(pmi, *from, &datum_faces),
                 );
-                m.insert("faces2".into(), Value::from(faces_of(pmi, &[*to])));
+                m.insert(
+                    "faces2".into(),
+                    Value::from(end_faces(pmi, *to, &datum_faces)),
+                );
                 m
             }
             // A kind this build does not know is not listed.
@@ -914,7 +925,13 @@ pub(crate) fn items_of(
             ToleranceTarget::Feature(f) => faces_of(pmi, &[*f]),
             ToleranceTarget::Dimension(d) => match pmi.dimensions.get(d.0).map(|d| &d.kind) {
                 Some(DimensionKind::Size { feature, .. }) => faces_of(pmi, &[*feature]),
-                Some(DimensionKind::Location { from, to, .. }) => faces_of(pmi, &[*from, *to]),
+                Some(DimensionKind::Location { from, to, .. }) => {
+                    let mut faces = end_faces(pmi, *from, &datum_faces);
+                    faces.extend(end_faces(pmi, *to, &datum_faces));
+                    faces.sort_unstable();
+                    faces.dedup();
+                    faces
+                }
                 None => Vec::new(),
                 // A dimension kind this build does not know: the tolerance is not listed.
                 Some(_) => continue,
@@ -932,12 +949,7 @@ pub(crate) fn items_of(
             faces,
         )));
     }
-    for ((i, d), faces) in pmi
-        .datums
-        .iter()
-        .enumerate()
-        .zip(datum_faces(&loaded.part, pmi))
-    {
+    for ((i, d), faces) in pmi.datums.iter().enumerate().zip(datum_faces.clone()) {
         out.push(Value::Object(item("datum", d.label().as_str(), faces)));
         refs.resize(out.len() - 1, None);
         refs.push(Some(PmiRef::Datum(i)));
@@ -1852,6 +1864,15 @@ pub(crate) fn datum_planes(
         };
     }
     out
+}
+
+/// The faces a location's end `f` is on: a datum's (`Feature::Datum`, a location measured from
+/// a datum such as CTC-02's B: the faces its targets lie on, `datum_faces`), else the feature's.
+fn end_faces(pmi: &PartPmi, f: FeatureId, datum_faces: &[Vec<usize>]) -> Vec<usize> {
+    match pmi.features.get(f.0) {
+        Some(Feature::Datum(d)) => datum_faces.get(d.0).cloned().unwrap_or_default(),
+        _ => faces_of(pmi, &[f]),
+    }
 }
 
 /// The faces of `features`, following groups and derived features to what they are made of
