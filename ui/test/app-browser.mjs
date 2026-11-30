@@ -921,7 +921,8 @@ try {
   }
   // GRM-05 has three plane lengths among its general dimensions (one row, change list item 1).
   // Called out, the file states those rows; one not called out stays a gap and is not written.
-  const lengths = [['length:planes:2-3', 14], ['length:planes:2-5', 5], ['length:planes:2-8', 18]];
+  // The third is 32 from face 3 (the plan's chain since quiddity rc.3, as cli.rs's GRM05_LENGTHS).
+  const lengths = [['length:planes:2-3', 14], ['length:planes:2-5', 5], ['length:planes:3-8', 32]];
   if (inHalf(1)) for (const declined of [null, lengths[0][0]]) {
     const copy = join(dir, declined ? 'grm05-decline' : 'grm05-all');
     mkdirSync(copy);
