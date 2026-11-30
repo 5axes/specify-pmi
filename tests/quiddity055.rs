@@ -396,7 +396,7 @@ fn ftc07_has_measured_step_rows_on_all_three_axes() {
             "x",
             "step_levels:201",
             "length:planes:42-201",
-            "297.253 ±0.5 from face 42",
+            "297.252811 ±0.5 from face 42",
         ),
         (
             "y",
@@ -411,7 +411,7 @@ fn ftc07_has_measured_step_rows_on_all_three_axes() {
             "z",
             "step_levels:166.170",
             "length:planes:84-166.170",
-            "36.2767 ±0.3 from face 84",
+            "36.276704 ±0.3 from face 84",
         ),
     ] {
         assert!(
