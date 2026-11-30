@@ -1036,14 +1036,16 @@ fn decided_none(answers: &Map<String, Value>, question: &str) -> bool {
 
 /// The dimension planner's id of a requirement without how it came to be: the planner marks a
 /// requirement an answer specified (`specified:`), one read from the file with its values
-/// (`stored:…:{nominal}:{tolerance}`) and an answered contract (`answered:`). The same
+/// (`stored:…:{nominal}:{tolerance}`), an answered contract (`answered:`) and a claim of a
+/// hole contract (`contract:`, quiddity's, replacing the generated row it claims). The same
 /// requirement keeps one scene id whoever stated it, and whatever its value (ADR P11, D3).
 pub(crate) fn planner_id(id: &str) -> &str {
     if let Some(rest) = id
         .strip_prefix("specified:")
         .or_else(|| id.strip_prefix("answered:"))
+        .or_else(|| id.strip_prefix("contract:"))
     {
-        return rest;
+        return planner_id(rest);
     }
     let Some(rest) = id.strip_prefix("stored:") else {
         return id;
@@ -1557,11 +1559,17 @@ mod tests {
             "dim:hole:9/bore.diameter",
             "specified:dim:hole:9/bore.diameter",
             "answered:dim:hole:9/bore.diameter",
+            "contract:dim:hole:9/bore.diameter",
             r#"stored:dim:hole:9/bore.diameter:10.0:"Iso286Class { deviation: H }""#,
             "stored:dim:hole:9/bore.diameter:10.0:null",
         ] {
             assert_eq!(planner_id(id), "dim:hole:9/bore.diameter", "{id}");
         }
+        // CTC-01's pattern pitches, claimed by its hole-position contract in rc.2.
+        assert_eq!(
+            planner_id("contract:dim:pattern[hole:0.1,hole:91.92]/pitch/0"),
+            "dim:pattern[hole:0.1,hole:91.92]/pitch/0"
+        );
         assert_eq!(
             planner_id("specified:dim:plane:0/to/hole:9/0:extra.1"),
             "dim:plane:0/to/hole:9/0:extra.1"
