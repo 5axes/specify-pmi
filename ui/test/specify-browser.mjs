@@ -279,7 +279,7 @@ try {
     const [px, py] = await pointFor('position:holes:15.16');
     const overlayBox = await overlay.boundingBox();
     assert.ok(overlayBox, '3D PMI overlay has a bounding box');
-    // A fallback label can sit over the point (the layout keeps room for balloons, so callouts move): the click
+    // A fallback label can sit over the point (the engine places the callouts, not the labels): the click
     // is on the callout, so the labels let it through for this check.
     await page.addStyleTag({ content: '#specify-view .pmi { pointer-events: none !important; } #specify-view .pmi * { pointer-events: none !important; }' });
     await page.mouse.click(overlayBox.x + px, overlayBox.y + py);
@@ -329,8 +329,8 @@ try {
     await view.getByLabel('General dimensions', { exact: true }).check();
     const viewBar = view.locator('.pmi-lab-view-bar');
     const moreToggle = viewBar.getByRole('button', { name: 'More views ▾', exact: true });
-    // CTC04 is a Specify-written file, laid out as Specify lays out an unsaved one (the same before and after
-    // Save): four views. The overflow menu is exercised only when a layout makes more than fit.
+    // CTC04 is a Specify-written file, drawn as the file places its callouts (#335), one view per way its planes
+    // face. The overflow menu is exercised only when there are more views than fit.
     await check(viewBar.getByRole('button', { name: 'Best view', exact: true })).toBeVisible();
     const overflows = await moreToggle.count() > 0;
     const barButtons = await viewBar.locator('.pmi-lab-view-pills > button').allTextContents();

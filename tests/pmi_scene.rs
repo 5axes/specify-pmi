@@ -338,7 +338,7 @@ fn python_schemas_match_the_pinned_kernel() {
     }
 }
 #[test]
-fn patterned_requirements_put_the_count_in_notation_and_first_cell() {
+fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text() {
     let loaded = plate();
     let analysis = api::analyse(&loaded).unwrap();
     let mut answers = given();
@@ -377,7 +377,8 @@ fn patterned_requirements_put_the_count_in_notation_and_first_cell() {
                 "{}",
                 graphic["name"]
             );
-            assert!(graphic["text"][0].as_str().unwrap().starts_with("6×"));
+            // The drawn text is haecceity's, as Save writes it: no count in a frame's first cell (#335).
+            assert!(!graphic["text"][0].as_str().unwrap().contains('×'));
         }
     }
 }
@@ -650,7 +651,7 @@ fn supporting_rows_have_no_interview_status_live_or_from_the_file() {
 }
 
 #[test]
-fn patterned_datums_have_no_count_but_sizes_and_tolerances_do() {
+fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
     let loaded = plate();
     let analysis = api::analyse(&loaded).unwrap();
     let pattern = analysis["features"]
@@ -724,7 +725,8 @@ fn patterned_datums_have_no_count_but_sizes_and_tolerances_do() {
                 "{}",
                 graphic["name"]
             );
-            assert!(graphic["text"][0].as_str().unwrap().starts_with("5×"));
+            // The drawn text is haecceity's, as Save writes it: no count in a frame's first cell (#335).
+            assert!(!graphic["text"][0].as_str().unwrap().contains('×'));
         }
     }
 }

@@ -341,16 +341,11 @@ fn gramel_defaults_edit_step_pmi_and_resume() {
         assert_eq!(length.value.to_string().parse::<f64>().unwrap(), full);
         let reopened = specify_pmi::part::load_bytes("edited.step", bytes).unwrap();
         // ADR P11: the depth writes PMI (the attribute above), so it is not stored; the file
-        // states it. Rule 2: the approval the planner wrote nothing for (the ⌀ of a turned
-        // step on a datum's own faces) is stored, listed as such.
+        // states it. So does the ⌀ of a turned step on a datum's own faces (#339).
         let stored = specify_pmi::resume::answers_for(&reopened)
             .unwrap()
             .unwrap();
-        let mut accepted = accepted.clone();
-        if let Some(meta) = stored.get("_specify") {
-            assert_eq!(meta["no_pmi"], json!(["diameter.fit:turned_steps:6"]));
-            accepted.insert("_specify".into(), meta.clone());
-        }
+        assert!(stored.get("_specify").is_none(), "{stored:?}");
         assert_eq!(stored, specify_pmi::feature_table::storable(&accepted));
         let a = api::analyse(&reopened).unwrap();
         assert!(a["resume"]["answers"].get(&q.id).is_none());

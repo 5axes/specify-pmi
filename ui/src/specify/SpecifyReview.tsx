@@ -7,9 +7,9 @@ import { addedOf, CALL_OUTS, describe, kindsFor, MAY_HAVE_DATUM, nextKey } from 
 import { codeOf } from './choose';
 import { appliedByRule, chosenForYou, type Chosen } from './chosen';
 import { datumChips, freeLetter, removal } from './datums';
-import { bestReferenceView, normalizeDraftingPmi, resolveStatedOrigin } from './drafting-layout';
 import { bestDrawnView, drawnGroupOf, drawnShown, drawnViews, partCentre, splitDrawnViews, withoutNotesBlock, type DrawnPmi, type PartOrigin } from './drawn';
 import { optionHint, waitingHint } from './hints';
+import { resolveStatedOrigin } from './origin';
 import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, notesAsWritten, plannedQuestion, ranges, toCsv } from './characteristics';
 import { as9102 } from './as9102';
 import { xlsx } from '../model/xlsx';
@@ -57,7 +57,7 @@ function asError(error: unknown): PmiLabError {
   return { code: 'failed', message: String(error) };
 }
 
-export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, onExport, inspectionIntent, inspectionExports = true, gated, after, onPick, showFaces, tints, externalAnswers, externalReview, disabled, focusRequest, toReview, onKeep, kept, drawn: drawnPmi = null, datums = true, readOnly = false, oneView, sceneSemantic, partOrigin = null, view: hostView = null, stated: statedRows, addedByYou = true, callOutDimension, otherPmi, lengthUnit = 'mm', calledOutDimensions, calledOutNumbers, takenKeys, waiting }: {
+export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, onExport, inspectionIntent, inspectionExports = true, gated, after, onPick, showFaces, tints, externalAnswers, externalReview, disabled, focusRequest, toReview, onKeep, kept, drawn: drawnPmi = null, datums = true, readOnly = false, oneView, partOrigin = null, view: hostView = null, stated: statedRows, addedByYou = true, callOutDimension, otherPmi, lengthUnit = 'mm', calledOutDimensions, calledOutNumbers, takenKeys, waiting }: {
   engine: SpecifyEngine; session: PmiLabSession; slots: SpecifySlots;
   /** The question the queue's selected row is about: what the question slot shows. */
   slotQuestion?: string | null;
@@ -103,7 +103,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
    * ``waiting``): shown on the question and its row ("Waits for the general tolerance"), and gone once
    * the answer is written or what it waits for is answered. */
   waiting?: readonly { id: string; waits_for: string[]; message?: string }[];
-  /** Structured semantic labels parsed from the active PMI scene. */
+  /** @deprecated Ignored: the 3D view draws haecceity's presentation as it is (#335). */
   sceneSemantic?: ReadonlyMap<string, SceneSemanticLabel>;
   /** Explicit coordinate system or datum origin stated by the file, rendered as an x/y/z triad. */
   partOrigin?: PartOrigin | null;
@@ -422,20 +422,15 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     return rows;
   }, [oneView, questions, statedRows, answers, otherPmi, readOnly, preview, session.analysis, chars]);
   const onePending = oneView?.pending ?? EMPTY_ONE_PENDING;
-  const normalizedDrawn = useMemo(() => {
-    if (!drawnPmi) return null;
-    const cleaned = withoutNotesBlock(drawnPmi);
-    if (cleaned.draftingNormalized) return cleaned;
-    const sem = sceneSemantic ?? (cleaned.sceneSemantic ? new Map(Object.entries(cleaned.sceneSemantic)) : undefined);
-    return normalizeDraftingPmi(cleaned, null, session.analysis, session.mesh, sem);
-  }, [drawnPmi, sceneSemantic, session.analysis, session.mesh]);
+  // The engine's presentation as Save writes it, without the notes block the panel lists.
+  const shownDrawn = useMemo(() => (drawnPmi ? withoutNotesBlock(drawnPmi) : null), [drawnPmi]);
   const resolvedOrigin = useMemo(
-    () => partOrigin ?? resolveStatedOrigin(drawnPmi?.stepOrigin ?? session.mesh.origin ?? null, session.analysis, normalizedDrawn),
-    [partOrigin, drawnPmi?.stepOrigin, session.mesh.origin, session.analysis, normalizedDrawn],
+    () => partOrigin ?? resolveStatedOrigin(drawnPmi?.stepOrigin ?? session.mesh.origin ?? null, session.analysis, shownDrawn),
+    [partOrigin, drawnPmi?.stepOrigin, session.mesh.origin, session.analysis, shownDrawn],
   );
   const oneFile = useMemo(
-    () => oneViewFile(normalizedDrawn, session.analysis, oneRows, onePending),
-    [normalizedDrawn, session.analysis, oneRows, onePending],
+    () => oneViewFile(shownDrawn, session.analysis, oneRows, onePending),
+    [shownDrawn, session.analysis, oneRows, onePending],
   );
   const openQuestions = useMemo(
     () => new Set(readOnly ? [] : questions.filter((q) => needs(q, answers)).map((q) => q.id)),
@@ -463,12 +458,12 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       const edit = q ? onePending.get(q) : undefined;
       const isPending = Boolean(edit && (edit.kind === 'fill' || edit.kind === 'change' || edit.kind === 'clear'));
       const isOpenGap = !readOnly && !isPending && !link.general && Boolean(row && row.state === 'gap' && row.open && (!edit || edit.kind === 'refused'));
-      const origStatus = normalizedDrawn?.links[item]?.status;
+      const origStatus = shownDrawn?.links[item]?.status;
       const isUnsetDefault = readOnly && !link.general && origStatus !== undefined && origStatus !== 'stated' && (!row || row.state === 'gap');
       links[item] = isOpenGap || isUnsetDefault ? { ...link, status: 'decided_none' } : link;
     }
     return { ...base, links };
-  }, [oneFile, oneRows, onePending, readOnly, normalizedDrawn]);
+  }, [oneFile, oneRows, onePending, readOnly, shownDrawn]);
   const drawnBalloonNumbers = useMemo(
     () => (seen.balloons ? drawnBalloons(oneFile.drawn) : new Map<string, number[]>()),
     [seen.balloons, oneFile],
@@ -546,7 +541,6 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       visibleDrawn,
       (g, item) => drawnShown(g.source, drawnGroupOf(visibleDrawn, item, g), drawnShow),
       partCentre(session.mesh.positions),
-      bestReferenceView(visibleDrawn, session.analysis, session.mesh),
     )
     : null), [visibleDrawn, drawnShow, session]);
   const { primary: primaryViews, overflow: overflowViews } = useMemo(

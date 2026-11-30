@@ -135,11 +135,8 @@ fn datum_count(path: &Path) -> usize {
 fn both_parts_are_written_and_verified() {
     let dir = temp("both");
     let (_, report, _) = written(&dir);
-    // Part attribution also applies to a skipped general diameter on datum A.
-    assert_eq!(
-        report.not_written,
-        [format!("pin: {}", common::PIN_DATUM_A_SIZE_OMISSION)]
-    );
+    // The pin's general diameter on datum A is written too (#339).
+    assert!(report.not_written.is_empty(), "{:?}", report.not_written);
     assert!(
         report
             .written
