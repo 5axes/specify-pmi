@@ -1135,9 +1135,41 @@ fn a_rules_change_alters_nothing_the_enclosure_depth_keeps_13_and_its_type() {
 }
 
 /// The same for CTC-04 (both captures): the old depth keeps 59 as a curve length, and the
-/// legacy General span keeps 67; nothing retires.
+/// legacy General span keeps 67; nothing retires. Every number the file has keeps its item and
+/// value. The plan's new requirements take new numbers after the last: the six step-level
+/// stations on the inclined faces 393 and 400, new stage-2 step-level stations on inclined
+/// faces (quiddity rc.4). Nothing the file already locates is located again (D8: 517, which
+/// the file locates from 381 with 423 and 429, is not).
 #[test]
 fn a_rules_change_alters_nothing_ctc04_keeps_its_depth_and_span() {
+    // The new rows: (reference, faces, value).
+    let new_rows: BTreeSet<(Vec<u64>, Vec<u64>, String)> = [
+        (vec![234], vec![393, 399], "120"),
+        (vec![234], vec![393, 398], "190"),
+        (vec![234], vec![400, 406], "380"),
+        (vec![234], vec![400, 405], "310"),
+        (vec![482], vec![393, 398, 399, 400, 405, 406], "225"),
+        (vec![482], vec![393, 395, 400, 402], "75"),
+    ]
+    .into_iter()
+    .map(|(r, f, v)| (r, f, v.to_owned()))
+    .collect();
+    let items = |p: &part::LoadedPart| -> std::collections::BTreeMap<u64, Value> {
+        api::analyse(p).unwrap()["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| Some((item["number"].as_u64()?, item.clone())))
+            .collect()
+    };
+    let ids = |item: &Value, key: &str| -> Vec<u64> {
+        item[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_u64().unwrap())
+            .collect()
+    };
     for name in [
         "characteristic-numbers-ctc04-main.step.gz",
         "characteristic-numbers-ctc04-main-equal-span.step.gz",
@@ -1152,22 +1184,65 @@ fn a_rules_change_alters_nothing_ctc04_keeps_its_depth_and_span() {
         let intent =
             rules::apply_with_defaults(&api::analyse(&old).unwrap(), &answers, true).unwrap();
         let (bytes, report) = writer::write_bytes(&old, &intent, Some(&answers)).unwrap();
-        let current = numbers(&back(bytes));
+        let written = back(bytes);
+        let current = numbers(&written);
         let depth = current.iter().find(|c| c.number == 59).unwrap();
         assert_eq!(depth.r#type, "Size_CurveLength", "{name}");
         let span = current.iter().find(|c| c.number == 67).unwrap();
-        assert_eq!(span.r#type, "Location_LinearDistance", "{name}");
         assert_eq!(span.faces, [393, 400]);
+        assert_eq!(span.r#type, "Location_LinearDistance", "{name}");
         assert!(
             !report.warnings.iter().any(|w| w.contains("retired")),
             "{name}: {:?}",
             report.warnings
         );
+        // Every number the file has keeps its item and value.
+        let (before, after) = (items(&old), items(&written));
+        for c in &prior {
+            let now = current
+                .iter()
+                .find(|n| n.number == c.number)
+                .unwrap_or_else(|| panic!("{name}: #{} lost", c.number));
+            assert_eq!(
+                (&now.kind, &now.r#type, &now.faces, &now.reference),
+                (&c.kind, &c.r#type, &c.faces, &c.reference),
+                "{name}: #{}",
+                c.number
+            );
+            assert_eq!(
+                after.get(&c.number).map(|item| &item["value"]),
+                before.get(&c.number).map(|item| &item["value"]),
+                "{name}: #{}",
+                c.number
+            );
+        }
+        // The new requirements take the numbers after the last, and are the six stations.
+        let last = prior.iter().map(|c| c.number).max().unwrap();
+        let added: Vec<u64> = current
+            .iter()
+            .map(|c| c.number)
+            .filter(|n| *n > last)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         assert_eq!(
-            current.iter().map(|c| c.number).collect::<BTreeSet<_>>(),
-            prior.iter().map(|c| c.number).collect::<BTreeSet<_>>(),
+            added,
+            (last + 1..=last + new_rows.len() as u64).collect::<Vec<_>>(),
             "{name}"
         );
+        assert_eq!(current.len(), prior.len() + new_rows.len(), "{name}");
+        let got: BTreeSet<(Vec<u64>, Vec<u64>, String)> = added
+            .iter()
+            .map(|n| {
+                let item = &after[n];
+                (
+                    ids(item, "faces"),
+                    ids(item, "faces2"),
+                    item["text"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(got, new_rows, "{name}");
     }
 }
 
