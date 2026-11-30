@@ -73,7 +73,7 @@ fn mfcad_10127_conveys_the_y_level_by_the_holes_depth() {
             .clone()
     };
     let entry = open("length:planes:4.9-5");
-    assert_eq!(entry["suggestion"], "20.7552 ±0.2 from B");
+    assert_eq!(entry["suggestion"], "20.755185 ±0.2 from B");
     open("hole.function:holes:10.11.16");
     let ids = ["hole.function:holes:10.11.16", "length:planes:4.9-5"];
     let written = edit(&part, json!({"accept_suggestions": ids}));

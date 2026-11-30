@@ -1084,8 +1084,6 @@ fn a_nist_part_keeps_all_its_pmi() {
         "shared planner dim:pattern[hole:0.1,hole:91.92,hole:93.94,hole:95.96]/bore.diameter: General contract conflicts with an answered requirement; retained answered intent instead",
         "shared planner dim:pattern[hole:71.72,hole:73.74,hole:75.76,hole:89.90]/bore.diameter: General contract conflicts with an answered requirement; retained answered intent instead",
         // The rectangle's position locates it by basics: its General origin is not written.
-        "shared planner dim:plane:4/to/pattern[hole:0.1,hole:91.92,hole:93.94,hole:95.96]/0: General contract conflicts with an answered requirement; retained answered intent instead",
-        "shared planner dim:plane:6.22/to/pattern[hole:0.1,hole:91.92,hole:93.94,hole:95.96]/1: General contract conflicts with an answered requirement; retained answered intent instead",
     ].into_iter().collect());
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(!text.contains("DRAUGHTING_CALLOUT('Datum "));

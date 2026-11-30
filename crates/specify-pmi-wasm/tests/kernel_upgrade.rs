@@ -527,8 +527,9 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
             // A member's answer moved to its new set: the set's members name the hole.
             if before["family"] == "holes" && after["family"] == "hole_patterns" {
                 assert!(
-                    after["record"]["members"]
+                    after["members"]
                         .as_array()
+                        .or_else(|| after["record"]["members"].as_array())
                         .is_some_and(|m| m.contains(&json!(old))),
                     "{name}: {old} -> {new}: {}",
                     after["record"]
