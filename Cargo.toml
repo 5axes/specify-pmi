@@ -6,7 +6,7 @@ exclude = ["forwarders"]
 
 [package]
 name = "specify-pmi"
-version = "0.4.0-rc.1"
+version = "0.4.0-rc.2"
 edition = "2024"
 license = "Apache-2.0"
 description = "Interview-driven AP242 PMI authoring for STEP parts"
@@ -41,8 +41,8 @@ clap_complete = { version = "4.6", optional = true }
 # AP242 semantic PMI (haecceity). Both use the reviewed stage23 rev 8979d52a (0.7.0-rc.4), to
 # become release tag v0.7.0-rc.4.
 # See docs/design.md, "Dependency plan".
-quiddity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", rev = "8979d52a33c29595ea4dd8f78e079c23a9aa8a5d", default-features = false, features = ["presentation"] }
-haecceity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", rev = "8979d52a33c29595ea4dd8f78e079c23a9aa8a5d", features = ["json"] }
+quiddity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.4", default-features = false, features = ["presentation"] }
+haecceity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.4", features = ["json"] }
 # The kernel's own unit reader also converts planner supplemental points into file units.
 step-io = "0.4.0"
 base64 = "0.22.1"
