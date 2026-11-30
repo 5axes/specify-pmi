@@ -161,3 +161,18 @@ test("a planned length's call-out is kept under its question, which outlasts the
   assert.equal(callOutKey(before, { kind: 'location' }), before.id);
   assert.equal(plannedQuestion({ question: 'extra.1' }), undefined);
 });
+
+test("after Save, a headed part note is found only under its heading, never in another note that mentions its value", async () => {
+  const { notesAsWritten } = await import('../src/specify/characteristics.ts');
+  const notes = [
+    { key: 'part:material', question: 'part.material', text: 'MATERIAL EN24T' },
+    { key: 'part:heat_treatment', question: 'part.heat_treatment', text: 'Harden and temper EN24T to T' },
+  ];
+  const links = { n1: { partNote: true }, n2: { partNote: true } };
+  const scene = new Map([
+    ['n1', { kind: 'note', cells: ['Harden and temper EN24T to T'] }],
+    ['n2', { kind: 'note', cells: ['MATERIAL: EN24T'] }],
+  ]);
+  const out = notesAsWritten(notes, { material: 'EN24T', heat_treatment: 'Harden and temper EN24T to T' }, links, scene);
+  assert.deepEqual(out.map((n) => n.text), ['MATERIAL: EN24T', 'Harden and temper EN24T to T']);
+});

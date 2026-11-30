@@ -187,3 +187,17 @@ export function viewpointOf(view: HostView, diagonal: number): Viewpoint & { dis
     dispose() { live = false; stop(); },
   };
 }
+
+/**
+ * Whether any of ``points`` lies outside what ``camera`` shows (a margin of ``inset`` of the
+ * half-view kept clear), so a callout laid out there cannot be seen without moving the view.
+ */
+export function outsideView(points: readonly THREE.Vector3[], camera: THREE.Camera, inset = 0.02): boolean {
+  camera.updateMatrixWorld();
+  const p = new THREE.Vector3();
+  const edge = 1 - inset;
+  return points.some((q) => {
+    p.copy(q).project(camera);
+    return Math.abs(p.x) > edge || Math.abs(p.y) > edge;
+  });
+}

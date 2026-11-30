@@ -297,7 +297,9 @@ export function oneViewFile(
       cells: [name], title: [name, support, number].filter(Boolean).join(' · '),
       faces: faces.length ? faces : row?.faces ?? [],
     };
-    if (!row && !(rowId && isOwnQuestion(rowId))) extras.set(question, label);
+    // What the general tolerance covers (a planned general diameter has no question of its own)
+    // is the general dimensions', not another tool's drawing annotation.
+    if (!row && !(rowId && isOwnQuestion(rowId)) && !link?.general) extras.set(question, label);
     labels.set(id, label);
     items[id] = shown;
     links[id] = { ...link, faces: label.faces, status: 'stated', question };
@@ -446,6 +448,9 @@ export function oneViewLabels(
         : row?.faces ?? [];
     // Decided none on a feature has no callout after Save; do not show a floating badge before Save.
     if (edit.kind === 'none' && faces.length > 0) continue;
+    // A part-wide setting is the notes block's, worded from the preview as Save writes it (or not
+    // at all: process, locating); never its raw answer.
+    if (!faces.length && edit.id.startsWith('part.')) continue;
     const rawText = val?.value ?? edit.text ?? String(edit.value ?? '');
     const changed = edit.kind === 'change' && edit.was
       ? /^(\S+) (⌀?)[\d.]+(.*)$/.exec(displayText(edit.was)) : null;
