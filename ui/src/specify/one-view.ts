@@ -417,9 +417,9 @@ export function oneViewLabels(
     if (row.other || isDimensionId(row.id) || row.id.startsWith('bom.')) continue;
     const edit = pending.get(row.id);
     if (!row.faces.length || proposals.has(row.id)) continue;
-    // Open is the review's: a question it asks and has no answer for. The table's own `open` is
-    // the file's alone, so it stays true for a row the review does not ask (a hole's position when
-    // holes are located by ± dimensions) or has answered by a default (#334).
+    // Open is the review's: a question it asks that still needs an answer. The table's own `open`
+    // is the file's alone, so it stays true for a row the review does not ask (a hole's position
+    // when holes are located by ± dimensions) or no longer needs (#334).
     if (row.state !== 'gap' || !open.has(row.id) || (edit && edit.kind !== 'refused')) continue;
     const effective = row.id in answers ? answers[row.id] : row.question?.default;
     if (isDecidedNoCallout(effective)) continue;
