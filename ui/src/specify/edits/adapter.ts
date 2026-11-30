@@ -56,7 +56,10 @@ export function statedRows(table: FeatureTable, bare: readonly PmiQuestion[], an
   const asked = new Set(questions.map((q) => q.id));
   return {
     ids: new Set(rows.filter((r) => r.state === 'stated').map((r) => r.id)),
-    values: Object.fromEntries(rows.filter((r) => asked.has(r.id)).map((r) => [r.id, r.value])),
+    // The part's notes as the engine takes them, a list (the file's own), not the table's one text
+    // joined by "; ": else the page's notes differ from the file's and are taken for an edit.
+    values: Object.fromEntries(rows.filter((r) => asked.has(r.id)).map((r) => [r.id,
+      r.id === 'part.notes' && Array.isArray(analysis?.part?.['notes']) ? analysis.part['notes'] : r.value])),
     questions,
     texts: Object.fromEntries(rows.filter((r) => asked.has(r.id)).map((r) => [r.id, statedText(r, byId.get(r.id), analysis)])),
     decided: new Set(rows.filter((r) => r.state === 'decided_none' && asked.has(r.id)).map((r) => r.id)),
