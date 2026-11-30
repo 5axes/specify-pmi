@@ -139,17 +139,14 @@ fn browser_resumes_v024_answers_on_bosses_with_corrected_end_heights() {
         assert!(snapshot["analysis"]["resume"]["unresolved"].is_null());
         // #314 and the planner's turned envelope: the chamfered shaft's plan now measures the
         // flats from the turned diameter's tangent (a curved end, which v0.2.4 dropped).
-        // v0.2.4 never asked those three rows, so they are open (the envelope's 2.6-8 is
+        // v0.2.4 never asked those two rows, so they are open (the envelope's 2.6-8 is
         // conveyed by the file's stored 3 from 10 to 8, which reaches the planner since
-        // decision 3);
+        // decision 3, and since quiddity 8979d52a's D8 fix 12 is located once, by the file's
+        // stored 4.75 from 4);
         // approved as suggested, they are written and read back as stated, and no other row
         // changes (as feature_table's a_0_2 spindle).
         let new: &[&str] = if name == "chamfer" {
-            &[
-                "length:planes:0.1-12",
-                "length:planes:0.1-4",
-                "length:planes:0.1-2.6",
-            ]
+            &["length:planes:0.1-4", "length:planes:0.1-2.6"]
         } else {
             &[]
         };

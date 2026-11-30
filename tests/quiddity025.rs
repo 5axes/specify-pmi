@@ -137,14 +137,11 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         // dropped). v0.2.4 never asked those rows, so they are open (the browser twin,
         // kernel_upgrade.rs, approves them and reads them back stated). Every other row the
         // file answered stays bound (decision 3: the stored location on the channel plane
-        // reaches the planner). The round boss opens nothing.
+        // reaches the planner; since quiddity 8979d52a's D8 fix, 12 is located once, by the
+        // file's stored 4.75 from 4, so no 0.1-12). The round boss opens nothing.
         let review = api::review(&a, answers).unwrap();
         let new = if name == "chamfer" {
-            json!([
-                "length:planes:0.1-12",
-                "length:planes:0.1-4",
-                "length:planes:0.1-2.6"
-            ])
+            json!(["length:planes:0.1-4", "length:planes:0.1-2.6"])
         } else {
             json!([])
         };
