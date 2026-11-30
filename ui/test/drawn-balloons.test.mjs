@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { requireEngine } from './engine-path.mjs';
 import { drawnBalloons, oneViewFile, oneViewLabels, readSceneSemanticLabels, reviewDrawnFromScene, scenePendingState } from '../src/specify/one-view.ts';
 import { normalizeDraftingPmi } from '../src/specify/drafting-layout.ts';
+import { assertNear } from './near.mjs';
 
 const { modulePath, wasmPath } = requireEngine();
 const wasm = await import(pathToFileURL(modulePath).href);
@@ -104,12 +105,12 @@ for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]
       assert.ok(read.ok, read.reason);
       return normalizeDraftingPmi(read.value, scene, analysis, mesh, readSceneSemanticLabels(scene));
     };
-    const round = (v) => JSON.parse(JSON.stringify(v, (_, x) => (typeof x === 'number' ? Math.round(x * 1e6) / 1e6 : x)));
     // What a callout is drawn as: its strokes, fills, text and balloon slot, whatever it is named.
     const drawing = (pmi) => new Map(Object.entries(pmi.presentation.items).flatMap(([item, gs]) => {
       const number = pmi.links[item]?.number;
-      return number ? [[number, round(gs.map(({ polylines, polylineRoles, triangles, text, textPlacements, balloonSlot }) => (
-        { polylines, polylineRoles, triangles, text, textPlacements, balloonSlot })))]] : [];
+      // As JSON (absent fields dropped, as the layout serialises them).
+      return number ? [[number, JSON.parse(JSON.stringify(gs.map(({ polylines, polylineRoles, triangles, text, textPlacements, balloonSlot }) => (
+        { polylines, polylineRoles, triangles, text, textPlacements, balloonSlot }))))]] : [];
     }));
     const { suggested, fill } = flow(kept);
     try {
@@ -127,7 +128,8 @@ for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]
         const [was, now] = [drawing(before), drawing(after)];
         assert.deepEqual([...now.keys()].sort((a, b) => a - b), [...was.keys()].sort((a, b) => a - b), 'the same numbered callouts');
         assert.deepEqual([...was.keys()].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i + 1));
-        for (const [number, geometry] of was) assert.deepEqual(now.get(number), geometry, `callout ${number} is drawn the same`);
+        // The same to a micrometre: the layout's coordinates are computed (#320).
+        for (const [number, geometry] of was) assertNear(now.get(number), geometry, `callout ${number} is drawn the same`, { absolute: 1e-6, relative: 0 });
         // Specify wrote them, and the file says so.
         for (const item of Object.keys(after.presentation.items)) {
           if (after.links[item]?.number) assert.equal(after.links[item].written, true, `${item} is marked as written by Specify`);
