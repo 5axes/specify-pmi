@@ -435,6 +435,9 @@ test('what the save reports as not written is carried in the props as `notWritte
   host.setPending(host.pendingEdits().with({ kind: 'fill', id: 'part.material', name: 'Material', value: 'Brass', text: 'Brass' }));
   assert.equal((await host.save()).written, true);
   assert.deepEqual(host.reviewProps().notWritten, [{ part: 0, message: line, question: 'part.material' }]);
+  // Another file shows none of this file's lines: the report is the saved file's.
+  await host.setFile(file('pin.step', readFileSync(new URL('../../tests/fixtures/parts/pin.step', import.meta.url))));
+  assert.deepEqual(host.reviewProps()?.notWritten ?? [], [], 'another file shows no lines from the last one');
 });
 
 // The editor's sequence: write with the part's choices, reopen the bytes, and compose a partial answer set with defaults accepted.

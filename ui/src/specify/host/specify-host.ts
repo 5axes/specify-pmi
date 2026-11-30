@@ -192,6 +192,9 @@ export class SpecifyHost {
     if (!lineage && !this.options.keepHeld) {
       this.held = new Map(); this.callOutKeys.clear(); this.displaced.clear(); this.memo = null;
     }
+    // The last save's report is its file's: another file shows none of its not-written or waiting
+    // lines (review of #345). The saved file itself is the same lineage and keeps it.
+    if (!lineage && this.state.lastReport) this.state = { ...this.state, lastReport: null };
     this.takeInitialHeld();
     const read = this.state.read;
     // The same bytes again (the saved file the host now stores): the table read is still its own.
