@@ -242,10 +242,23 @@ pub(super) fn lower(
             .filter(|(id, _)| used.contains(*id))
             .map(|(id, members)| (id.clone(), members.clone()))
             .collect();
+        // The written location runs from the faces the row names (the datum's own, decision 2),
+        // so the file read again states the same row: a reader names it by the written faces.
+        let from = match &required.kind {
+            Kind::Location { from, .. } => Some(from),
+            _ => None,
+        };
         let used_supports = supports
             .iter()
             .filter(|s| used.contains(&s.feature))
-            .cloned()
+            .map(|s| match from {
+                Some(from) if from.feature == s.feature && from.plane && s.plane => {
+                    let mut s = s.clone();
+                    s.faces = from.faces.clone();
+                    s
+                }
+                _ => s.clone(),
+            })
             .collect();
         row.insert(
             "planner".into(),

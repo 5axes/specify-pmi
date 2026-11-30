@@ -268,10 +268,10 @@ fn ctc04_writes_the_position_and_shared_locations_for_unpositioned_holes() {
                 item["type"] == "Location_LinearDistance"
                     && item["value"] == value
                     && item["origin"] == "general_tolerance"
-                    && item["faces"] == json!([316, 330, 372])
+                    && item["faces"] == json!([330])
                     && item["faces2"] == faces
             }),
-            "CTC-04: missing {value} from faces 316,330,372 to {faces}"
+            "CTC-04: missing {value} from datum E's face 330 to {faces}"
         );
     }
     std::fs::remove_dir_all(scratch).unwrap();
@@ -1463,4 +1463,149 @@ fn the_origin_hole_is_not_asked_its_origin_directions() {
         (&json!("gap"), &json!(["x"])),
         "{r}"
     );
+}
+
+/// The open rows a Save with every default takes: what `cli_write` accepts.
+fn accepted(analysis: &Value, answers: &Map<String, Value>) -> BTreeSet<String> {
+    analysis["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| {
+            answers.contains_key(r["id"].as_str().unwrap())
+                || (r["state"] == "gap"
+                    && !r["suggestion"].is_null()
+                    && (r["open"] == true
+                        || specify_pmi::feature_table::is_none_value(&r["suggestion"])))
+        })
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Whether the holes a `location:holes:` row locates have a stated position row, which holds
+/// the written location (a pattern's counterbore entries, CTC-04's 94.113.136.137).
+fn positioned(rows: &[&Value], id: &str) -> bool {
+    let Some(sides) = id.strip_prefix("location:holes:") else {
+        return false;
+    };
+    let to: BTreeSet<u64> = sides
+        .split('-')
+        .nth(1)
+        .unwrap()
+        .split('.')
+        .map(|n| n.parse().unwrap())
+        .collect();
+    let on = |faces: &Value| {
+        to.iter()
+            .all(|f| faces.as_array().unwrap().contains(&json!(f)))
+    };
+    rows.iter().any(|r| {
+        r["id"].as_str().unwrap().starts_with("hole.position:")
+            && r["state"] == "stated"
+            && (on(&r["faces"])
+                || r["requirements"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|q| q["type"] == "Location_LinearDistance" && on(&q["faces"])))
+    })
+}
+
+/// A location from a datum's plane is named by the datum's own face (decision 2) and written
+/// from it, so the row keeps its id across Save and its saved answer binds to it on reopen.
+#[test]
+fn ctc04_a_length_from_datum_e_keeps_its_id_across_save() {
+    let part = fixture("nist/nist_ctc_04_asme1_ap242.stp.gz");
+    let analysis = api::analyse(&part).unwrap();
+    let id = "length:planes:330-395";
+    let before = row(&analysis["table"], id);
+    assert_eq!(before["open"], true, "{before}");
+    let answer = before["suggestion"].clone();
+    assert_eq!(answer, "25 ±0.2 from E");
+    let scratch = scratch("ctc04-datum-e");
+    let output = scratch.join("ctc04.step");
+    cli_write(
+        &part,
+        &analysis,
+        &map(json!({"part.material":"6061-T6", id: answer})),
+        &output,
+        true,
+    );
+    let reopened = load(&output, None).unwrap();
+    let after = api::analyse(&reopened).unwrap();
+    let r = row(&after["table"], id);
+    assert_eq!(r["state"], "stated", "{r}");
+    assert_eq!(r["value"], "25", "{r}");
+    let written = |analysis: &Value| {
+        analysis["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| {
+                item["type"] == "Location_LinearDistance"
+                    && item["value"] == 25.0
+                    && item["faces"] == json!([330])
+                    && item["faces2"] == json!([395])
+            })
+            .count()
+    };
+    assert_eq!(
+        written(&after),
+        1,
+        "the 25 is written from datum E's face 330"
+    );
+    // The same answer, given again by its id to the saved file, binds to the stated row.
+    let again = scratch.join("again.step");
+    cli_write(&reopened, &after, &map(json!({id: answer})), &again, false);
+    let twice = api::analyse(&load(&again, None).unwrap()).unwrap();
+    let r = row(&twice["table"], id);
+    assert_eq!(r["state"], "stated", "{r}");
+    assert_eq!(
+        written(&twice),
+        1,
+        "the answer bound to the stated row, not a second 25"
+    );
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// Every row a Save accepts has the same id when the saved file is read again (the ids
+/// contract: a saved answer is keyed by it), unless the row's requirement is now stated by
+/// another row of the table.
+#[test]
+fn accepted_rows_keep_their_ids_across_save() {
+    let mut lost = Vec::new();
+    for name in [
+        "parts/plate.step",
+        "parts/GRM-02_shaft.step",
+        "nist/nist_ctc_04_asme1_ap242.stp.gz",
+        // Not CTC-02: its file's datums A, B and C read with no faces, so its rows plan from
+        // D and the bore 40.60.497.498.502.524 until the Save writes A on 74 and B on 362,
+        // and the reopened plan locates the holes from those (a separate issue).
+        "nist/nist_ctc_01_asme1_ap242.stp.gz",
+        "nist/nist_ctc_03_asme1_ap242.stp.gz",
+        "nist/nist_ctc_05_asme1_ap242.stp.gz",
+        "parts/general_locations_plate.step",
+    ] {
+        let part = fixture(name);
+        let analysis = api::analyse(&part).unwrap();
+        let answers = map(json!({"part.material":"6061-T6"}));
+        let ids = accepted(&analysis, &answers);
+        let scratch = scratch(&format!("ids-{}", name.replace('/', "-")));
+        let output = scratch.join("saved.step");
+        cli_write(&part, &analysis, &answers, &output, true);
+        let after = api::analyse(&load(&output, None).unwrap()).unwrap();
+        let rows: Vec<_> = after["table"]["rows"].as_array().unwrap().iter().collect();
+        for id in &ids {
+            match rows.iter().find(|r| r["id"] == id.as_str()) {
+                Some(r) if r["state"] != "gap" => {}
+                Some(r) => lost.push(format!("{name}: {id} is still a gap: {r}")),
+                // A shared location of unpositioned holes is the holes' position row once the
+                // Save has positioned them.
+                None if positioned(&rows, id) => {}
+                None => lost.push(format!("{name}: {id} has no row after Save")),
+            }
+        }
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
