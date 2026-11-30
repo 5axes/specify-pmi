@@ -128,9 +128,11 @@ pub(super) fn lower(
             }
         };
         // Keep Specify's recognised feature spelling for origin/source and question consumers.
+        // Faces as a set: a pattern's rows list them in member order (the spool's 76, 75, ...).
+        let face_set: BTreeSet<usize> = faces.iter().copied().collect();
         let named = old
             .iter()
-            .find(|r| ids(r, "faces") == faces)
+            .find(|r| ids(r, "faces").into_iter().collect::<BTreeSet<_>>() == face_set)
             .and_then(|r| r.get("feature"))
             .cloned()
             .unwrap_or_else(|| {
