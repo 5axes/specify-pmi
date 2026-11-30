@@ -536,3 +536,25 @@ fn a_thread_depth_is_checked_against_the_depth_from_the_opening_face() {
     assert_eq!(thread["full_thread"], 7.);
     assert_eq!(thread["drill_depth"], 10.);
 }
+
+/// A tapped blind hole under a counterbore is drilled from the counterbore floor, not from the
+/// face (quiddity's `Hole::drill`: the bore's length plus any mouth chamfer, without the recess).
+/// CTC-04's ⌀12 drill-point holes under ⌀20 × 20 counterbores are 40 deep from the face and 20
+/// from the floor: a thread depth typed for them is checked against 20.
+#[test]
+fn a_counterbored_holes_thread_depth_is_checked_against_its_drilling_depth() {
+    let Some(corpus) = common::corpus_dir() else {
+        return;
+    };
+    let loaded =
+        specify_pmi::part::load(&corpus.join("nist/nist_ctc_04_asme1_rd.stp"), None).unwrap();
+    let a = api::analyse(&loaded).unwrap();
+    let q = rules::questions(&a, &Map::new())
+        .unwrap()
+        .into_iter()
+        .find(|q| {
+            q.id.starts_with("hole.function:") && q.diameter == Some(12.) && q.depth.is_some()
+        })
+        .expect("CTC-04's counterbored ⌀12 holes");
+    assert_eq!(q.depth, Some(20.));
+}

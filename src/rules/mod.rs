@@ -1855,6 +1855,14 @@ fn raw_intent(
                 .insert("general_tolerance".into(), Value::from(tolerance));
         }
         let mut input: quiddity::dimensioning::Input = input;
+        // The holes the file's thread callouts own are threaded too (the intent's own thread
+        // rows are marked by `apply`).
+        if let Some(Value::Array(existing)) = ctx.analysis.get("existing") {
+            crate::dimensioning::mark_threaded(
+                &mut input,
+                crate::dimensioning::internal_threads(existing.iter().filter_map(Value::as_object)),
+            );
+        }
         // Draft follows the process the questions follow (answer, file, else machined): the
         // plan applies the limit, so an answered process changes the review at once.
         input.policy.draft_angle_max_deg = crate::process::draft_angle_max_deg(process);

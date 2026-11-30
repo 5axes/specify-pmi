@@ -604,12 +604,13 @@ impl<'a> Ctx<'a> {
             .and_then(|r| r["value"].as_str())
     }
 
-    /// A blind hole's depth as a drawing states it: from the surface the hole opens on,
-    /// outside any mouth chamfer or countersink (quiddity's planned `Hole::depth`, the depth
-    /// the writer writes). A thread or step depth answer is checked against it (#316). The
-    /// record's own depth (below a mouth chamfer) only where the plan has no such hole.
-    /// A hole whose record has no depth (its bottom is not known) has none: the plan's depth
-    /// for it is only the measured extent, never a blind depth to check a thread against.
+    /// A blind hole's drilling depth as a tapped hole states it: quiddity's planned bore depth
+    /// for a threaded hole (`Hole::bore_depth(true)`: from the surface the hole opens on, the
+    /// bore's length plus any mouth chamfer, without a recess or countersink), the depth the
+    /// planner and the thread callout state. A thread depth answer is checked against it
+    /// (#316). The record's own depth (below a mouth chamfer) only where the plan has no such
+    /// hole. A hole whose record has no depth (its bottom is not known) has none: the plan's
+    /// depth for it is only the measured extent, never a blind depth to check a thread against.
     pub fn hole_depth(&self, hole: &Feature<'_>) -> Result<Option<f64>> {
         let Some(recorded) = hole.optional_number("depth")? else {
             return Ok(None);
@@ -628,8 +629,8 @@ impl<'a> Ctx<'a> {
                         .any(|f| f.as_i64().is_some_and(|f| faces.contains(&f)))
                 })
             })
-            .and_then(|h| h.get("depth"))
-            .and_then(Value::as_f64);
+            .and_then(|h| serde_json::from_value::<quiddity::dimensioning::Hole>(h.clone()).ok())
+            .and_then(|h| h.bore_depth(true).map(|d| d.0));
         Ok(Some(planned.unwrap_or(recorded)))
     }
 

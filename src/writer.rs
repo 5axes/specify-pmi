@@ -2628,16 +2628,17 @@ fn resolve_depth_kind(
             })
             .ok_or_else(|| WriteError::Invalid(format!("depth hole {id} is absent")))?;
         let published = if role == "bore.depth" {
-            &hole.ends
+            // A threaded hole's bore depth is its drilling depth (quiddity's `Hole::drill`).
+            input.bore_depth(hole).map_or(&hole.ends[..], |d| d.2)
         } else {
             &hole
                 .details
                 .iter()
                 .find(|s| &s.role == role)
                 .ok_or_else(|| WriteError::Invalid(format!("depth {id}/{role} is absent")))?
-                .ends
+                .ends[..]
         };
-        let [from, to] = published.as_slice() else {
+        let [from, to] = published else {
             return invalid(format!("depth {id}/{role} has no published ends"));
         };
         // A plan that disagrees with the geometry (an older plan's figure) is not written
@@ -3198,6 +3199,12 @@ fn part_pmi_observed(
         }
         match crate::dimensioning::input(&loaded.part) {
             Ok(mut input) => {
+                // The holes the file's thread callouts own are threaded (`apply` marks the
+                // intent's own).
+                crate::dimensioning::mark_threaded(
+                    &mut input,
+                    crate::dimensioning::file_threads(before),
+                );
                 // Draft follows the process: the answer, else the file's, else machined.
                 input.policy.draft_angle_max_deg = crate::process::draft_angle_max_deg(
                     current_process.unwrap_or(crate::process::MACHINED),
@@ -3308,6 +3315,18 @@ fn part_pmi_observed(
     let mut p = PartPmi::default();
     let origins = crate::pmi_origin::Planner::new(loaded).map_err(WriteError::Failed)?;
     let mut depth_input = None;
+    // The planner's input with the holes the intent's or the file's threads own marked
+    // threaded, as the plan was made: a threaded blind hole's bore depth is its drilling depth.
+    let threaded_input = || {
+        crate::dimensioning::input(&loaded.part).map(|mut input| {
+            crate::dimensioning::mark_threaded(
+                &mut input,
+                crate::dimensioning::internal_threads(&intent.requirements)
+                    .chain(crate::dimensioning::file_threads(before)),
+            );
+            input
+        })
+    };
     let mut features = Vec::new();
     let mut f = Features(&mut features);
 
@@ -3411,8 +3430,7 @@ fn part_pmi_observed(
         {
             continue;
         }
-        let Ok(input) = depth_input.get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
-        else {
+        let Ok(input) = depth_input.get_or_insert_with(threaded_input) else {
             continue;
         };
         hole_carriers(&mut plan, &loaded.part, || Ok(&*input));
@@ -3614,14 +3632,12 @@ fn part_pmi_observed(
             }
             hole_carriers(&mut planned, &loaded.part, || {
                 depth_input
-                    .get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
+                    .get_or_insert_with(threaded_input)
                     .as_ref()
                     .map_err(|_| ())
             });
             let dimension_kind = if crate::dimensioning::is_straight_depth(&planned.required.kind) {
-                let result = match depth_input
-                    .get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
-                {
+                let result = match depth_input.get_or_insert_with(threaded_input) {
                     Ok(input) => planned_depth_kind(
                         &planned,
                         input,

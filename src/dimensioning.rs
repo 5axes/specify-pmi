@@ -74,6 +74,42 @@ pub(crate) fn input(part: &haecceity::Part) -> Result<Input, String> {
     Input::from_recognition(part, vec![], Policy::default())
 }
 
+/// Tell the planner which holes are threaded (`Input::threaded`): each hole whose faces an
+/// internal thread's faces overlap (a thread requirement's, or a thread callout the file
+/// states). quiddity then states a threaded blind hole's bore depth as its drilling depth
+/// (`Hole::drill`).
+pub(crate) fn mark_threaded(input: &mut Input, threads: impl IntoIterator<Item = Vec<usize>>) {
+    for faces in threads {
+        for h in &input.holes {
+            if overlaps(&faces, &h.support.faces) && !input.threaded.contains(&h.support.feature) {
+                input.threaded.push(h.support.feature.clone());
+            }
+        }
+    }
+}
+
+/// The faces of each internal thread among `rows`: thread requirements (`kind` thread, not
+/// external) and the file's internal thread callouts as stated rows (`existing`).
+pub(crate) fn internal_threads<'r>(
+    rows: impl IntoIterator<Item = &'r Map<String, Value>>,
+) -> impl Iterator<Item = Vec<usize>> {
+    rows.into_iter()
+        .filter(|r| {
+            let text = |k| r.get(k).and_then(Value::as_str);
+            (text("kind") == Some("thread") && text("side") != Some("external"))
+                || (text("kind") == Some("note") && text("type") == Some("internal thread"))
+        })
+        .map(|r| ids(r, "faces"))
+}
+
+/// The faces of each internal thread the file's PMI states.
+pub(crate) fn file_threads(p: &haecceity::pmi::PartPmi) -> impl Iterator<Item = Vec<usize>> {
+    p.threads
+        .iter()
+        .filter(|t| t.side == haecceity::pmi::ThreadSide::Internal)
+        .map(|t| crate::existing::faces_of(p, &[t.feature]))
+}
+
 /// quiddity's reason for no planner frame when a face's area cannot be computed (the solid's
 /// volume needs every face).
 const UNMEASURED_FRAME: &str = "dimensioning frame: unmeasured-face";
@@ -259,6 +295,7 @@ pub(crate) fn apply(
     intent: &mut Intent,
     feature_table: bool,
 ) -> Result<(), String> {
+    mark_threaded(&mut input, internal_threads(&intent.requirements));
     input.datums = intent
         .datums
         .iter()
@@ -411,4 +448,58 @@ pub(crate) fn metadata(planned: &Planned) -> Result<String, serde_json::Error> {
     let mut value = serde_json::to_value(planned)?;
     canonical(&mut value);
     serde_json::to_string(&value)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// A thread row on CTC-04's counterbored ⌀12 holes marks each of them threaded, so the plan
+    /// states their drilling depth from the counterbore floor (20), not the depth from the face
+    /// (40); a turned (external) thread marks nothing.
+    #[test]
+    fn a_thread_on_counterbored_holes_marks_them_threaded() {
+        let Some(corpus) = ["QUIDDITY_CORPUS", "SPECIFY_CORPUS"]
+            .iter()
+            .find_map(std::env::var_os)
+            .map(std::path::PathBuf::from)
+        else {
+            return;
+        };
+        let loaded =
+            crate::part::load(&corpus.join("nist/nist_ctc_04_asme1_rd.stp"), None).unwrap();
+        let mut input = super::input(&loaded.part).unwrap();
+        let drilled: Vec<_> = input
+            .holes
+            .iter()
+            .filter(|h| h.drill.is_some())
+            .map(|h| (h.support.feature.clone(), h.support.faces.clone()))
+            .collect();
+        assert_eq!(drilled.len(), 4);
+        let faces: Vec<usize> = drilled.iter().flat_map(|d| d.1.clone()).collect();
+        let row = |side: &str| {
+            json!({"kind": "thread", "side": side, "faces": faces})
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        let external = [row("external")];
+        super::mark_threaded(&mut input, super::internal_threads(&external));
+        assert!(input.threaded.is_empty());
+        let internal = [row("internal")];
+        super::mark_threaded(&mut input, super::internal_threads(&internal));
+        for (id, _) in &drilled {
+            assert!(input.threaded.contains(id), "{id}");
+            let h = input
+                .holes
+                .iter()
+                .find(|h| &h.support.feature == id)
+                .unwrap();
+            assert_eq!(
+                (h.depth, input.bore_depth(h).map(|d| d.0)),
+                (Some(40.), Some(20.))
+            );
+        }
+        assert_eq!(input.threaded.len(), 4);
+    }
 }
