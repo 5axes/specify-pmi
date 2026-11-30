@@ -1554,6 +1554,20 @@ fn ctc04_a_length_from_datum_e_keeps_its_id_across_save() {
         1,
         "the 25 is written from datum E's face 330"
     );
+    // The four lengths from E to the step shoulders' stations are their rows too, not file PMI.
+    for (id, value) in [
+        ("length:planes:330-394.400", "90"),
+        ("length:planes:330-394.399", "20"),
+        ("length:planes:330-401.407", "170"),
+        ("length:planes:330-401.406", "100"),
+    ] {
+        let r = row(&after["table"], id);
+        assert_eq!(
+            (&r["state"], &r["value"]),
+            (&json!("stated"), &json!(value)),
+            "{r}"
+        );
+    }
     // The same answer, given again by its id to the saved file, binds to the stated row.
     let again = scratch.join("again.step");
     cli_write(&reopened, &after, &map(json!({id: answer})), &again, false);
