@@ -30,8 +30,12 @@ const ORIGIN: &str = "the axis origin is quiddity's (a datum plane on the axis, 
     located from the other end";
 const CURVED_END: &str = "quiddity's origin on this axis is the curved end (an end: \
     support, written at its tangent since #314); general.rs measured from a plane level";
-const DRAFT: &str = "a plane within Policy.draft_angle_max_deg (5 deg) of a principal direction is \
-    a draft face: quiddity defers it as an inclined plane, where general.rs located it by centroid";
+const DRAFT: &str = "draft by process (Paul 29 Nov): the census part is machined, so quiddity \
+    locates this draft face along its normal from its inclined line's origin (rc.4: the end plane \
+    with the smaller face ids), where general.rs located it by centroid from the other end";
+const REROOT: &str = "rigid-motion-invariant inclined origin (quiddity rc.4): the inclined line's \
+    root is the end plane with the smaller face ids, so the same planes are located from the \
+    other end";
 const INCLINED_ORIGIN: &str = "located along the inclined line's normal from quiddity's line \
     origin (a datum plane on the line, else its lowest station)";
 const COINCIDENT: &str = "the plane is on a hole location's station: quiddity states the span once \
@@ -125,12 +129,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
     (
         "corpus:nist/nist_ctc_02_asme1_rc.stp",
         "lost",
-        "location [157] from [232] = 40.0000 [general  0.3 -0.3]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
         "location [165, 167] from [146] = 230.0000 [general  0.5 -0.5]",
         COINCIDENT,
     ),
@@ -161,12 +159,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
     (
         "corpus:nist/nist_ctc_02_asme1_rc.stp",
         "lost",
-        "location [216] from [202] = 206.5262 [general  0.5 -0.5]",
-        INCLINED_ORIGIN,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
         "location [220] from [312] = 321.8116 [general  0.5 -0.5]",
         INCLINED_ORIGIN,
     ),
@@ -180,12 +172,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         "corpus:nist/nist_ctc_02_asme1_rc.stp",
         "lost",
         "location [304] from [552] = 40.0000 [general  0.3 -0.3]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [306] from [232] = 74.9543 [general  0.3 -0.3]",
         DRAFT,
     ),
     (
@@ -227,12 +213,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
     (
         "corpus:nist/nist_ctc_02_asme1_rc.stp",
         "lost",
-        "location [421] from [415] = 304.5820 [general  0.5 -0.5]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
         "location [424] from [434] = 224.6916 [general  0.5 -0.5]",
         DRAFT,
     ),
@@ -245,24 +225,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
     (
         "corpus:nist/nist_ctc_02_asme1_rc.stp",
         "lost",
-        "location [432] from [407] = 304.5820 [general  0.5 -0.5]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [569] from [232] = 114.9543 [general  0.3 -0.3]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [626, 644, 650] from [620, 640, 653] = 15.0000 [general  0.2 -0.2]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
         "location [627] from [146] = 415.0000 [general  0.8 -0.8]",
         COINCIDENT,
     ),
@@ -270,30 +232,6 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         "corpus:nist/nist_ctc_02_asme1_rc.stp",
         "lost",
         "location [632, 633] from [137] = 2.0000 [general  0.1 -0.1]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [636] from [620, 640, 653] = 11.8968 [general  0.2 -0.2]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [638] from [620, 640, 653] = 9.0804 [general  0.2 -0.2]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [642, 646] from [620, 640, 653] = 3.1610 [general  0.1 -0.1]",
-        DRAFT,
-    ),
-    (
-        "corpus:nist/nist_ctc_02_asme1_rc.stp",
-        "lost",
-        "location [648] from [620, 640, 653] = 5.9771 [general  0.1 -0.1]",
         DRAFT,
     ),
     (
@@ -409,6 +347,204 @@ const DIFFERENCES: &[(&str, &str, &str, &str)] = &[
         "lost",
         "location [6, 185] from [12, 13] = 88.9000 [general  0.3 -0.3]",
         CURVED_END,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [179] from [556] = 40.0000 [general  0.3 -0.3]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [187] from [364] = 527.8962 [general  0.8 -0.8]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [202] from [310] = 527.8962 [general  0.8 -0.8]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [216] from [310] = 321.3700 [general  0.5 -0.5]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [357] from [364] = 206.5262 [general  0.5 -0.5]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "lost",
+        "location [439] from [461] = 8.0000 [general  0.2 -0.2]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [137] from [121] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [154] from [141] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [181] from [141] = 74.9543 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [222] from [211, 218] = 34.9520 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [310] from [202] = 527.8962 [general  0.8 -0.8]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [318] from [211, 218] = 74.8972 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [323] from [205] = 6.5367 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [351] from [355, 362] = 34.9520 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [357] from [187] = 321.3700 [general  0.5 -0.5]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [364] from [187] = 527.8962 [general  0.8 -0.8]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [390] from [367] = 6.5367 [general  0.2 -0.2]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [396] from [355, 362] = 74.8972 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [405] from [211, 218] = 408.4763 [general  0.8 -0.8]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [424] from [355, 362] = 183.7847 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [430] from [211, 218] = 183.7847 [general  0.5 -0.5]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [434] from [355, 362] = 408.4763 [general  0.8 -0.8]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [461] from [439] = 8.0000 [general  0.2 -0.2]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [552] from [304] = 40.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [554] from [141] = 114.9543 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [556] from [179] = 40.0000 [general  0.3 -0.3]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_02_asme1_rc.stp",
+        "added",
+        "location [632, 633] from [121] = 38.0000 [general  0.3 -0.3]",
+        DRAFT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [245] from [358] = 70.9670 [general  0.3 -0.3]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "lost",
+        "location [271] from [358] = 15.9670 [general  0.2 -0.2]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [271] from [245] = 55.0000 [general  0.3 -0.3]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_04_asme1_rd.stp",
+        "added",
+        "location [358] from [245] = 70.9670 [general  0.3 -0.3]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "lost",
+        "location [97, 125] from [111] = 50.8000 [general  0.3 -0.3]",
+        REROOT,
+    ),
+    (
+        "corpus:nist/nist_ctc_05_asme1_rd.stp",
+        "added",
+        "location [111] from [97, 125] = 50.8000 [general  0.3 -0.3]",
+        REROOT,
     ),
 ];
 

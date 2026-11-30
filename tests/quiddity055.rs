@@ -71,12 +71,14 @@ fn mfcad_10127_keeps_the_length_on_published_shallow_levels() {
 }
 
 #[test]
-fn ftc07_keeps_stated_location_between_retired_levels_as_other_pmi() {
+fn ftc07_stated_location_between_retired_levels_is_the_planned_row_when_machined() {
     let Some(part) = corpus_part("nist/nist_ftc_07_asme1_rd.stp") else {
         return;
     };
-    // Quiddity 0.5.4 included 84 and 173 in its planner ladder. 0.5.5 drops them
-    // from its ladder. An independently stated location still belongs to the file.
+    // Quiddity 0.5.4 included 84 and 173 in its planner ladder. 0.5.5 drops them from its
+    // ladder: they are 1 degree draft faces. Draft by process (Paul 29 Nov): FTC-07 is machined
+    // (no process answered), so the plan locates 173 from 84 along their normal, and the
+    // independently stated location is that row, stated, no longer Other PMI.
     let mut intent = rules::Intent::new(serde_json::to_value(&part.binding).unwrap());
     intent.requirements.push(
         json!({
@@ -108,40 +110,28 @@ fn ftc07_keeps_stated_location_between_retired_levels_as_other_pmi() {
                 .all(|face| !r["faces"].as_array().unwrap().contains(&json!(face)))
     }));
     assert!(
-        analysis["table"]["file_pmi"]
+        !analysis["table"]["file_pmi"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["type"] == "Location_LinearDistance" && r["faces"] == json!([84, 173])),
-        "FTC-07: location between the retired levels must appear under Other PMI"
+            .any(|r| r["faces"] == json!([84, 173])),
+        "FTC-07: the stated location is the plan's row, not Other PMI"
     );
-    assert!(
-        !rows(&analysis)
+    let stated = |analysis: &Value| {
+        rows(analysis)
             .iter()
-            .any(|r| r["id"] == "length:planes:84-173")
-    );
+            .find(|r| r["id"] == "length:planes:84-173")
+            .expect("FTC-07: the planned row 173 from 84")
+            .clone()
+    };
+    let row = stated(&analysis);
+    assert_eq!(row["state"], "stated");
+    assert_eq!(row["value"], "9.517274 ±0.1");
 
+    // An unrelated edit keeps the file's location as it is.
     let output = edit(&annotated, json!({"fill": {"part.coating": "anodised"}}));
-    let read = |bytes: &[u8]| haecceity::p21::Document::parse(bytes.to_vec()).unwrap();
-    let original = read(&annotated.bytes);
-    let saved = read(&output.bytes);
-    let item = analysis["table"]["file_pmi"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["type"] == "Location_LinearDistance")
-        .unwrap();
-    let entity = item["id"]
-        .as_str()
-        .unwrap()
-        .strip_prefix("file_pmi:#")
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(
-        saved.bytes()[saved.span(entity).unwrap()],
-        original.bytes()[original.span(entity).unwrap()]
-    );
+    let saved = api::analyse(&part::load_bytes("ftc07.step", output.bytes).unwrap()).unwrap();
+    assert_eq!(stated(&saved), row);
 }
 
 #[test]
@@ -321,9 +311,10 @@ fn ftc07_tilted_length_is_stated_changeable_and_removable() {
     let stated = row(&before);
     assert_eq!(stated["state"], "stated");
     assert_eq!(stated["value"], "258.205 ±0.5");
+    // Draft by process (Paul 29 Nov): machined, so 173 from 84 is the plan's own row too, and
+    // nothing is left under Other PMI.
     let other = &before["table"]["file_pmi"];
-    assert_eq!(other.as_array().unwrap().len(), 1);
-    assert_eq!(other[0]["faces"], json!([84, 173]));
+    assert_eq!(other.as_array().unwrap().len(), 0);
 
     let changed = edit(
         &annotated,
@@ -366,10 +357,13 @@ fn ftc07_has_measured_step_rows_on_all_three_axes() {
             "16.51 ±0.2 from A",
         ),
         (
+            // Rigid-motion-invariant inclined origin (quiddity rc.4): the 1 degree line's
+            // root is plane 84 (smaller face ids), so 166.170 is located from it, not 138.121
+            // from 254.257 (174.397 - 36.2767).
             "z",
             "step_levels:166.170",
-            "length:planes:166.170-254.257",
-            "138.121 ±0.5 from faces 254, 257",
+            "length:planes:84-166.170",
+            "36.2767 ±0.3 from face 84",
         ),
     ] {
         assert!(
