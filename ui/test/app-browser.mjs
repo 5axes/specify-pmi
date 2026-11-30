@@ -1023,13 +1023,16 @@ try {
   }
   // "Other PMI in the file" (requirements on no recognised feature): remove only, a bin per item. The
   // removed item's number is retired; every other requirement keeps its number and text.
+  // The plate's numbered ⏥ 0.2 is on face 4, a face of no recognised feature (and no datum). (The
+  // spindle's 5 mm length, used before, is a planned row now: stated, not other PMI.)
   if (inHalf(2)) {
-    const spindle = join(dir, 'other-pmi.step');
-    writeFileSync(spindle, gunzipSync(readFileSync('test/fixtures/spindle_pmi_after.step.gz')));
-    const before = analyse(spindle);
-    const item = before.table.file_pmi.find(r => r.number)?.number;
-    assert.ok(item, 'the spindle has numbered PMI on no recognised feature');
-    const server = await open(spindle);
+    const plate = join(dir, 'other-pmi.step');
+    writeFileSync(plate, gunzipSync(readFileSync('../tests/fixtures/characteristic-numbers-main.step.gz')));
+    const before = analyse(plate);
+    const featureFaces = new Set(before.features.flatMap(f => f.faces));
+    const item = before.table.file_pmi.find(r => r.number && r.faces.length && r.faces.every(f => !featureFaces.has(f)))?.number;
+    assert.ok(item, 'the plate has numbered PMI on no recognised feature');
+    const server = await open(plate);
     const { context, page, requests } = await load(server);
     await openOther(page);
     const other = otherItem(page, item);
