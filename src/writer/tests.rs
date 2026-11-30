@@ -56,7 +56,8 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
                 .then(|| faces(feature))
         })
         .collect();
-    assert_eq!(lands, [vec![8], vec![4], vec![0]]);
+    // In the plan's order (quiddity's).
+    assert_eq!(lands, [vec![0], vec![4], vec![8]]);
     let a = p
         .datums
         .iter()

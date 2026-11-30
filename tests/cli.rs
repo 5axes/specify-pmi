@@ -555,9 +555,10 @@ fn freecad_write_roundtrip(name: &str) {
                     .collect::<Vec<_>>()
             })
             .collect();
+        // Written in the plan's order (quiddity's; the lands tie in the numbering walk).
         assert_eq!(
             lands,
-            [vec![8], vec![4], vec![0]],
+            [vec![0], vec![4], vec![8]],
             "three independently sized lands"
         );
     }

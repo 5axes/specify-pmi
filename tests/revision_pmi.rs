@@ -604,7 +604,10 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
         result
     };
     let before = lands(&old);
-    assert_eq!(before, BTreeMap::from([(0, 8), (4, 6), (8, 4)]));
+    // The lands are end-on in the front view, so they take the plan's order (quiddity's:
+    // 0, 4, 8), after the far-end counterbore's diameter and depth (far_steps.0) now planned
+    // with the near one.
+    assert_eq!(before, BTreeMap::from([(0, 8), (4, 10), (8, 12)]));
     let repeated = write(&bare, &supplied);
     let rewritten = write(&old, &supplied);
     assert_eq!(lands(&repeated), before);
