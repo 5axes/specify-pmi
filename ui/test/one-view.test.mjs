@@ -207,6 +207,10 @@ test('Ø8 general-tolerance hole never gets a ⊕ gap marker or floating pill be
     ];
     const reqGap = oneViewLabels(null, analysis, synthRows, emptyFile, new Map(), {}, new Set(['hole.function:holes:6']), false);
     assert.ok(reqGap.labels.some((l) => l.id === 'gap:hole.function:holes:6' && l.cells[0] === 'hole Ø8'), 'real required gap gets ⊕ marker');
+    // A row the file leaves open but the review does not ask (a hole's position when holes are
+    // located by ± dimensions) is no open gap: no ⊕ marker (#334).
+    const notAsked = oneViewLabels(null, analysis, synthRows, emptyFile, new Map(), {}, new Set(), false);
+    assert.equal(notAsked.labels.some((l) => l.id === 'gap:hole.function:holes:6'), false, 'a row the review has no open question for gets no ⊕ marker');
     const nonePending = new Map([['hole.function:holes:6', { kind: 'none', id: 'hole.function:holes:6' }]]);
     const noneOut = oneViewLabels(null, analysis, synthRows, emptyFile, nonePending, {}, new Set(), false);
     assert.equal(noneOut.labels.some((l) => l.question === 'hole.function:holes:6'), false, 'decided none gets no marker or pill');
