@@ -474,6 +474,16 @@ fn locations(
         let pmi::DimensionKind::Location { from, to, .. } = &d.kind else {
             continue;
         };
+        // A location measured from a datum itself (`Feature::Datum`: NIST CTC-02's B, the
+        // centre plane its targets set up) has no face support to chain: its origin is the
+        // datum's plane, which these face rules do not read. The CTC-02 feature-table test
+        // checks those locations (written from the file's DATUM, read back to their rows).
+        if [from, to]
+            .iter()
+            .any(|f| matches!(pmi.features.get(f.0), Some(pmi::Feature::Datum(_))))
+        {
+            continue;
+        }
         let (mut a, mut b) = (faces(pmi, *from), faces(pmi, *to));
         let depth = claims.get(&dimension_index).filter(|r| matches!(&r.kind,
             quiddity::dimensioning::Kind::Size {kind:quiddity::dimensioning::SizeKind::Length, role,..} if role.ends_with(".depth")));
