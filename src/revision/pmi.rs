@@ -639,6 +639,20 @@ fn pair(
             .collect::<Vec<_>>()
         {
             let mapped = mapped(&was.faces, faces);
+            // A fresh characteristic number is the id of a numbered requirement, and no evidence:
+            // it may not choose between new requirements the face matching cannot tell apart
+            // (a replaced pattern's bore and bolt-circle diameters on the same holes).
+            let fresh_tie = !carried_numbers
+                && was.number.is_some_and(|n| was.id == n.to_string())
+                && mapped.as_ref().is_some_and(|f| {
+                    new.iter()
+                        .enumerate()
+                        .filter(|(j, now)| {
+                            !used.contains(j) && now.match_kind == was.match_kind && now.faces == *f
+                        })
+                        .count()
+                        > 1
+                });
             let candidates: Vec<_> = new
                 .iter()
                 .enumerate()
@@ -648,6 +662,7 @@ fn pair(
                             0 => was.number.is_some() && was.number == now.number,
                             1 => {
                                 was.id == now.id
+                                    && !fresh_tie
                                     && ((carried_numbers
                                         && was.number.is_some()
                                         && now.number.is_some())
