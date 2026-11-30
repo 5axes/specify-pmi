@@ -10,7 +10,7 @@ import { datumChips, freeLetter, removal } from './datums';
 import { bestReferenceView, normalizeDraftingPmi, resolveStatedOrigin } from './drafting-layout';
 import { bestDrawnView, drawnGroupOf, drawnShown, drawnViews, partCentre, splitDrawnViews, withoutNotesBlock, type DrawnPmi, type PartOrigin } from './drawn';
 import { optionHint, waitingHint } from './hints';
-import { balloonsBySource, type Characteristic, byBalloon, characteristics, noteStatements, ranges, toCsv } from './characteristics';
+import { balloonsBySource, callOutKey, type Characteristic, byBalloon, characteristics, noteStatements, plannedQuestion, ranges, toCsv } from './characteristics';
 import { as9102 } from './as9102';
 import { xlsx } from '../model/xlsx';
 import { readOnlyEngine } from './read-only';
@@ -766,7 +766,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       const row = chars.find((r) => r.source === `general:${i}`);
       if (!row) return;
       const ok = callOutDimension({
-        id: row.id, what: `${row.feature} ${row.text}`, kind: g.kind === 'size' ? 'size' : 'distance', faces: g.faces,
+        id: callOutKey(row, g), what: `${row.feature} ${row.text}`, kind: g.kind === 'size' ? 'size' : 'distance', faces: g.faces,
         reference: Array.isArray(g['reference']) ? g['reference'] as number[] : [],
         ...(plannedQuestion(g) ? { question: plannedQuestion(g) } : {}),
       }, value);
@@ -914,6 +914,11 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
 
   // What the general tolerance covers, one line per dimension (its first instance).
   const generalDims = byBalloon(chars.filter((r) => r.source.startsWith('general:'))).flatMap((g) => g.slice(0, 1));
+  // The table finds a call-out's number by its row; the host keeps it by the call-out's key.
+  const calledOutByRow = useMemo(() => calledOutNumbers && new Map(chars.filter((r) => r.source.startsWith('general:')).flatMap((r) => {
+    const n = calledOutNumbers.get(callOutKey(r, r.source.startsWith('general:existing:') ? undefined : preview?.general?.[Number(r.source.slice('general:'.length))]));
+    return n === undefined ? [] : [[r.id, n] as const];
+  })), [calledOutNumbers, chars, preview]);
   const lightFor = (id: string | null) => {
     const match = id ? [...oneFile.labels.values()].find((label) => label.question === id) : undefined;
     picker.current?.lightDrawn?.(match?.sceneItem ?? null);
@@ -1513,7 +1518,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
           {view === 'table' ? (
             <CharacteristicsTable
               file={lengthUnit}
-              rows={chars} selected={selectedChar} onSelect={showChar} onDownload={downloadCsv} planned={plannedNumbers} calledOutNumbers={calledOutNumbers}
+              rows={chars} selected={selectedChar} onSelect={showChar} onDownload={downloadCsv} planned={plannedNumbers} calledOutNumbers={calledOutByRow}
               exportable={inspectionExports}
               skipped={skipped} onSkip={skip} onEdit={readOnly ? () => null : editChar}
               onCallOut={(row) => (!readOnly && row.source.startsWith('general:') && (callOutDimension || !row.source.startsWith('general:existing:'))
@@ -1593,28 +1598,33 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
               </button>
               {unfolded === 'dims' && (
                 <div className="pmi-lab-dims">
-                  {generalDims.map((r) => (
+                  {generalDims.map((r) => {
+                    const stated = r.source.startsWith('general:existing:');
+                    const g = stated ? undefined : preview?.general?.[Number(r.source.slice('general:'.length))];
+                    // A planned length called out is numbered from then on, so its row id changes; its
+                    // own question does not, and keys its call-out (Change and Back to stay offered).
+                    const at = callOutKey(r, g);
+                    return (
                     <DimensionLine
-                      key={r.id} row={r} file={lengthUnit} selected={selectedChar === r.id} calledOut={calledOut.get(r.id) ?? null}
-                      planned={calledOutNumbers?.get(r.id)}
+                      key={r.id} row={r} file={lengthUnit} selected={selectedChar === r.id} calledOut={calledOut.get(at) ?? null}
+                      planned={calledOutNumbers?.get(at)}
                       startOpen={callingOut === r.id}
                       onSelect={() => showChar(r.id, r.faces)}
                       onCallOut={(tolerance) => {
-                        const stated = r.source.startsWith('general:existing:');
-                        const g = stated ? undefined : preview?.general?.[Number(r.source.slice('general:'.length))];
                         // As the editor's Call out: the dimension with its kind, faces and reference; one
                         // the file states, by its number, to be toleranced in place.
                         const ok = callOutDimension({
-                          id: r.id, what: `${r.feature} ${labelRow(r)}`, kind: g?.kind === 'size' ? 'size' : 'distance', faces: g?.faces ?? r.faces,
+                          id: at, what: `${r.feature} ${labelRow(r)}`, kind: g?.kind === 'size' ? 'size' : 'distance', faces: g?.faces ?? r.faces,
                           reference: Array.isArray(g?.['reference']) ? g['reference'] as number[] : [],
                           ...(stated && r.n > 0 ? { number: `#${r.n}` } : {}),
                           ...(plannedQuestion(g) ? { question: plannedQuestion(g) } : {}),
                         }, tolerance);
-                        if (ok) setCalledOut((m) => { const next = new Map(m); if (tolerance.trim()) next.set(r.id, tolerance.trim()); else next.delete(r.id); return next; });
+                        if (ok) setCalledOut((m) => { const next = new Map(m); if (tolerance.trim()) next.set(at, tolerance.trim()); else next.delete(at); return next; });
                         return ok;
                       }}
                     />
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1800,10 +1810,6 @@ export interface CalledOut {
   question?: string;
 }
 
-/** The planned dimension's own question of a preview general row, if it has one. */
-const plannedQuestion = (g: { question?: unknown } | undefined): string | undefined =>
-  typeof g?.question === 'string' && /^(length:planes|location:holes):/.test(g.question) ? g.question : undefined;
-
 /** One dimension the general tolerance covers: its feature, characteristic, nominal, ± and number,
  * and Call Out, which takes a tolerance of its own in place (change list item 1). */
 function DimensionLine({ row, file, selected, calledOut, planned, startOpen, onSelect, onCallOut }: {
@@ -1817,6 +1823,10 @@ function DimensionLine({ row, file, selected, calledOut, planned, startOpen, onS
   const [problem, setProblem] = useState<string | null>(null);
   const tol = row.upper !== null && row.lower !== null && row.upper === -row.lower ? `±${fmt(row.upper)}`
     : [row.upper !== null ? `+${fmt(row.upper)}` : '', row.lower !== null ? fmt(row.lower) : ''].filter(Boolean).join(' ');
+  // A planned length called out is planned with its own ± from then on: the row no longer shows
+  // the general tolerance it had, so it is named rather than struck through.
+  const own = calledOut?.replace(/^±\s*/, '') ?? '';
+  const general = calledOut && tol !== `±${own}` ? tol : null;
   const use = () => {
     if (!onCallOut(text)) { setProblem('This dimension cannot be called out here.'); return; }
     setProblem(null); setOpen(false);
@@ -1827,7 +1837,7 @@ function DimensionLine({ row, file, selected, calledOut, planned, startOpen, onS
         <span className={`bal${!row.n && planned ? ' planned' : ''}`}>{row.n ? row.id : planned ?? '—'}</span>
         <span className="feature">{labelName(row.feature, file)}</span>
         <span className="text">{labelRow(row)}</span>
-        <span className="tol">{calledOut ? <><s>{tol}</s> ±{calledOut.replace(/^±\s*/, '')} mm</> : withUnits(tol, 'mm')}</span>
+        <span className="tol">{calledOut ? <>{general && <><s>{general}</s> </>}±{own} mm</> : withUnits(tol, 'mm')}</span>
       </button>
       {!open && <button type="button" className="call-out" onClick={() => { setOpen(true); onSelect(); }}>{calledOut ? 'Change' : 'Call Out'}</button>}
       {open && (
@@ -1836,7 +1846,7 @@ function DimensionLine({ row, file, selected, calledOut, planned, startOpen, onS
             placeholder={tol.replace(/^±/, '')} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') use(); if (e.key === 'Escape') setOpen(false); }} /> mm</label>
           <button type="button" onClick={use} disabled={!text.trim()}>Use</button>
-          {calledOut && <button type="button" onClick={() => { if (onCallOut('')) { setText(''); setOpen(false); } }}>Back to {withUnits(tol, 'mm')}</button>}
+          {calledOut && <button type="button" onClick={() => { if (onCallOut('')) { setText(''); setOpen(false); } }}>Back to {general ? withUnits(general, 'mm') : 'the general tolerance'}</button>}
           <button type="button" onClick={() => { setOpen(false); setText(calledOut ?? ''); }}>Cancel</button>
         </span>
       )}

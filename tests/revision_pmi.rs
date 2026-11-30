@@ -951,14 +951,18 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
     // and real renumbering rather than treating unrelated occupants of a number as edits.
     let cases = [
         // quiddity 0.7.0-rc.2 gives a counterbore floor no step location (its 3 mm depth measures it).
-        ("complex_counterbore", [5, 6, 2, 0]),
+        // The 50 and 40 locations, changed and renumbered, are one `changed` row each.
+        ("complex_counterbore", [5, 4, 2, 0]),
         ("complex_fillet_all", [0, 2, 2, 2]), // A pitch and a location now measured between other faces: removed and added.
         // quiddity 8f87ce25 locates the old boss's cap 17 from A again (6 below it): the boss
         // is gone, so that row is removed, and the old numbers no longer shift past it (two
         // renumbered, not eight). The old bore diameter and the new bolt-circle pattern's bore
-        // diameter are still a removal and an addition (the pattern is replaced).
-        ("complex_many", [3, 2, 5, 5]),
-        ("complex_moved", [5, 12, 1, 0]), // The pattern's bore Ø6 → Ø7 H11, its pitches and locations re-supported; its position new.
+        // diameter are still a removal and an addition (the pattern is replaced). The 6 → 4,
+        // changed and renumbered #7 → #10, is one `changed` row (its renumbering in the reason).
+        ("complex_many", [3, 1, 5, 5]),
+        // The pattern's bore Ø6 → Ø7 H11, its pitches and locations re-supported; its position new.
+        // Those five are also renumbered: one `changed` row each, the renumbering in the reason.
+        ("complex_moved", [5, 7, 1, 0]),
         ("complex_pattern", [0, 6, 2, 3]), // Changed pattern structure replaces requirements.
         ("complex_remodelled", [0, 0, 4, 4]), // Each file's defaults locate the split halves from other faces: never paired across.
         // The end chamfer moves datum B and the B lengths' references: new measurements (5 and
@@ -971,7 +975,8 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
         ("named_plate", [1, 0, 7, 7]), // Thickness 8 → 11; the datums and hole locations move to other faces.
         ("plate_removed", [0, 3, 4, 6]), // Datums B and C on other faces; the upright's dimensions go.
         ("plate_thickened", [1, 0, 2, 2]), // Thickness 10 → 12; one hole's locations taken from its symmetric twin.
-        ("pmi_split", [2, 2, 0, 0]), // Datums B and C swap letters on the same faces: two changes.
+        // Datums B and C swap letters on the same faces: two changes, their swapped numbers in the reasons.
+        ("pmi_split", [2, 0, 0, 0]),
     ];
     let signature = |scene: &Value, id: &str| {
         scene["pmi"]["pmi"]
@@ -1007,6 +1012,17 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
         let counts = ["changed", "renumbered", "added", "removed"]
             .map(|class| report.pmi.items.iter().filter(|i| i.class == class).count());
         assert_eq!(counts, expected, "{case}: {:?}", report.pmi.items);
+        // One row per paired requirement: no id is both `changed` and `renumbered` (a change and
+        // its renumbering are one row). An added and a removed item may share an id.
+        let paired: Vec<_> = report
+            .pmi
+            .items
+            .iter()
+            .filter(|i| i.class == "changed" || i.class == "renumbered")
+            .map(|i| &i.id)
+            .collect();
+        let ids: std::collections::BTreeSet<_> = paired.iter().collect();
+        assert_eq!(ids.len(), paired.len(), "{case}: {:?}", report.pmi.items);
         if case == "complex_many" {
             assert!(report.pmi.items.iter().any(|i| {
                 i.class == "removed" && i.faces.old.iter().map(|f| f.face).eq([3, 17])
@@ -1115,10 +1131,13 @@ fn counterbores_grow_the_existing_pattern_requirements_instead_of_replacing_them
             })
             .collect();
         assert!(!paired.is_empty(), "missing {text}: {:?}", report.pmi.items);
+        // A renumbered one also names its number change, after the support change.
         assert!(
-            paired
-                .iter()
-                .all(|p| p.reason.as_deref() == Some("support changed")),
+            paired.iter().all(
+                |p| p.reason.as_deref().is_some_and(|r| r == "support changed"
+                    || r.strip_prefix("support changed; characteristic number #")
+                        .is_some())
+            ),
             "{paired:?}"
         );
         assert!(
@@ -1472,4 +1491,37 @@ fn the_only_remaining_requirement_of_a_kind_is_not_paired_with_a_different_measu
         1,
         "{items:?}"
     );
+}
+
+#[test]
+fn a_requirement_both_changed_and_renumbered_is_one_changed_row() {
+    // The through holes counterbored, each revision written with its defaults and numbered
+    // afresh: the pattern's 50 and 40 locations grow their support (the counterbores) and move
+    // from #13 and #14 to #15 and #16, as the counterbore's depth and diameter take #13 and #14.
+    let old = with_defaults(&load("revisions/complex_counterbore.old.step.gz"));
+    let new = with_defaults(&load("revisions/complex_counterbore.new.step.gz"));
+    let report = revision::diff(&old, &new).unwrap();
+    // One row per requirement: each is `changed`, its renumbering named in the reason after the
+    // support change, never also listed `renumbered`.
+    for (text, reason) in [
+        ("50", "support changed; characteristic number #13 → #15"),
+        ("40", "support changed; characteristic number #14 → #16"),
+    ] {
+        let rows: Vec<_> = report
+            .pmi
+            .items
+            .iter()
+            .filter(|c| c.old.as_deref() == Some(text) && c.new.as_deref() == Some(text))
+            .map(|c| (c.class.as_str(), c.reason.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [("changed", Some(reason))],
+            "{text}: {:?}",
+            report.pmi.items
+        );
+    }
+    // No requirement is listed twice.
+    let ids: std::collections::BTreeSet<_> = report.pmi.items.iter().map(|c| &c.id).collect();
+    assert_eq!(ids.len(), report.pmi.items.len(), "{:?}", report.pmi.items);
 }
