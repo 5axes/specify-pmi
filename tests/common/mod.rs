@@ -263,6 +263,15 @@ impl Case {
     pub fn artifact(&self, name: &str) -> Option<Value> {
         let path = self.dir.join(format!("{name}.json.gz"));
         let mut value = path.is_file().then(|| read_json_gz(&path))?;
+        // A captured analysis from before the dimensioning planner is stale (applying it with
+        // a general tolerance is refused): the case's input is analysed again instead.
+        if name == "analysis"
+            && value.get("faces").is_some()
+            && value.get("dimensioning").is_none()
+            && let Some(fresh) = self.fresh_analysis()
+        {
+            return Some(fresh);
+        }
         if name == "analysis"
             && value.get("faces").is_some()
             && value.get("datum_candidates").is_none()
@@ -305,6 +314,26 @@ impl Case {
             let faces = specify_pmi::features::describe_faces(&loaded)
                 .unwrap_or_else(|e| panic!("{}: {e}", self.name));
             serde_json::json!({"datum_candidates": candidates, "faces": faces})
+        });
+        made.lock()
+            .unwrap()
+            .insert(self.name.clone(), found.clone());
+        found
+    }
+
+    /// A fresh analysis of the case's input, for a captured analysis that predates the
+    /// dimensioning planner (Paul's rule: read the file again, never trust a stale analysis).
+    /// None when the input is a corpus file this run does not have. Made once per case.
+    fn fresh_analysis(&self) -> Option<Value> {
+        static MADE: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
+        let made = MADE.get_or_init(Default::default);
+        if let Some(found) = made.lock().unwrap().get(&self.name) {
+            return found.clone();
+        }
+        let found = self.input().map(|input| {
+            let loaded = specify_pmi::part::load(&input, self.part())
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            specify_pmi::api::analyse(&loaded).unwrap_or_else(|e| panic!("{}: {e}", self.name))
         });
         made.lock()
             .unwrap()

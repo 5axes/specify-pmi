@@ -223,6 +223,8 @@ fn many_holes(distinct: usize, alike: usize) -> Value {
         "features": features,
         "existing": [],
         "part": {},
+        // A synthetic analysis has no part to plan from.
+        "dimensioning": {"applicable": false, "reason": "synthetic analysis"},
     })
 }
 

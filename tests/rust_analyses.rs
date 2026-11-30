@@ -55,6 +55,13 @@ fn analyse(loaded: &LoadedPart, all: &[LoadedPart]) -> Value {
         serde_json::to_value(read_existing(loaded).unwrap()).unwrap(),
     );
     analysis.insert("part".into(), Value::Object(part_settings(loaded).unwrap()));
+    // The plan is read from the part like the rest (an analysis without one is refused).
+    let live = specify_pmi::api::analyse(loaded).unwrap();
+    for key in ["dimensioning", "dimensioning_stated"] {
+        if let Some(v) = live.get(key) {
+            analysis.insert(key.into(), v.clone());
+        }
+    }
     Value::Object(analysis)
 }
 
