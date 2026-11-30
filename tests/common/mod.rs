@@ -94,6 +94,24 @@ pub fn is_error(value: &Value) -> bool {
         && value.get("message").is_some_and(Value::is_string)
 }
 
+/// Backfills each captured hole's bore faces (`HoleRecord.bore_faces`, which analyses from
+/// before quiddity 0.7.0-rc.4 lack) from live holes (`{id, bore_faces}`): the live hole of
+/// the same id, else the one whose bore lies among the captured hole's faces.
+pub fn with_bore_faces(features: &mut [Value], holes: &[Value]) {
+    for f in features.iter_mut().filter(|f| f["family"] == "holes") {
+        let faces = f["faces"].as_array().cloned().unwrap_or_default();
+        let found = holes.iter().find(|h| h["id"] == f["id"]).or_else(|| {
+            holes.iter().find(|h| {
+                let bores = h["bore_faces"].as_array().unwrap();
+                !bores.is_empty() && bores.iter().all(|b| faces.contains(b))
+            })
+        });
+        if let Some(h) = found {
+            f["record"]["bore_faces"] = h["bore_faces"].clone();
+        }
+    }
+}
+
 /// One captured case: an input file of one part, a file of several parts (its file-level
 /// artifacts: `parts`, the refused `analysis`, `write`, `readback`), or one part of such a
 /// file (`name` ending `#k`).
@@ -258,11 +276,132 @@ impl Case {
         Some(decompressed(&path, inner))
     }
 
+    /// The artifact `name` exactly as it was captured, with no refresh or backfill: for tests
+    /// about the frozen captures themselves.
+    pub fn captured(&self, name: &str) -> Option<Value> {
+        let path = self.dir.join(format!("{name}.json.gz"));
+        path.is_file().then(|| read_json_gz(&path))
+    }
+
     /// The artifact `name` (`analysis`, `apply`, `serve`, ..: `<name>.json.gz`), if the case
     /// has it. A recorded failure is an artifact too (`is_error`).
     pub fn artifact(&self, name: &str) -> Option<Value> {
         let path = self.dir.join(format!("{name}.json.gz"));
-        path.is_file().then(|| read_json_gz(&path))
+        let mut value = path.is_file().then(|| read_json_gz(&path))?;
+        // A captured analysis from before the dimensioning planner is stale (applying it with
+        // a general tolerance is refused): the case's input is analysed again instead.
+        if name == "analysis"
+            && value.get("faces").is_some()
+            && value.get("dimensioning").is_none()
+            && let Some(fresh) = self.fresh_analysis()
+        {
+            return Some(fresh);
+        }
+        if name == "analysis"
+            && value.get("faces").is_some()
+            && value.get("datum_candidates").is_none()
+            && let Some(live) = self.live_facts()
+        {
+            value["datum_candidates"] = live["datum_candidates"].clone();
+            // Each face's exact plane or axis, by id.
+            for face in value["faces"].as_array_mut().unwrap() {
+                let Some(id) = face["id"].as_u64() else {
+                    continue;
+                };
+                let Some(exact) = live["faces"].get(id as usize) else {
+                    continue;
+                };
+                for key in ["plane", "axis"] {
+                    if let Some(v) = exact.get(key) {
+                        face[key] = v.clone();
+                    }
+                }
+            }
+        }
+        if name == "analysis"
+            && let Some(features) = value.get_mut("features").and_then(Value::as_array_mut)
+            && features
+                .iter()
+                .any(|f| f["family"] == "holes" && f["record"].get("bore_faces").is_none())
+            && let Some(live) = self.live_facts()
+        {
+            with_bore_faces(features, live["holes"].as_array().unwrap());
+        }
+        Some(value)
+    }
+
+    /// The facts of the case's input that the captured 0.2.x analyses predate and the rules
+    /// read, made live: quiddity's datum candidates (`datum_candidates`), each face's exact
+    /// plane or axis (`faces`, by index) and each hole's bore faces (`holes`). None when the
+    /// input is a corpus file this run does not have. Made once per case and process.
+    fn live_facts(&self) -> Option<Value> {
+        static MADE: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
+        let made = MADE.get_or_init(Default::default);
+        if let Some(found) = made.lock().unwrap().get(&self.name) {
+            return found.clone();
+        }
+        let found = self.input().and_then(|input| {
+            // Python's loader listed a part Specify's does not: CTC-02's second part is a
+            // one-face SHELL, and haecceity reads the file as its one solid. That case's
+            // captured analysis stays as captured.
+            if let Some(k) = self.part() {
+                let file = specify_pmi::part::File::read(&input)
+                    .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+                if k >= file.definitions().len() {
+                    return None;
+                }
+            }
+            let loaded = specify_pmi::part::load(&input, self.part())
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            let candidates = specify_pmi::api::datum_candidates(&loaded, None)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            let faces = specify_pmi::features::describe_faces(&loaded)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            // Each live hole's id and bore faces.
+            let holes: Vec<Value> = specify_pmi::features::recognise(&loaded)
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name))
+                .into_iter()
+                .filter(|f| f.family == "holes")
+                .map(|f| serde_json::json!({"id": f.id, "bore_faces": f.record["bore_faces"]}))
+                .collect();
+            Some(
+                serde_json::json!({"datum_candidates": candidates, "faces": faces, "holes": holes}),
+            )
+        });
+        made.lock()
+            .unwrap()
+            .insert(self.name.clone(), found.clone());
+        found
+    }
+
+    /// A fresh analysis of the case's input, for a captured analysis that predates the
+    /// dimensioning planner (Paul's rule: read the file again, never trust a stale analysis).
+    /// None when the input is a corpus file this run does not have. Made once per case.
+    fn fresh_analysis(&self) -> Option<Value> {
+        static MADE: OnceLock<Mutex<HashMap<String, Option<Value>>>> = OnceLock::new();
+        let made = MADE.get_or_init(Default::default);
+        if let Some(found) = made.lock().unwrap().get(&self.name) {
+            return found.clone();
+        }
+        let found = self.input().and_then(|input| {
+            // As for live facts: a part Specify's loader does not list keeps its capture.
+            if let Some(k) = self.part() {
+                let file = specify_pmi::part::File::read(&input)
+                    .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+                if k >= file.definitions().len() {
+                    return None;
+                }
+            }
+            let loaded = specify_pmi::part::load(&input, self.part())
+                .unwrap_or_else(|e| panic!("{}: {e}", self.name));
+            Some(
+                specify_pmi::api::analyse(&loaded).unwrap_or_else(|e| panic!("{}: {e}", self.name)),
+            )
+        });
+        made.lock()
+            .unwrap()
+            .insert(self.name.clone(), found.clone());
+        found
     }
 
     /// The STEP specify-core 0.2.x wrote (`written.step.gz`, synthetic and NIST cases),

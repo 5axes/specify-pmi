@@ -151,6 +151,10 @@ fn golden_oriented_slots_end_planes_questions_defaults_and_written_pmi_move_rigi
             if name == "mixed" {
                 // general dimensions are rows (Paul, 2026-11-21). The mixed pose reverses
                 // two unsigned lengths, keeping their IDs, supports, nominals and tolerances.
+                // The plan is in requirement-id order and 0-5's id now starts at plane 5, so its
+                // row follows 2-4. It no longer comes last: the inclined lines are rooted at the
+                // same planes (8 and 9) as in the base pose, a rigid-motion-invariant inclined
+                // origin (quiddity rc.4), and plane:8/plane:9 sort after plane:5 (14/15 did not).
                 let rows = expected_questions.as_array_mut().unwrap();
                 for (id, face, text) in [
                     ("length:planes:0-5", 0, "120 ±0.3 from face 5"),
@@ -168,7 +172,11 @@ fn golden_oriented_slots_end_planes_questions_defaults_and_written_pmi_move_rigi
                     .position(|q| q["id"] == "length:planes:0-5")
                     .unwrap();
                 let first_length = rows.remove(first);
-                rows.push(first_length);
+                let after = rows
+                    .iter()
+                    .position(|q| q["id"] == "length:planes:2-4")
+                    .unwrap();
+                rows.insert(after + 1, first_length);
             }
             assert_eq!(qs, expected_questions, "{name}: questions/defaults");
             assert_eq!(answers, expected_answers, "{name}: accepted defaults");
@@ -679,7 +687,9 @@ fn merged_families_keep_the_frozen_oriented_feature_geometry() {
         let Some(path) = case.input() else { continue };
         let loaded = part::load(&path, case.meta["part"].as_u64().map(|p| p as usize)).unwrap();
         let found = specify_pmi::features::recognise(&loaded).unwrap();
-        let old = case.artifact("analysis").unwrap();
+        // The frozen capture itself, not `artifact`'s fresh analysis of a pre-planner capture:
+        // its oriented families are the geometry this test compares against.
+        let old = common::read_json_gz(&case.dir.join("analysis.json.gz"));
         for old in old["features"].as_array().unwrap().iter().filter(|f| {
             ["oriented_chamfers", "oriented_slots"].contains(&f["family"].as_str().unwrap())
         }) {

@@ -96,6 +96,18 @@ pub fn locates_by_dimensions(process: &str) -> bool {
     printed(process) || process == SHEET_METAL
 }
 
+/// quiddity's draft limit for a part made by `process` (`Policy::draft_angle_max_deg`):
+/// moulded and cast parts have draft, so a plane within 5° of a principal direction is a draft
+/// face; machined, printed and sheet-metal parts have none, so every tilted face is dimensioned
+/// along its normal (Paul, 2026-11-29).
+pub fn draft_angle_max_deg(process: &str) -> f64 {
+    if matches!(process, MOULDED | CAST) {
+        5.0
+    } else {
+        0.0
+    }
+}
+
 /// Whether a written surface finish is one no material is removed for (as printed, moulded or
 /// cast): `MaterialRemoval::NotAllowed`.
 pub fn removes_no_material(process: &str) -> bool {
@@ -535,7 +547,7 @@ pub(crate) fn lapsed(ctx: &Ctx<'_>, answers: &Map<String, Value>) -> Vec<(String
         let lapses = if id.starts_with("hole.function:") {
             crate::choices::PRINTED_HOLES.contains(&text) && !printed_plastic(process)
         } else if id == "part.general_tolerance" {
-            crate::general::plus_minus(text).is_some() && general_tolerance(process).is_none()
+            crate::tolerancing::plus_minus(text).is_some() && general_tolerance(process).is_none()
         } else {
             false
         };

@@ -4,7 +4,7 @@
 // The picker only proposes. pmi-assist decides whether faces make a valid
 // answer (a datum must be coplanar faces or one hole) and says why not; these
 // modes just save clicking every half of a split bore by hand.
-import type { PmiAnalysis, PmiBinding, PmiFace, PmiFeature, PmiVec } from '../types/pmi';
+import type { PmiAnalysis, PmiBinding, PmiFace, PmiFeature } from '../types/pmi';
 
 export const MODES = ['face', 'feature', 'coplanar'] as const;
 export type PickMode = (typeof MODES)[number];
@@ -12,6 +12,8 @@ export type PickMode = (typeof MODES)[number];
 export interface AnalysisIndex {
   readonly faces: ReadonlyMap<number, PmiFace>;
   readonly featuresOf: ReadonlyMap<number, readonly PmiFeature[]>;
+  /** Each flat face's coplanar group (quiddity's datum candidates), ascending. */
+  readonly coplanar: ReadonlyMap<number, readonly number[]>;
 }
 
 /** The face owning ``triangle``, given each face's [start, count] triangle range. */
@@ -45,7 +47,12 @@ export function indexAnalysis(analysis: PmiAnalysis): AnalysisIndex {
     }
   }
   for (const list of featuresOf.values()) list.sort((a, b) => a.faces.length - b.faces.length);
-  return { faces, featuresOf };
+  const coplanar = new Map<number, readonly number[]>();
+  for (const plane of analysis.datum_candidates?.planes ?? []) {
+    const group = [...plane.faces].sort((a, b) => a - b);
+    for (const id of group) coplanar.set(id, group);
+  }
+  return { faces, featuresOf, coplanar };
 }
 
 /** The faces a click on ``face`` selects in ``mode``. */
@@ -56,34 +63,21 @@ export function expand(index: AnalysisIndex, face: number, mode: PickMode): numb
 }
 
 // The smallest recognised feature on the face. A hole gives its bore -- the
-// cylinders at its diameter, not its chamfer or drill point -- because that is
-// what a datum or a size refers to.
+// bore faces quiddity reports, not its chamfer or drill point -- because that
+// is what a datum or a size refers to.
 function featureFaces(index: AnalysisIndex, face: number): number[] {
   const feature = (index.featuresOf.get(face) ?? []).find((f) => f.family !== 'hole_patterns');
   if (!feature) return [face];
-  if (feature.family !== 'holes') return [...feature.faces].sort((a, b) => a - b);
-  const diameter = feature.record['diameter'];
-  const radius = typeof diameter === 'number' ? diameter / 2 : NaN;
-  const bores = feature.faces.filter((id) => {
-    const f = index.faces.get(id);
-    return f?.kind === 'cylinder' && f.radius !== undefined && Math.abs(f.radius - radius) < 1e-6;
-  });
-  return (bores.length ? bores : [...feature.faces]).sort((a, b) => a - b);
+  const bores = feature.family === 'holes' ? feature.record['bore_faces'] : undefined;
+  const faces = Array.isArray(bores) && bores.length ? (bores as number[]) : feature.faces;
+  return [...faces].sort((a, b) => a - b);
 }
 
-// Every plane facing the same way in the same plane: a datum made of two
-// flanges is clicked once. The tolerances match pmi-assist's datum check.
+// Every flat face of the body facing the same way at the same level: a datum
+// made of two flanges is clicked once. The groups are quiddity's coplanar
+// groups (the analysis's datum candidates); a face in none is alone.
 function coplanarFaces(index: AnalysisIndex, face: number): number[] {
-  const f = index.faces.get(face);
-  if (!f || f.kind !== 'plane' || !f.direction) return [face];
-  const out: number[] = [];
-  for (const g of index.faces.values()) {
-    if (g.kind !== 'plane' || !g.direction) continue;
-    const facing = dot(g.direction, f.direction) > 1 - 1e-6;
-    const offset = dot(sub(g.centroid, f.centroid), f.direction);
-    if (facing && Math.abs(offset) < 1e-4) out.push(g.id);
-  }
-  return out.sort((a, b) => a - b);
+  return [...(index.coplanar.get(face) ?? [face])];
 }
 
 /**
@@ -109,5 +103,3 @@ export function sameBinding(a: PmiBinding, b: PmiBinding): boolean {
     && a.loader_version === b.loader_version;
 }
 
-const dot = (a: PmiVec, b: PmiVec): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const sub = (a: PmiVec, b: PmiVec): PmiVec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

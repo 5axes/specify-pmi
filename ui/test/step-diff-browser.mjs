@@ -295,8 +295,12 @@ try {
   };
   const [shaftBefore, shaftAfter] = [written(shaft('before')), written(shaft('after'))];
   const shaftReport = JSON.parse(diff('gramil_shaft_before.step', shaftBefore, 'gramil_shaft_after.step', shaftAfter, 'gramil_shaft_after.step', true)).report.pmi;
+  // Since the planner measures the flats and level 2.6 from the turned diameter's tangent (#314),
+  // both files state more lengths ahead of these in the walk: the overall 37.6 and plane 8's 1.9
+  // from level 2.6 keep their values and only renumber.
   assert.deepEqual(shaftReport.items.filter(c => c.class === 'renumbered').map(c => [c.class, c.number, c.old, c.new, c.reason]), [
-    ['renumbered', 6, '37.6', '37.6', 'characteristic number #5 → #6']], 'the shaft\'s pairing (specify-pmi #106)');
+    ['renumbered', 10, '37.6', '37.6', 'characteristic number #6 → #10'],
+    ['renumbered', 11, '1.9', '1.9', 'characteristic number #10 → #11']], 'the shaft\'s pairing (specify-pmi #106)');
   assert.ok(!shaftReport.items.some(c => c.class === 'changed' && c.old !== c.new), 'each dimension keeps its own value');
   assert.ok(shaftReport.items.some(c => c.class === 'removed' && c.old === '36.1'), 'the 36.1 the new file no longer states');
   const renamed = shaftReport.items.find(c => c.old_id && c.old_id !== c.id && shaftReport.scenes.old.presentation.items[c.old_id]?.length);

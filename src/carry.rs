@@ -444,8 +444,20 @@ fn new_row<'a>(row: &Row, table: &'a FeatureTable, map: &FaceMap) -> Result<&'a 
                 .unwrap_or(Err("it is not found in the new revision"))
         })
         .map_err(|why| format!("its measurement support: {why}"))?;
+        // Else the one row measuring between the same supports, one of them grown in NEW.
+        let grown = || -> Option<&'a Row> {
+            let located = mapped(&row.faces, map).ok()?;
+            let mut rows = table.rows.iter().filter(|r| {
+                r.kind == row.kind
+                    && r.faces == located
+                    && crate::rules::general_rows::grows_into(&id, &r.id)
+            });
+            let one = rows.next()?;
+            rows.next().is_none().then_some(one)
+        };
         let target = table
             .row(&id)
+            .or_else(grown)
             .ok_or_else(|| format!("the new revision does not offer {id}"))?;
         if row.state == State::Stated && mapped(&row.faces, map)? != target.faces {
             return Err(

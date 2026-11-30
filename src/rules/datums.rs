@@ -6,8 +6,13 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-use super::py::{self, dot};
-use super::records::{Ctx, Datum, DatumKind, Datums, DefaultDatums, Face, Faces};
+use haecceity::measure::{self, Axis, Plane};
+
+use super::py;
+use super::records::{
+    AxisCandidate, Ctx, Datum, DatumCandidates, DatumKind, Datums, DefaultDatums, Face, Faces,
+    PlaneCandidate,
+};
 use super::{Characteristic, EXTRA_DATUMS, Error, NONE, Question, Result, invalid};
 use crate::rule_sources::{self as sources, Rule};
 
@@ -44,10 +49,10 @@ pub(crate) fn classify(face_ids: &[i64], faces: &Faces) -> Result<Option<DatumKi
         // Python's chosen[0] raises IndexError; no caller passes an empty datum.
         return invalid("a datum needs at least one face");
     };
-    if chosen.iter().all(|f| f.is_plane()) && all(&chosen, |f| coplanar(f, first))? {
+    if chosen.iter().all(|f| f.plane.is_some()) && all(&chosen, |f| coplanar(f, first))? {
         return Ok(Some(DatumKind::Plane));
     }
-    if chosen.iter().all(|f| f.is_cylinder()) && all(&chosen, |f| coaxial(f, first))? {
+    if chosen.iter().all(|f| f.axis.is_some()) && all(&chosen, |f| coaxial(f, first))? {
         return Ok(Some(DatumKind::Axis));
     }
     Ok(None)
@@ -63,231 +68,150 @@ fn all(faces: &[&Face], test: impl Fn(&Face) -> Result<bool>) -> Result<bool> {
     Ok(true)
 }
 
-/// `_coplanar`: same normal and the same level along it.
+/// A flat face's exact plane, as the analysis carries it (`haecceity::measure::plane`).
+fn plane_of(f: &Face) -> Result<Plane> {
+    f.plane
+        .ok_or_else(|| Error::Invalid(format!("face {} has no 'plane'", f.id)))
+}
+
+/// A cylindrical face's exact axis and radius (`haecceity::measure::axis`).
+fn axis_of(f: &Face) -> Result<Axis> {
+    f.axis
+        .ok_or_else(|| Error::Invalid(format!("face {} has no 'axis'", f.id)))
+}
+
+/// A face's direction: a flat face's outward normal, a cylinder's axis direction.
+pub(crate) fn direction(f: &Face) -> Result<[f64; 3]> {
+    match (f.plane, f.axis) {
+        (Some(p), _) => Ok(p.normal),
+        (None, Some(a)) => Ok(a.direction),
+        (None, None) => invalid(format!("face {} has no 'plane' or 'axis'", f.id)),
+    }
+}
+
+/// `_coplanar`: facing the same way at one level (haecceity's test).
 pub(crate) fn coplanar(f: &Face, g: &Face) -> Result<bool> {
-    let n = f.direction()?;
-    let (a, b) = (f.centroid()?, g.centroid()?);
-    let offset = 0.0 + (a[0] - b[0]) * n[0] + (a[1] - b[1]) * n[1] + (a[2] - b[2]) * n[2];
-    Ok(same_direction(&n, &g.direction()?) && offset.abs() < 1e-4)
+    Ok(measure::coplanar(&plane_of(f)?, &plane_of(g)?))
 }
 
-/// `_coaxial`: the same radius on one axis (faces of one diameter).
+/// `_coaxial`: one diameter on one axis (faces of one hole or boss; haecceity's test).
 pub(crate) fn coaxial(f: &Face, g: &Face) -> Result<bool> {
-    Ok((f.radius()? - g.radius()?).abs() <= 1e-6 && same_axis(f, g)?)
+    Ok(measure::coaxial(&axis_of(f)?, &axis_of(g)?))
 }
 
-/// One axis, independent of diameter and direction sign.
+/// One axis, whatever the diameters and direction sign (haecceity's test).
 pub(crate) fn same_axis(f: &Face, g: &Face) -> Result<bool> {
-    if !parallel(&f.direction()?, &g.direction()?) {
-        return Ok(false);
-    }
-    let (o, p) = (f.origin()?, g.origin()?);
-    let d = [o[0] - p[0], o[1] - p[1], o[2] - p[2]];
-    let u = g.direction()?;
-    let cross = [
-        d[1] * u[2] - d[2] * u[1],
-        d[2] * u[0] - d[0] * u[2],
-        d[0] * u[1] - d[1] * u[0],
-    ];
-    Ok(hypot(&cross) < 1e-4)
+    Ok(measure::same_axis(&axis_of(f)?, &axis_of(g)?))
 }
 
-/// `math.hypot` of three components, scaled so it neither overflows nor underflows.
-fn hypot(v: &[f64; 3]) -> f64 {
-    let scale = v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    if scale == 0.0 || !scale.is_finite() {
-        return scale;
-    }
-    let s = v.iter().map(|x| (x / scale) * (x / scale)).sum::<f64>();
-    scale * s.sqrt()
+/// Whether area `a` exceeds `b` by more than integration noise (1e-6 mm², or 1e-6 of the
+/// larger): noise must not choose between equal faces.
+fn larger(a: f64, b: f64) -> bool {
+    a - b > 1e-6_f64.max(1e-6 * a.abs().max(b.abs()))
 }
 
-fn same_direction(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    dot(a, b) > 1.0 - 1e-6
+/// A flat face of quiddity's plane candidates, with its area and its coplanar group.
+#[derive(Clone, Copy)]
+struct Flat<'c> {
+    id: i64,
+    area: f64,
+    group: &'c PlaneCandidate,
 }
 
-/// `_parallel`: the same line, either way along it.
-pub(crate) fn parallel(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    (dot(a, b).abs() - 1.0).abs() < 1e-6
-}
-
-/// `_perpendicular`.
-pub(crate) fn perpendicular(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    dot(a, b).abs() < 1e-6
-}
-
-/// Stable descending area order. Integration noise must not choose between equal faces.
-fn sort_by_area<T>(items: &mut [(T, f64)]) {
-    // An approximate comparison is not transitive. Insertion sort preserves input order
-    // for ties without asking the standard sort to assume a total order.
-    for i in 1..items.len() {
-        let mut j = i;
-        while j > 0 {
-            let (previous, next) = (items[j - 1].1, items[j].1);
-            let tolerance = 1e-6_f64.max(1e-6 * previous.abs().max(next.abs()));
-            if next - previous <= tolerance {
-                break;
-            }
-            items.swap(j - 1, j);
-            j -= 1;
-        }
-    }
-}
-
-/// The planes by area, largest first (a stable sort, as Python's `sorted(key=-area)`).
-fn planes_by_area(faces: &Faces) -> Result<Vec<&Face>> {
-    let mut planes: Vec<(&Face, f64)> = faces
+/// Every candidate flat face, in face order.
+fn flats(candidates: &DatumCandidates) -> Vec<Flat<'_>> {
+    let mut out: Vec<Flat<'_>> = candidates
+        .planes
         .iter()
-        .filter(|f| f.is_plane())
-        .map(|f| Ok((f, f.area()?)))
-        .collect::<Result<_>>()?;
-    sort_by_area(&mut planes);
-    Ok(planes.into_iter().map(|(f, _)| f).collect())
+        .flat_map(|group| {
+            group
+                .faces
+                .iter()
+                .zip(&group.face_areas)
+                .map(move |(&id, &area)| Flat { id, area, group })
+        })
+        .collect();
+    out.sort_by_key(|f| f.id);
+    out
 }
 
-/// Default datums. With `turned`, A has the greatest cylindrical area (diameter breaks ties),
-/// including every split face of that diameter; B is a perpendicular locating face, preferring
-/// assembly contact, otherwise the largest area. C is empty: a surface of revolution has no
-/// clocking datum. Without `turned`, retain the resting/largest plane and square planes.
-/// Callers with recognised features use `turned_axis` to establish whether the part is turned.
-pub fn default_datums(faces: &Faces, turned: bool) -> Result<DefaultDatums> {
-    if turned {
-        let cylinders: Vec<_> = faces.iter().filter(|f| f.is_cylinder()).collect();
-        if let Some(axis) = primary_cylinder(&cylinders)? {
-            return turned_datums(faces, axis, &HashSet::new());
-        }
+/// The largest single face of `flats`, the first in face order of near-equal ones.
+fn largest<'c>(flats: impl IntoIterator<Item = Flat<'c>>) -> Option<Flat<'c>> {
+    flats.into_iter().fold(None, |best, f| match best {
+        Some(b) if !larger(f.area, b.area) => Some(b),
+        _ => Some(f),
+    })
+}
+
+/// The faces of `flats` in `chosen`'s coplanar group, ascending.
+fn group_ids(flats: &[Flat<'_>], chosen: Flat<'_>) -> Vec<i64> {
+    let mut ids: Vec<i64> = flats
+        .iter()
+        .filter(|f| std::ptr::eq(f.group, chosen.group))
+        .map(|f| f.id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Default datums, chosen from quiddity's datum candidates. With `turned`, A is the greatest
+/// coaxial seat (its every split face); B is a perpendicular locating face, preferring assembly
+/// contact, otherwise the largest. C is empty: a surface of revolution has no clocking datum.
+/// Without `turned`, A is the resting (else the largest) face's coplanar group, B and C the
+/// largest square faces. Callers with recognised features use `turned_seat` to establish
+/// whether the part is turned.
+pub fn default_datums(
+    candidates: &DatumCandidates,
+    faces: &Faces,
+    turned: bool,
+) -> Result<DefaultDatums> {
+    if turned && let Some(axis) = candidates.axes.first() {
+        return turned_datums(candidates, faces, axis, &HashSet::new());
     }
-    let planes = planes_by_area(faces)?;
-    let Some(&largest) = planes.first() else {
+    plane_datums(candidates, faces)
+}
+
+fn plane_datums(candidates: &DatumCandidates, faces: &Faces) -> Result<DefaultDatums> {
+    let flats = flats(candidates);
+    let Some(biggest) = largest(flats.iter().copied()) else {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
     };
-    let a = resting_face(&planes)?.unwrap_or(largest);
-    let a_ids = coplanar_ids(&planes, a)?;
-    let normal = a.direction()?;
-    let mut square = Vec::new();
-    for p in &planes {
-        if perpendicular(&p.direction()?, &normal) {
-            square.push(*p);
-        }
-    }
-    let Some(&b) = square.first() else {
+    let a = resting_face(&flats, faces)?.unwrap_or(biggest);
+    let a_ids = group_ids(&flats, a);
+    let normal = a.group.normal;
+    let square: Vec<Flat<'_>> = flats
+        .iter()
+        .copied()
+        .filter(|p| measure::perpendicular(p.group.normal, normal))
+        .collect();
+    let Some(b) = largest(square.iter().copied()) else {
         return Ok((a_ids, Vec::new(), Vec::new()));
     };
-    let b_normal = b.direction()?;
-    let mut c = Vec::new();
-    // square includes the nonempty primary plane group selected above.
-    for p in &square[1..] {
-        if perpendicular(&p.direction()?, &b_normal) {
-            c.push(p.id);
-            break;
-        }
-    }
-    Ok((a_ids, vec![b.id], c))
+    let c = largest(
+        square
+            .iter()
+            .copied()
+            .filter(|p| p.id != b.id && measure::perpendicular(p.group.normal, b.group.normal)),
+    );
+    Ok((a_ids, vec![b.id], c.map(|p| p.id).into_iter().collect()))
 }
 
-/// Greatest total area of split cylindrical faces, then largest diameter, then first in
-/// analysis order. Area favours a substantial locating seat over a short, broad collar.
-/// Do not combine different diameters
-/// into a datum: they establish the same nominal axis but are distinct datum features.
-fn primary_cylinder<'f>(cylinders: &[&'f Face]) -> Result<Option<&'f Face>> {
-    let mut best: Option<(&Face, f64, f64)> = None;
-    for &f in cylinders {
-        let radius = f.radius()?;
-        let mut area = 0.0;
-        for &g in cylinders {
-            if coaxial(f, g)? {
-                area += g.area()?;
-            }
-        }
-        if best.is_none_or(|(_, r, a)| area > a || (area == a && radius > r)) {
-            best = Some((f, radius, area));
-        }
-    }
-    Ok(best.map(|(f, _, _)| f))
-}
-
-/// Explicit turned-part detection: recognised turned-step (or boss) cylinders share one axis and
-/// dominate the lateral planar area. This admits auxiliary cross holes, flats and keyways,
-/// while a boss on a mostly prismatic body or steps on different axes retain plane datums.
-/// Only recognised principal diameters are candidates for A, never an auxiliary hole.
-pub(crate) fn turned_axis<'c>(
+/// The turned part's datum seat: quiddity's turned seats, largest first, less any seat with a
+/// thread or knurl on it (rough surfaces are evidence the part is turned, never a seat). None
+/// when the part is not turned or every seat is rough.
+pub(crate) fn turned_seat<'c>(
     ctx: &'c Ctx<'_>,
     answers: &Map<String, Value>,
-) -> Result<Option<&'c Face>> {
-    let mut ids = Vec::new();
-    // An interrupted, single-diameter shaft can be recognised only as a boss. Apply the
-    // same dominance and common-axis safeguards, rather than requiring multiple steps.
-    let family = if ctx.has_family("turned_steps") {
-        "turned_steps"
-    } else if ctx.has_family("turned_bodies") {
-        // #123 removes a nearly full-length OD boss. The body profile still names
-        // its external cylinders; preserve their datum role without making body
-        // questions or treating the bore as an external locating seat.
-        "turned_bodies"
-    } else {
-        "bosses"
-    };
-    for feature in ctx.features.iter().filter(|f| f.family == family) {
-        let external: HashSet<i64> = if family == "turned_bodies" {
-            feature
-                .get("profile")?
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|s| s["side"] == "external" && s["kind"] == "cylinder")
-                .filter_map(|s| s["face"].as_i64())
-                .collect()
-        } else {
-            HashSet::new()
-        };
-        for &id in feature.faces()? {
-            if family == "turned_bodies" && !external.contains(&id) {
-                continue;
-            }
-            if ctx.faces.at(id)?.is_cylinder() && !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-    }
-    let cylinders: Vec<_> = ids
-        .iter()
-        .map(|&i| ctx.faces.at(i))
-        .collect::<Result<_>>()?;
-    let Some(axis) = primary_cylinder(&cylinders)? else {
+) -> Result<Option<&'c AxisCandidate>> {
+    let Some(turned) = &ctx.candidates.turned else {
         return Ok(None);
     };
-    if !all(&cylinders, |f| same_axis(f, axis))? {
-        return Ok(None);
-    }
-    let turned_area = cylinders
+    let rough = rough_cylinders(ctx, answers)?;
+    Ok(turned
+        .seats
         .iter()
-        .try_fold(0.0, |sum, f| -> Result<f64> { Ok(sum + f.area()?) })?;
-    let mut lateral_area = 0.0;
-    for face in ctx.faces.iter().filter(|f| f.is_plane()) {
-        if !parallel(&face.direction()?, &axis.direction()?) {
-            lateral_area += face.area()?;
-        }
-    }
-    if turned_area <= lateral_area {
-        return Ok(None);
-    }
-    // Keep rough surfaces in the detection evidence, but never use them as a seat.
-    let excluded = rough_cylinders(ctx, answers)?;
-    let mut plain = Vec::new();
-    for &f in &cylinders {
-        let mut rough = false;
-        for &id in &excluded {
-            let g = ctx.faces.at(id)?;
-            if g.is_cylinder() && coaxial(f, g)? {
-                rough = true;
-                break;
-            }
-        }
-        if !rough {
-            plain.push(f);
-        }
-    }
-    primary_cylinder(&plain)
+        .filter_map(|&k| ctx.candidates.axes.get(k))
+        .find(|seat| !seat.faces.iter().any(|f| rough.contains(f))))
 }
 
 /// Known threads/knurls, from semantic PMI, recognition, or the effective diameter answer.
@@ -356,124 +280,50 @@ fn rough_cylinders(ctx: &Ctx<'_>, answers: &Map<String, Value>) -> Result<HashSe
 }
 
 pub(crate) fn defaults_with(ctx: &Ctx<'_>, answers: &Map<String, Value>) -> Result<DefaultDatums> {
-    match turned_axis(ctx, answers)? {
-        Some(axis) => turned_datums(&ctx.faces, axis, &recess_planes(ctx)?),
-        None => default_datums(&ctx.faces, false),
+    match turned_seat(ctx, answers)? {
+        Some(axis) => turned_datums(&ctx.candidates, &ctx.faces, axis, &poor_stops(ctx)),
+        None => plane_datums(&ctx.candidates, &ctx.faces),
     }
 }
 
-/// A recess's defining faces and end walls are poor axial stops. The recogniser's slot
-/// faces may include its end walls; its long-axis interval also identifies omitted ends.
-/// Also exclude blind-hole bottoms even when the recogniser lists only their bores.
-fn recess_planes(ctx: &Ctx<'_>) -> Result<HashSet<i64>> {
-    let mut ids = HashSet::new();
-    for f in &ctx.features {
-        if matches!(
-            f.family,
-            "slots" | "channels" | "pockets" | "section_recesses" | "holes"
-        ) {
-            for &id in f.faces()? {
-                if ctx.faces.at(id)?.is_plane() {
-                    ids.insert(id);
-                }
-            }
-        }
-        if f.family == "section_recesses"
-            && let Some(evidence) = f.get("evidence")?
-            && let Some(constituents) = evidence["constituent_faces"].as_array()
-        {
-            for id in constituents.iter().filter_map(Value::as_i64) {
-                if ctx.faces.at(id)?.is_plane() {
-                    ids.insert(id);
-                }
-            }
-        }
-        if matches!(f.family, "slots" | "channels") {
-            let end_frame = if f.get("end_direction")?.is_some() {
-                Some((
-                    f.vector("end_direction")?,
-                    [f.vector("end_lo")?, f.vector("end_hi")?],
-                ))
-            } else {
-                crate::features::end_planes(f.family, f.record()?)
-                    .map_err(|e| super::Error::Invalid(e.to_string()))?
-            };
-            if let Some((direction, ends)) = end_frame {
-                for p in ctx.faces.iter().filter(|p| p.is_plane()) {
-                    if parallel(&p.direction()?, &direction) {
-                        let centroid = p.centroid()?;
-                        if ends.iter().any(|end| {
-                            let offset = std::array::from_fn(|i| centroid[i] - end[i]);
-                            // Ordinary aligned endpoints can retain the 0.01-mm grid; converted
-                            // endpoints are exact. Keep the legacy half-step allowance plus
-                            // the 1e-6-mm geometry floor for the shared reader.
-                            dot(&offset, &direction).abs() <= 0.005001
-                        }) {
-                            ids.insert(p.id);
-                        }
-                    }
-                }
-            }
-        }
-        if f.family == "holes"
-            && f.get("bottom")?.and_then(Value::as_str) == Some("flat")
-            && let Some(depth) = f.optional_number("depth")?
-        {
-            let (location, direction) = (f.vector("location")?, f.vector("axis")?);
-            for p in ctx.faces.iter().filter(|p| p.is_plane()) {
-                let c = p.centroid()?;
-                let offset = [c[0] - location[0], c[1] - location[1], c[2] - location[2]];
-                if parallel(&p.direction()?, &direction)
-                    && (dot(&offset, &direction) - depth).abs() < 1e-4
-                {
-                    ids.insert(p.id);
-                }
-            }
-        }
-    }
-    Ok(ids)
+/// Poor axial stops: quiddity's recess faces (a recess's floors and walls, a slot's closed end
+/// walls, a blind hole's flat bottom) and the faces a slot or channel opens through, on its end
+/// plane.
+fn poor_stops(ctx: &Ctx<'_>) -> HashSet<i64> {
+    ctx.candidates
+        .planes
+        .iter()
+        .flat_map(|g| g.recess_faces.iter().chain(&g.at_open_end).copied())
+        .collect()
 }
 
-fn turned_datums(faces: &Faces, axis: &Face, recesses: &HashSet<i64>) -> Result<DefaultDatums> {
-    let mut a = Vec::new();
-    for face in faces.iter().filter(|f| f.is_cylinder()) {
-        if coaxial(face, axis)? {
-            a.push(face.id);
-        }
-    }
+fn turned_datums(
+    candidates: &DatumCandidates,
+    faces: &Faces,
+    axis: &AxisCandidate,
+    poor: &HashSet<i64>,
+) -> Result<DefaultDatums> {
+    let mut a = axis.faces.clone();
     a.sort_unstable();
-    let mut shoulders = Vec::new();
-    for face in planes_by_area(faces)? {
-        if parallel(&face.direction()?, &axis.direction()?) {
-            shoulders.push(face);
-        }
-    }
-    let seats: Vec<_> = shoulders
+    let shoulders: Vec<Flat<'_>> = flats(candidates)
+        .into_iter()
+        .filter(|f| measure::parallel(f.group.normal, axis.direction))
+        .collect();
+    let seats: Vec<Flat<'_>> = shoulders
         .iter()
         .copied()
-        .filter(|f| !recesses.contains(&f.id))
+        .filter(|f| !poor.contains(&f.id))
         .collect();
     let seats = if seats.is_empty() && shoulders.len() == 1 {
-        &shoulders
+        shoulders
     } else {
-        &seats
+        seats
     };
-    let b = match seats.first() {
-        Some(&largest) => coplanar_ids(seats, resting_face(seats)?.unwrap_or(largest))?,
+    let b = match largest(seats.iter().copied()) {
+        Some(biggest) => group_ids(&seats, resting_face(&seats, faces)?.unwrap_or(biggest)),
         None => Vec::new(),
     };
     Ok((a, b, Vec::new()))
-}
-
-fn coplanar_ids(planes: &[&Face], plane: &Face) -> Result<Vec<i64>> {
-    let mut ids = Vec::new();
-    for &p in planes {
-        if coplanar(p, plane)? {
-            ids.push(p.id);
-        }
-    }
-    ids.sort_unstable();
-    Ok(ids)
 }
 
 /// A primary axis locates a coaxial hole without a transverse datum or a shoulder. Require
@@ -492,35 +342,47 @@ pub(crate) fn axis_locates(bores: &[i64], datums: &Datums, faces: &Faces) -> Res
     let axis = faces.at(*first)?;
     for &id in bores {
         let face = faces.at(id)?;
-        if !face.is_cylinder() || !same_axis(face, axis)? {
+        if face.axis.is_none() || !same_axis(face, axis)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// `_resting_face`: in an assembly, the plane where the part meets another, the one with the
-/// most contact area (the first of equals); None where no plane touches anything.
-fn resting_face<'f>(planes: &[&'f Face]) -> Result<Option<&'f Face>> {
-    let touching: Vec<&Face> = planes
+/// `_resting_face`: in an assembly, the face where the part meets another, the one whose
+/// coplanar group among `flats` has the most contact area (the largest of equals); None where
+/// no face touches anything.
+fn resting_face<'c>(flats: &[Flat<'c>], faces: &Faces) -> Result<Option<Flat<'c>>> {
+    let touching: Vec<Flat<'c>> = flats
         .iter()
         .copied()
-        .filter(|p| py::truthy_opt(p.contact.as_ref()))
+        .filter(|f| {
+            faces
+                .get(f.id)
+                .is_some_and(|face| py::truthy_opt(face.contact.as_ref()))
+        })
         .collect();
-    let mut best: Option<(&Face, f64)> = None;
-    for &plane in &touching {
+    let mut totals = Vec::with_capacity(touching.len());
+    for plane in &touching {
         let mut area = 0.0;
-        for p in &touching {
-            if coplanar(p, plane)? {
-                area += contact_area(p)?;
-            }
+        for p in touching
+            .iter()
+            .filter(|p| std::ptr::eq(p.group, plane.group))
+        {
+            area += contact_area(faces.at(p.id)?)?;
         }
-        // max() keeps the first of equal keys.
-        if best.is_none_or(|(_, top)| area > top) {
-            best = Some((plane, area));
-        }
+        totals.push(area);
     }
-    Ok(best.map(|(f, _)| f))
+    let Some(most) = totals.iter().copied().reduce(f64::max) else {
+        return Ok(None);
+    };
+    Ok(largest(
+        touching
+            .iter()
+            .zip(&totals)
+            .filter(|&(_, &total)| total == most)
+            .map(|(&f, _)| f),
+    ))
 }
 
 fn contact_area(face: &Face) -> Result<f64> {
@@ -532,34 +394,31 @@ fn contact_area(face: &Face) -> Result<f64> {
 }
 
 /// `_datum_a_doubt`: why the largest plane may not be the primary datum, when another plane
-/// (coplanar faces together), facing elsewhere, is nearly as large.
-pub(crate) fn datum_a_doubt(faces: &Faces) -> Result<String> {
-    let mut groups: Vec<(&Face, f64)> = Vec::new();
-    for f in planes_by_area(faces)? {
-        let mut joined = false;
-        for group in groups.iter_mut() {
-            if coplanar(f, group.0)? {
-                group.1 += f.area()?;
-                joined = true;
-                break;
-            }
-        }
-        if !joined {
-            groups.push((f, f.area()?));
-        }
+/// (quiddity's coplanar group), facing elsewhere, is nearly as large. Each is named by its
+/// largest face.
+pub(crate) fn datum_a_doubt(candidates: &DatumCandidates) -> String {
+    let [first, second, ..] = candidates.planes.as_slice() else {
+        return String::new();
+    };
+    if second.area < 0.8 * first.area {
+        return String::new();
     }
-    sort_by_area(&mut groups);
-    // Both group indices are guarded by len() > 1.
-    if groups.len() > 1 && groups[1].1 >= 0.8 * groups[0].1 {
-        return Ok(format!(
-            "face {} is nearly as large as face {}; the primary datum is whichever the part is \
-             mounted on",
-            // The enclosing branch checks groups.len() > 1.
-            groups[1].0.id,
-            groups[0].0.id
-        ));
-    }
-    Ok(String::new())
+    let lead = |group: &PlaneCandidate| {
+        largest(
+            group
+                .faces
+                .iter()
+                .zip(&group.face_areas)
+                .map(|(&id, &area)| Flat { id, area, group }),
+        )
+        .map_or(-1, |f| f.id)
+    };
+    format!(
+        "face {} is nearly as large as face {}; the primary datum is whichever the part is \
+         mounted on",
+        lead(second),
+        lead(first)
+    )
 }
 
 /// `_datum_questions`: the letters in `propose`, A to C with their defaults (a letter beyond C
@@ -578,7 +437,7 @@ pub(crate) fn datum_questions(
         "Datums fix the part for measurement; tolerances refer to them. A datum is one \
          face, several coplanar faces, or a hole or boss (its axis)."
     };
-    let turned = turned_axis(ctx, answers)?.is_some();
+    let turned = turned_seat(ctx, answers)?.is_some();
     let mut basis_a = if turned {
         "The axis of the plain turned seat with the greatest total cylindrical area; \
          diameter breaks ties. Threads and knurls are excluded from locating seats."
@@ -836,13 +695,13 @@ fn square(feature: &Datum, datum: &Datum, faces: &Faces) -> Result<bool> {
         let Some(&i) = d.faces.first() else {
             return invalid("a datum needs at least one face");
         };
-        faces.at(i)?.direction()
+        direction(faces.at(i)?)
     };
     let (u, v) = (first(feature)?, first(datum)?);
     Ok(if feature.kind == datum.kind {
-        perpendicular(&u, &v)
+        measure::perpendicular(u, v)
     } else {
-        parallel(&u, &v)
+        measure::parallel(u, v)
     })
 }
 
@@ -983,25 +842,4 @@ pub(crate) fn hole_frames(
         }
     }
     out
-}
-
-#[cfg(test)]
-mod area_tests {
-    use super::sort_by_area;
-
-    #[test]
-    fn area_ties_cross_rounding_boundaries_and_scale_with_area() {
-        for (a, b) in [
-            (1.00000049, 1.00000051),
-            (1000.0, 1000.0009),
-            (0.0, 0.0000009),
-        ] {
-            let mut faces = [(0, a), (1, b)];
-            sort_by_area(&mut faces);
-            assert_eq!(faces.map(|(id, _)| id), [0, 1]);
-        }
-        let mut faces = [(0, 1.0), (1, 1.000002)];
-        sort_by_area(&mut faces);
-        assert_eq!(faces.map(|(id, _)| id), [1, 0]);
-    }
 }

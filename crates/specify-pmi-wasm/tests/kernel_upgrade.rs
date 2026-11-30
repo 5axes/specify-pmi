@@ -137,12 +137,83 @@ fn browser_resumes_v024_answers_on_bosses_with_corrected_end_heights() {
             json!(migrated)
         );
         assert!(snapshot["analysis"]["resume"]["unresolved"].is_null());
+        // #314 and the planner's turned envelope: the chamfered shaft's plan now measures the
+        // flats from the turned diameter's tangent (a curved end, which v0.2.4 dropped).
+        // v0.2.4 never asked those two rows, so they are open (the envelope's 2.6-8 is
+        // conveyed by the file's stored 3 from 10 to 8, which reaches the planner since
+        // decision 3, and since quiddity 8979d52a's D8 fix 12 is located once, by the file's
+        // stored 4.75 from 4);
+        // approved as suggested, they are written and read back as stated, and no other row
+        // changes (as feature_table's a_0_2 spindle).
+        let new: &[&str] = if name == "chamfer" {
+            &["length:planes:0.1-4", "length:planes:0.1-2.6"]
+        } else {
+            &[]
+        };
+        let review = session.review(&answers).unwrap();
+        let mut open: Vec<&str> = review["open"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        open.sort_unstable();
+        let mut want = new.to_vec();
+        want.sort_unstable();
+        assert_eq!(open, want, "{name}");
+        let mut approved = answers.clone();
+        for id in new {
+            let question = review["questions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|q| q["id"] == *id)
+                .unwrap();
+            approved.insert((*id).into(), question["default"].clone());
+        }
         assert!(
-            session.review(&answers).unwrap()["open"]
+            session.review(&approved).unwrap()["open"]
                 .as_array()
                 .unwrap()
                 .is_empty()
         );
+        if !new.is_empty() {
+            let fills: Map<String, Value> = approved
+                .iter()
+                .filter(|(id, _)| new.contains(&id.as_str()))
+                .map(|(id, v)| (id.clone(), v.clone()))
+                .collect();
+            let out = session.edit(&json!({ "fill": fills }).to_string());
+            assert_eq!(out["written"], json!(true), "{out}");
+            let bytes: Vec<u8> = serde_json::from_value(out["bytes"].clone()).unwrap();
+            let reopened = Session::open(name, &bytes).unwrap().snapshot();
+            let states = |snapshot: &Value| -> Vec<(String, Value)> {
+                snapshot["analysis"]["table"]["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r["id"].as_str().unwrap().to_string(), r["state"].clone()))
+                    .collect()
+            };
+            let (before, after) = (states(&snapshot), states(&reopened));
+            for id in new {
+                let row = |rows: &[(String, Value)]| {
+                    rows.iter().find(|(r, _)| r == id).map(|(_, s)| s.clone())
+                };
+                assert_eq!(row(&before), Some(json!("gap")), "{id}");
+                assert_eq!(row(&after), Some(json!("stated")), "{id}");
+            }
+            let others = |rows: Vec<(String, Value)>| -> Vec<_> {
+                rows.into_iter()
+                    .filter(|(id, _)| !new.contains(&id.as_str()))
+                    .collect()
+            };
+            assert_eq!(others(before), others(after));
+            assert_eq!(
+                reopened["analysis"]["resume"]["answers"],
+                snapshot["analysis"]["resume"]["answers"]
+            );
+        }
         for evidence in [Some(&base["evidence"]), None] {
             let out = session
                 .rematch_answers(base["answers"].as_object().unwrap(), evidence, None)
@@ -313,7 +384,7 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
     let mut total = 0;
     for (name, count, moved) in [
         ("golden_oriented_slots", 13, 0),
-        ("cgb217", 37, 5),
+        ("cgb217", 37, 9),
         ("ctc02_ap242", 34, 17),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -337,6 +408,11 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
         let moves: &[(&str, &str)] = match name {
             "golden_oriented_slots" => &[],
             "cgb217" => &[
+                // Equal through holes are one set (the hole-sets decision): the answers saved
+                // on each M8 clearance hole (function and position, holes:26 and holes:28)
+                // agree, so they are the set's (ec267075).
+                ("holes:26", "hole_patterns.set:26.28"),
+                ("holes:28", "hole_patterns.set:26.28"),
                 (
                     "hole_patterns.rectangle:10.13.16.19",
                     "hole_patterns.rectangle:10.11.13.14.16.17.19.20",
@@ -395,7 +471,13 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
         let (expected_answers, expected_migrations) = rekey_answers(expected, moves);
         let migrations = resumed["migrated"].as_array().cloned().unwrap_or_default();
         assert_eq!(migrations.len(), moved, "{name}");
-        assert_eq!(migrations, expected_migrations, "{name}");
+        // As a set: resume lists the set's migrations together (ec267075), after the others.
+        let sorted = |v: &[Value]| {
+            let mut v: Vec<String> = v.iter().map(Value::to_string).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(sorted(&migrations), sorted(&expected_migrations), "{name}");
         let resumed_answers = resumed_of(&expected_answers, &snapshot["analysis"]);
         assert_eq!(resumed["answers"], json!(resumed_answers), "{name}");
         if name == "cgb217" {
@@ -439,6 +521,18 @@ fn browser_sessions_resume_all_84_alpha7_answers_after_schema6_upgrade() {
                 .iter()
                 .find(|f| f["id"] == new)
                 .unwrap();
+            // A member's answer moved to its new set: the set's members name the hole.
+            if before["family"] == "holes" && after["family"] == "hole_patterns" {
+                assert!(
+                    after["members"]
+                        .as_array()
+                        .or_else(|| after["record"]["members"].as_array())
+                        .is_some_and(|m| m.contains(&json!(old))),
+                    "{name}: {old} -> {new}: {}",
+                    after["record"]
+                );
+                continue;
+            }
             assert_eq!(before["family"], after["family"]);
             let old_faces = before["faces"].as_array().unwrap();
             let new_faces = after["faces"].as_array().unwrap();

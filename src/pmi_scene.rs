@@ -210,8 +210,17 @@ impl Scene {
                 }
             }
             let mut result = encode(&semantic, graphics, metadata)?;
+            // The file scene's ids (renamed to the plan's stable ids for a file Specify wrote),
+            // by collection and index, so the combined notes block is keyed as its rows are.
+            let mut file_ids = BTreeMap::new();
             if foreign {
-                let file = self.file(loaded, self.names(loaded, Some(analysis))?, comparison)?;
+                let (file, index) = self.file_indexed(
+                    loaded,
+                    self.names(loaded, Some(analysis))?,
+                    comparison,
+                    None,
+                )?;
+                file_ids = index;
                 merge(&mut result, file, comparison)?;
             } else if comparison {
                 // Replace plans rebuild Specify requirements; keep CAD requirements even
@@ -275,6 +284,18 @@ impl Scene {
                         Some(&self.read.identifiers.parts[self.index]),
                     )
                     .map_err(|e| e.to_string())
+                    .map(|mut original| {
+                        for (id, (collection, i)) in file_ids {
+                            if let Some(slot) = original
+                                .ids
+                                .get_mut(&collection)
+                                .and_then(|ids| ids.get_mut(i))
+                            {
+                                *slot = id;
+                            }
+                        }
+                        original
+                    })
                 })
                 .transpose()?;
             notes::combined(&mut result, &semantic, original.as_ref(), loaded)?;

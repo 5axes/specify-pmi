@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use super::datums::datum_of;
 use super::mates::suggestion;
 use super::py::{self, fmt, object, sentence};
-use super::records::{Ctx, Datums, Faces, Feature};
+use super::records::{Ctx, Datums, Feature};
 use super::{Characteristic, Error, GENERAL, NONE, Question, Result, invalid};
 use crate::choices;
 use crate::locations;
@@ -55,44 +55,43 @@ impl<'a> Target<'a> {
     }
 }
 
-/// `_bores`: the cylinder faces among `ids` at `diameter`: a hole's bore, not its drill point
-/// or counterbore.
-pub(crate) fn bores(ids: &[i64], diameter: f64, faces: &Faces) -> Result<Vec<i64>> {
+/// A hole's bore faces, as quiddity reports them (`HoleRecord.bore_faces`): its own cylinder
+/// faces, not its drill point, floor or counterbores. An analysis from before the field is
+/// refused: analyse the part again.
+pub(crate) fn bores_of(hole: &Feature<'_>) -> Result<Vec<i64>> {
+    match hole.get("bore_faces")? {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| {
+                i.as_i64().ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "feature {}: 'bore_faces' are not face numbers",
+                        hole.id
+                    ))
+                })
+            })
+            .collect(),
+        Some(_) => invalid(format!("feature {}: 'bore_faces' is not a list", hole.id)),
+        None => invalid(format!(
+            "feature {}: the record has no 'bore_faces' (an analysis from before quiddity \
+             0.7.0-rc.4): analyse the part again",
+            hole.id
+        )),
+    }
+}
+
+/// A target's bore faces: each of its holes' ([`bores_of`]), in member order.
+pub(crate) fn target_bores(target: &Target<'_>, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
+    let ids: &[&str] = if target.members.is_empty() {
+        std::slice::from_ref(&target.id)
+    } else {
+        &target.members
+    };
     let mut out = Vec::new();
-    for &i in ids {
-        let face = faces.at(i)?;
-        // face.get("radius", 0): a cylinder with no radius is no bore.
-        if face.is_cylinder() && (2.0 * face.radius.unwrap_or(0.0) - diameter).abs() < 1e-6 {
-            out.push(i);
-        }
+    for id in ids {
+        out.extend(bores_of(ctx.feature(id)?)?);
     }
     Ok(out)
-}
-
-/// Live analysis reports hole diameters to six significant digits. Recover a
-/// bore from that rounding only when the exact-radius test found no carrier.
-pub(crate) fn table_bores(ids: &[i64], diameter: f64, ctx: &Ctx<'_>) -> Result<Vec<i64>> {
-    let exact = bores(ids, diameter, &ctx.faces)?;
-    if !exact.is_empty() || !ctx.has_table() {
-        return Ok(exact);
-    }
-    let nominal = crate::pyfmt::g(diameter);
-    Ok(ids
-        .iter()
-        .copied()
-        .filter(|&id| {
-            ctx.faces.at(id).is_ok_and(|f| {
-                f.is_cylinder()
-                    && f.radius
-                        .is_some_and(|r| crate::pyfmt::g(2.0 * r) == nominal)
-            })
-        })
-        .collect())
-}
-
-/// `_bores_of`: a hole feature's bore faces.
-pub(crate) fn bores_of(hole: &Feature<'_>, faces: &Faces) -> Result<Vec<i64>> {
-    bores(hole.faces()?, hole.number("diameter")?, faces)
 }
 
 /// One part of `_hole_key`: a hole's record rounded, so equal holes compare equal.
@@ -122,10 +121,9 @@ pub(crate) fn hole_key<'a>(
     target: &Target<'a>,
     hole: &Feature<'a>,
     frames: &[String],
-    faces: &Faces,
     datums: &Datums,
 ) -> Result<HoleKey<'a>> {
-    if datum_of(&bores_of(hole, faces)?, datums).is_some() {
+    if datum_of(&bores_of(hole)?, datums).is_some() {
         return Ok(HoleKey::Datum(target.id));
     }
     let rounded = |key: &str| -> Result<Option<f64>> {
@@ -168,7 +166,7 @@ pub(crate) fn hole_questions(
     process: &str,
 ) -> Result<Vec<Question>> {
     let diameter = hole.number("diameter")?;
-    let bores = table_bores(&target.faces, diameter, ctx)?;
+    let bores = target_bores(target, ctx)?;
     let count = target.members.len().max(1);
     let mut label = if count > 1 {
         format!("{count}× Ø{} holes", fmt(diameter)?)
@@ -265,7 +263,7 @@ pub(crate) fn hole_questions(
     let depth = if py::is_str(hole.get("bottom")?, "through") {
         None
     } else {
-        hole.optional_number("depth")?
+        ctx.hole_depth(hole)?
     };
     let mut described =
         choices::describe(&qid, &options, Some(diameter)).map_err(Error::Invalid)?;
@@ -297,8 +295,14 @@ pub(crate) fn hole_questions(
             basis += &format!(" Default minimum full thread: {} mm.", fmt(full)?);
         }
     }
+    // A hole left general is sized by the planner's rows. Where no dimensions are planned (a
+    // face cannot be measured) Save writes nothing for it and refuses it, so it is not
+    // offered: the question stays open, with the reason.
+    let unplanned = crate::dimensioning::unplanned_in(ctx.analysis)
+        .filter(|_| py::is_str(Some(&default), GENERAL));
     let mut out = vec![Question {
-        default: Some(default.clone()),
+        default: unplanned.is_none().then(|| default.clone()),
+        reason: unplanned.clone().unwrap_or_default(),
         options: options.clone(),
         why,
         title: Some(label.clone()),
@@ -307,8 +311,12 @@ pub(crate) fn hole_questions(
         choices: described,
         diameter: Some(diameter),
         depth,
-        basis,
-        source: Some(source),
+        basis: if unplanned.is_some() {
+            String::new()
+        } else {
+            basis
+        },
+        source: unplanned.is_none().then_some(source),
         mate,
         ..Question::new(
             qid.clone(),
@@ -454,7 +462,7 @@ pub(crate) fn hole_questions(
     }
     // Located by ± dimensions: how closely, from the selected datum planes.
     if let Some(planes) = planes
-        && !locations::references(planes, &hole.vector("axis")?, &ctx.faces)?.is_empty()
+        && locatable(planes, &bores_of(hole)?, &ctx.faces)?
     {
         out.push(Question {
             default: Some(Value::from(locations::TOLERANCES[0])),
@@ -627,6 +635,7 @@ pub(crate) fn hole_requirements(
     bores: &[i64],
     feature: &Feature<'_>,
     hole: &Feature<'_>,
+    blind_depth: Option<f64>,
     process: &str,
 ) -> Result<Vec<Map<String, Value>>> {
     if py::is_str(Some(value), GENERAL) {
@@ -669,10 +678,15 @@ pub(crate) fn hole_requirements(
     if kind == "tapped" {
         let pitch = standards::lookup(&PITCH, spec)
             .ok_or_else(|| Error::Invalid(crate::pyfmt::repr_str(spec)))?;
-        let depth = hole.get("depth")?;
         let through = py::is_str(hole.get("bottom")?, "through");
-        let full_thread = match depth {
-            _ if through => depth.cloned().unwrap_or(Value::Null),
+        // A blind drill depth is from the surface the hole opens on (#316), as its bore depth.
+        let depth = if through {
+            hole.get("depth")?.cloned()
+        } else {
+            blind_depth.map(Value::from)
+        };
+        let full_thread = match &depth {
+            _ if through => depth.clone().unwrap_or(Value::Null),
             None => Value::Null,
             Some(depth) => match full.filter(|&f| f != 0.0) {
                 Some(full) => Value::from(full),
@@ -701,7 +715,7 @@ pub(crate) fn hole_requirements(
                 Value::from(py::is_str(hole.get("bottom")?, "drill_point")),
             ),
             ("drill_diameter", Value::from(d)),
-            ("drill_depth", depth.cloned().unwrap_or(Value::Null)),
+            ("drill_depth", depth.unwrap_or(Value::Null)),
             ("full_thread", full_thread),
         ] {
             req.insert(key.into(), v);
@@ -724,4 +738,46 @@ pub(crate) fn hole_requirements(
         req.insert("clearance_for".into(), Value::from(spec));
     }
     Ok(vec![req])
+}
+
+/// Whether some plane of `planes` (each one or more coplanar faces) locates the hole with bore
+/// faces `bores`: haecceity measures the hole's axis from it (`measure::between_values`; on the
+/// plane is a location too). A face's exact plane and axis are the analysis's; an older
+/// analysis without them gives its recorded normal and centroid, or axis, instead.
+fn locatable(planes: &[Vec<i64>], bores: &[i64], faces: &super::records::Faces) -> Result<bool> {
+    use haecceity::measure::{Axis, MeasureRefusal, Plane, between_values};
+    let plane = |f: &super::records::Face| {
+        f.plane.or_else(|| {
+            f.is_plane()
+                .then_some(Plane::new(f.direction?, f.centroid?))
+        })
+    };
+    let axis = |f: &super::records::Face| {
+        f.axis.or_else(|| {
+            f.is_cylinder()
+                .then_some(Axis::new(f.origin?, f.direction?, f.radius?))
+        })
+    };
+    // Face ids are non-negative: the analysis numbers its faces from 0.
+    let index = |id: i64| usize::try_from(id).unwrap_or(usize::MAX);
+    let to = bores
+        .iter()
+        .map(|&i| {
+            let f = faces.at(i)?;
+            Ok((index(i), plane(f), axis(f)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for reference in planes {
+        let from = reference
+            .iter()
+            .map(|&i| Ok((index(i), plane(faces.at(i)?))))
+            .collect::<Result<Vec<_>>>()?;
+        if matches!(
+            between_values(&from, &to),
+            Ok(_) | Err(MeasureRefusal::SameLevel)
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

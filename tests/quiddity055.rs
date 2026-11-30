@@ -17,16 +17,14 @@ fn edit(part: &part::LoadedPart, list: Value) -> writer::apply::Applied {
 }
 
 #[test]
-fn mfcad_10127_gets_a_length_on_the_y_level() {
+fn mfcad_10127_conveys_the_y_level_by_the_holes_depth() {
+    // The Y level 8.17 is the floor of hole 10.11.16 (face 8 is on its axis), entered from
+    // the located plane 4.9. Since quiddity stage 2 (no silent drops) the plan conveys the
+    // level by that depth instead of a length from B (was length:planes:5-8.17, 15.0278).
     let Some(part) = corpus_part("mfcadpp/10127.step") else {
         return;
     };
     let analysis = api::analyse(&part).unwrap();
-    let id = "length:planes:5-8.17";
-    let row = rows(&analysis)
-        .iter()
-        .find(|r| r["id"] == id)
-        .expect("10127: missing length:planes:5-8.17 on the Y level");
     assert!(
         analysis["features"]
             .as_array()
@@ -34,15 +32,64 @@ fn mfcad_10127_gets_a_length_on_the_y_level() {
             .iter()
             .any(|f| f["id"] == "step_levels:8.17" && f["record"]["height_axis"] == "y")
     );
-    assert_eq!(row["state"], "gap");
-    assert_eq!(row["faces"], json!([8, 17]));
-    assert_eq!(row["suggestion"], "15.0278 ±0.2 from B");
-    let written = edit(&part, json!({"accept_suggestions": [id]}));
-    let saved = api::analyse(&part::load_bytes("10127.step", written.bytes).unwrap()).unwrap();
     assert!(
-        rows(&saved)
+        !rows(&analysis)
             .iter()
-            .any(|r| r["id"] == id && r["state"] == "stated")
+            .any(|r| r["id"] == "length:planes:5-8.17")
+    );
+    let input: quiddity::dimensioning::Input =
+        serde_json::from_value(analysis["dimensioning"].clone()).unwrap();
+    let (required, conveyed) = quiddity::dimensioning::plan(&input);
+    let depth = "dim:hole:10.11.16/bore.depth";
+    let level = conveyed
+        .iter()
+        .find(|c| c.id.ends_with("/to/plane:8.17/1"))
+        .expect("10127: the Y level is neither stated nor conveyed");
+    assert_eq!(level.by, [depth]);
+    assert_eq!(
+        level.why,
+        "a depth measures it: a floor of the hole, entered from a located face"
+    );
+    // The depth, from plane 4.9 to the floor: 17.2399 - 11.5125 = 5.7274 (haecceity), published
+    // to 0.01 mm as the hole's depth.
+    let planned = required.iter().find(|r| r.id == depth).unwrap();
+    let between = |a, b| {
+        haecceity::measure::between(&part.part, &[a], &[b])
+            .unwrap()
+            .distance
+    };
+    assert!(
+        (planned.nominal - between(4, 8)).abs() < 0.005,
+        "{}",
+        planned.nominal
+    );
+    assert!((between(4, 8) - between(9, 17)).abs() < 1e-9);
+    // Both ends are on the drawing: the hole's row (its depth) and the entry plane's length.
+    let open = |id: &str| {
+        rows(&analysis)
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("10127: no row {id}"))
+            .clone()
+    };
+    let entry = open("length:planes:4.9-5");
+    assert_eq!(entry["suggestion"], "20.755185 ±0.2 from B");
+    open("hole.function:holes:10.11.16");
+    let ids = ["hole.function:holes:10.11.16", "length:planes:4.9-5"];
+    let written = edit(&part, json!({"accept_suggestions": ids}));
+    let saved = api::analyse(&part::load_bytes("10127.step", written.bytes).unwrap()).unwrap();
+    for id in ids {
+        assert!(
+            rows(&saved)
+                .iter()
+                .any(|r| r["id"] == id && r["state"] == "stated"),
+            "{id}"
+        );
+    }
+    assert!(
+        !rows(&saved)
+            .iter()
+            .any(|r| r["id"] == "length:planes:5-8.17")
     );
 }
 
@@ -67,16 +114,19 @@ fn mfcad_10127_keeps_the_length_on_published_shallow_levels() {
         .find(|r| r["id"] == "length:planes:20-25")
         .expect("10127: preserve the independent length on faces 20 and 25");
     assert_eq!(row["faces"], json!([25]));
-    assert_eq!(row["suggestion"], "4.23656 ±0.1 from face 20");
+    // The suggestion shows the nominal as the writer writes it (six decimals, 2c51dd94).
+    assert_eq!(row["suggestion"], "4.236564 ±0.1 from face 20");
 }
 
 #[test]
-fn ftc07_keeps_stated_location_between_retired_levels_as_other_pmi() {
+fn ftc07_stated_location_between_retired_levels_is_the_planned_row_when_machined() {
     let Some(part) = corpus_part("nist/nist_ftc_07_asme1_rd.stp") else {
         return;
     };
-    // Quiddity 0.5.4 included 84 and 173 in its planner ladder. 0.5.5 drops them
-    // from its ladder. An independently stated location still belongs to the file.
+    // Quiddity 0.5.4 included 84 and 173 in its planner ladder. 0.5.5 drops them from its
+    // ladder: they are 1 degree draft faces. Draft by process (Paul 29 Nov): FTC-07 is machined
+    // (no process answered), so the plan locates 173 from 84 along their normal, and the
+    // independently stated location is that row, stated, no longer Other PMI.
     let mut intent = rules::Intent::new(serde_json::to_value(&part.binding).unwrap());
     intent.requirements.push(
         json!({
@@ -108,40 +158,28 @@ fn ftc07_keeps_stated_location_between_retired_levels_as_other_pmi() {
                 .all(|face| !r["faces"].as_array().unwrap().contains(&json!(face)))
     }));
     assert!(
-        analysis["table"]["file_pmi"]
+        !analysis["table"]["file_pmi"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["type"] == "Location_LinearDistance" && r["faces"] == json!([84, 173])),
-        "FTC-07: location between the retired levels must appear under Other PMI"
+            .any(|r| r["faces"] == json!([84, 173])),
+        "FTC-07: the stated location is the plan's row, not Other PMI"
     );
-    assert!(
-        !rows(&analysis)
+    let stated = |analysis: &Value| {
+        rows(analysis)
             .iter()
-            .any(|r| r["id"] == "length:planes:84-173")
-    );
+            .find(|r| r["id"] == "length:planes:84-173")
+            .expect("FTC-07: the planned row 173 from 84")
+            .clone()
+    };
+    let row = stated(&analysis);
+    assert_eq!(row["state"], "stated");
+    assert_eq!(row["value"], "9.517274 ±0.1");
 
+    // An unrelated edit keeps the file's location as it is.
     let output = edit(&annotated, json!({"fill": {"part.coating": "anodised"}}));
-    let read = |bytes: &[u8]| haecceity::p21::Document::parse(bytes.to_vec()).unwrap();
-    let original = read(&annotated.bytes);
-    let saved = read(&output.bytes);
-    let item = analysis["table"]["file_pmi"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["type"] == "Location_LinearDistance")
-        .unwrap();
-    let entity = item["id"]
-        .as_str()
-        .unwrap()
-        .strip_prefix("file_pmi:#")
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(
-        saved.bytes()[saved.span(entity).unwrap()],
-        original.bytes()[original.span(entity).unwrap()]
-    );
+    let saved = api::analyse(&part::load_bytes("ftc07.step", output.bytes).unwrap()).unwrap();
+    assert_eq!(stated(&saved), row);
 }
 
 #[test]
@@ -156,7 +194,6 @@ fn threaded_connector_109_has_no_length_for_the_supporting_cap() {
             .any(|r| r["id"] == "length:planes:159-215"),
         "threaded_connector_109: cap 215 is only supporting evidence"
     );
-    assert_eq!(analysis["dimensioning"]["supporting_faces"], json!([215]));
 }
 
 #[test]
@@ -258,7 +295,7 @@ fn grm05_keeps_its_questions_and_three_lengths() {
         ("part.process", json!("machined")),
         ("length:planes:2-3", json!("14 ±0.2 from B")),
         ("length:planes:2-5", json!("5 ±0.1 from B")),
-        ("length:planes:2-8", json!("18 ±0.2 from B")),
+        ("length:planes:3-8", json!("32 ±0.3 from face 3")),
     ];
     assert_eq!(
         questions
@@ -322,9 +359,10 @@ fn ftc07_tilted_length_is_stated_changeable_and_removable() {
     let stated = row(&before);
     assert_eq!(stated["state"], "stated");
     assert_eq!(stated["value"], "258.205 ±0.5");
+    // Draft by process (Paul 29 Nov): machined, so 173 from 84 is the plan's own row too, and
+    // nothing is left under Other PMI.
     let other = &before["table"]["file_pmi"];
-    assert_eq!(other.as_array().unwrap().len(), 1);
-    assert_eq!(other[0]["faces"], json!([84, 173]));
+    assert_eq!(other.as_array().unwrap().len(), 0);
 
     let changed = edit(
         &annotated,
@@ -358,7 +396,7 @@ fn ftc07_has_measured_step_rows_on_all_three_axes() {
             "x",
             "step_levels:201",
             "length:planes:42-201",
-            "297.253 ±0.5 from face 42",
+            "297.252811 ±0.5 from face 42",
         ),
         (
             "y",
@@ -367,10 +405,13 @@ fn ftc07_has_measured_step_rows_on_all_three_axes() {
             "16.51 ±0.2 from A",
         ),
         (
+            // Rigid-motion-invariant inclined origin (quiddity rc.4): the 1 degree line's
+            // root is plane 84 (smaller face ids), so 166.170 is located from it, not 138.121
+            // from 254.257 (174.397 - 36.2767).
             "z",
             "step_levels:166.170",
-            "length:planes:166.170-254.257",
-            "138.121 ±0.5 from faces 254, 257",
+            "length:planes:84-166.170",
+            "36.276704 ±0.3 from face 84",
         ),
     ] {
         assert!(

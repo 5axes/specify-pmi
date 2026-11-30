@@ -22,13 +22,14 @@ pub(super) fn planner(required: &Required) -> String {
         // The role is the planner's stated measurement name, e.g. bore.depth. Faces
         // already identify the feature; arena IDs, nominal values and tolerance do not.
         Kind::Size { role, .. } => format!("measure={role}"),
-        Kind::Location { axis, .. } => format!(
+        // A location along an inclined plane's normal (no principal axis) is `axis=normal`.
+        Kind::Location { .. } => format!(
             "axis={}",
-            match axis {
-                0 => "x",
-                1 => "y",
-                2 => "z",
-                _ => "unknown",
+            match required.kind.axis() {
+                Some(0) => "x",
+                Some(1) => "y",
+                Some(2) => "z",
+                _ => "normal",
             }
         ),
         _ => format!("measure={}", UNRECOGNISED.to_lowercase()),
@@ -181,7 +182,7 @@ mod tests {
             r.kind = Kind::Location {
                 from: support.clone(),
                 to: support.clone(),
-                axis,
+                direction: quiddity::dimensioning::axis_direction(axis),
             };
             assert_eq!(planner(&r), text);
         }

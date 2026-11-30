@@ -454,95 +454,40 @@ fn limits(key: &str, value: &str, nominal: f64, fits: bool) -> Result<DimensionT
 }
 
 /// `_distance`: from `extra`'s reference (coplanar flat faces) to its faces: a parallel level,
-/// or one hole's axis.
+/// or one hole's axis, as haecceity measures it (`measure::between_values`) from the faces'
+/// exact planes and axes. Its refusals are worded here.
 fn distance(key: &str, extra: &Map<String, Value>, chosen: &[&Face], faces: &Faces) -> Result<f64> {
+    use haecceity::measure::{MeasureRefusal as R, between_values};
     let Some(given @ Value::Array(_)) = extra.get("reference") else {
         return invalid(format!("{key}: measure a distance from flat faces"));
     };
     let Some(reference) = pick(given, faces) else {
         return invalid(format!("{key}: a reference face does not exist"));
     };
-    if reference.is_empty() || !reference.iter().all(|f| f.is_plane()) {
-        return invalid(format!("{key}: measure a distance from flat faces"));
-    }
-    if reference
-        .iter()
-        .any(|r| chosen.iter().any(|c| c.id == r.id))
-    {
-        return invalid(format!("{key}: a face cannot be measured from itself"));
-    }
-    // The empty-reference check returned above.
-    let n = reference[0].direction()?;
-    for f in &reference {
-        if !parallel(&f.direction()?, &n) {
-            return invalid(format!("{key}: the faces measured from must be parallel"));
-        }
-    }
-    // The empty-reference check returned above.
-    let base = dot(&reference[0].centroid()?, &n);
-    for f in &reference {
-        if (dot(&f.centroid()?, &n) - base).abs() > 1e-4 {
-            return invalid(format!(
-                "{key}: the faces measured from must be at one level"
-            ));
-        }
-    }
-    let distance = if chosen.iter().all(|f| f.is_plane()) {
-        for f in chosen {
-            if !parallel(&f.direction()?, &n) {
-                return invalid(format!(
-                    "{key}: a distance runs to faces parallel to its reference"
-                ));
+    // Face ids are non-negative: the analysis numbers its faces from 0.
+    let index = |f: &Face| usize::try_from(f.id).unwrap_or(usize::MAX);
+    let from: Vec<_> = reference.iter().map(|f| (index(f), f.plane)).collect();
+    let to: Vec<_> = chosen.iter().map(|f| (index(f), f.plane, f.axis)).collect();
+    match between_values(&from, &to) {
+        Ok(measured) => Ok(measured.distance),
+        Err(refusal) => invalid(format!(
+            "{key}: {}",
+            match refusal {
+                R::NoReference | R::ReferenceNotFlat { .. } => "measure a distance from flat faces",
+                R::NoTarget => "pick the faces it applies to",
+                R::MeasuredFromItself { .. } => "a face cannot be measured from itself",
+                R::ReferenceNotParallel { .. } => "the faces measured from must be parallel",
+                R::ReferenceNotOneLevel { .. } => "the faces measured from must be at one level",
+                R::TargetNotParallel { .. } => "a distance runs to faces parallel to its reference",
+                R::TargetNotOneLevel { .. } => "the faces measured to must be at one level",
+                R::TargetNotOneAxis { .. } => "a distance runs to one hole's axis",
+                R::AxisAcrossReference => "a hole's axis must run along the faces measured from",
+                R::SameLevel => "those faces are at the same level",
+                R::TargetMixed => "a distance runs to flat faces or to one hole",
+                _ => "a face picked does not exist",
             }
-        }
-        let level = dot(&chosen[0].centroid()?, &n);
-        for f in chosen {
-            if (dot(&f.centroid()?, &n) - level).abs() > 1e-4 {
-                return invalid(format!("{key}: the faces measured to must be at one level"));
-            }
-        }
-        (level - base).abs()
-    } else if chosen.iter().all(|f| f.is_cylinder()) {
-        let mut feet: Vec<[f64; 3]> = Vec::new();
-        for f in chosen {
-            let foot = foot(f)?.map(|x| round(x, 3));
-            if !feet.contains(&foot) {
-                feet.push(foot);
-            }
-        }
-        if feet.len() != 1 {
-            return invalid(format!("{key}: a distance runs to one hole's axis"));
-        }
-        if dot(&chosen[0].direction()?, &n).abs() > 1e-6 {
-            return invalid(format!(
-                "{key}: a hole's axis must run along the faces measured from"
-            ));
-        }
-        (dot(&chosen[0].origin()?, &n) - base).abs()
-    } else {
-        return invalid(format!(
-            "{key}: a distance runs to flat faces or to one hole"
-        ));
-    };
-    if distance < 1e-4 {
-        return invalid(format!("{key}: those faces are at the same level"));
+        )),
     }
-    Ok(distance)
-}
-
-/// `_foot`: the point of a cylinder's axis nearest the origin: faces of one hole share it.
-fn foot(cylinder: &Face) -> Result<[f64; 3]> {
-    let (o, a) = (cylinder.origin()?, cylinder.direction()?);
-    let t = dot(&o, &a);
-    Ok([o[0] - t * a[0], o[1] - t * a[1], o[2] - t * a[2]])
-}
-
-fn parallel(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    (dot(a, b).abs() - 1.0).abs() < 1e-6
-}
-
-fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-    0.0 + a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// `_finish`: `Ra 0.8`, from `Ra 0.8`, `ra0.8` or `0.8`: roughness in micrometres.

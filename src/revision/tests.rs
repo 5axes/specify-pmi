@@ -176,7 +176,7 @@ fn change(f: &Feature, class: &str) -> FeatureChange {
         became: String::new(),
         at,
         place: Place::default(),
-        axis: along(&f.record).map(|(k, _, _)| k),
+        axis: None,
         there: vec![],
         new_faces: vec![],
         old_faces: vec![],
@@ -184,50 +184,51 @@ fn change(f: &Feature, class: &str) -> FeatureChange {
 }
 
 #[test]
-fn small_holes_on_a_large_part_only_fold_in_the_same_place() {
-    // Positions on a metre-scale part, 10 mm apart: the former box-scaled tolerance
-    // folded these Ø6 holes. Folding no longer receives the part's bounds at all.
+fn holes_fold_only_as_quiddity_replaces_them() {
+    // Whether the new hole is in the old one's place is quiddity's (`replacements`: the axes
+    // on one line, the distance along it free); fold only words the pair.
     let old = feature(
         "holes",
         "holes:1",
         json!({"diameter":6.,"depth":10.,"bottom":"through", "axis":[0.,0.,1.],"location":[520.,520.,0.]}),
         vec![1],
     );
-    let mut new = feature(
+    let new = feature(
         "holes",
         "holes:2",
-        json!({"diameter":6.,"depth":7.,"bottom":"through", "cbore":{"diameter":12.,"depth":3.}, "axis":[0.,0.,1.],"location":[530.,520.,3.]}),
+        json!({"diameter":6.,"depth":7.,"bottom":"through", "cbore":{"diameter":12.,"depth":3.}, "axis":[0.,0.,1.],"location":[520.2,520.,3.]}),
         vec![2],
     );
+    let none = BTreeSet::new();
     let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
     fold(
         &mut changes,
         std::slice::from_ref(&old),
         std::slice::from_ref(&new),
-        &Part::new(vec![], vec![], vec![]),
-        &Part::new(vec![], vec![], vec![]),
+        [&none, &none],
+        &BTreeMap::new(),
     );
     assert_eq!(
         changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
         ["orphaned", "new"]
     );
-    // The mouth can move along the bore axis; rounding by 0.2 mm across it still pairs.
-    new.record
-        .insert("location".into(), json!([520.2, 520., 3.]));
     let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
+    let what = changes[1].what.clone();
     fold(
         &mut changes,
         &[old],
         &[new],
-        &Part::new(vec![], vec![], vec![]),
-        &Part::new(vec![], vec![], vec![]),
+        [&none, &none],
+        &BTreeMap::from([("holes:1".to_string(), "holes:2".to_string())]),
     );
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].class, "replaced");
+    assert_eq!(changes[0].new.as_deref(), Some("holes:2"));
+    assert_eq!(changes[0].became, what);
 }
 
 #[test]
-fn distant_small_patterns_on_a_large_part_do_not_fold() {
+fn patterns_fold_only_as_quiddity_replaces_them() {
     let old = feature(
         "hole_patterns",
         "hole_patterns.bolt_circle:1.2",
@@ -237,131 +238,106 @@ fn distant_small_patterns_on_a_large_part_do_not_fold() {
     let new = feature(
         "hole_patterns",
         "hole_patterns.bolt_circle:3.4",
-        json!({"diameter":12.,"center":[530.,520.,0.]}),
+        json!({"diameter":16.,"center":[520.,520.,0.]}),
         vec![3, 4],
+    );
+    let none = BTreeSet::new();
+    let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
+    fold(
+        &mut changes,
+        std::slice::from_ref(&old),
+        std::slice::from_ref(&new),
+        [&none, &none],
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
+        ["orphaned", "new"]
     );
     let mut changes = vec![change(&old, "orphaned"), change(&new, "new")];
     fold(
         &mut changes,
         &[old],
         &[new],
-        &Part::new(vec![], vec![], vec![]),
-        &Part::new(vec![], vec![], vec![]),
+        [&none, &none],
+        &BTreeMap::from([(
+            "hole_patterns.bolt_circle:1.2".to_string(),
+            "hole_patterns.bolt_circle:3.4".to_string(),
+        )]),
     );
     assert_eq!(
         changes.iter().map(|c| c.class.as_str()).collect::<Vec<_>>(),
-        ["orphaned", "new"]
+        ["replaced"]
     );
 }
 
 #[test]
 fn chamfer_continuation_requires_carried_faces_matching_sizes_and_tangent_fillet_connections() {
-    let bevel = |id: &str, face, leg| {
+    // Which chamfers continue round new fillets (carried faces, the same sizes, smooth edges
+    // to the fillets) is quiddity's (`continuations`); the report says each continued chamfer
+    // once, its continuing chamfers absorbed.
+    let bevel = |id: &str, face| {
         feature(
             "chamfers",
             id,
-            json!({"leg1":leg,"leg2":leg,"angle":45.}),
+            json!({"leg1":1.,"leg2":1.,"angle":45.}),
             vec![face],
         )
     };
-    let old = bevel("chamfers:1", 1, 1.);
-    let anchor = bevel("chamfers:10", 10, 1.);
-    let corner1 = bevel("chamfers:11", 11, 1.);
-    let bridge = bevel("chamfers:12", 12, 1.);
-    let corner2 = bevel("chamfers:13", 13, 1.);
-    let separate = bevel("chamfers:30", 30, 1.);
-    let resized = bevel("chamfers:31", 31, 2.);
-    let sharp_join = bevel("chamfers:32", 32, 1.);
-    let fillet = feature("fillets", "fillets:20", json!({"radius":5.}), vec![20]);
-    let new = vec![
-        anchor, corner1, bridge, corner2, separate, resized, sharp_join, fillet,
+    let old = bevel("chamfers:1", 1);
+    let new = [
+        bevel("chamfers:11", 11),
+        bevel("chamfers:12", 12),
+        bevel("chamfers:30", 30),
     ];
     let mut corr = report().correspondence.unwrap();
-    // quiddity's correspondence records are non-exhaustive: build them as stored.
-    corr.faces.push(
-        serde_json::from_value(json!({"old": 1, "class": Class::Carried, "new": 10})).unwrap(),
-    );
-    let face = |index, ns: &[(usize, &str)]| -> qc::FaceFingerprint {
+    corr.continuations = vec![
         serde_json::from_value(json!({
-            "index": index,
-            "surface": "plane",
-            "parameters": {},
-            "axis": null,
-            "support": null,
-            "area": null,
-            "centroid": [0., 0., 0.],
-            "normal": null,
-            "adjacency": [],
-            "neighbours": ns,
+            "old": "chamfers/0",
+            "anchor": "chamfers/1",
+            "extensions": ["chamfers/2", "chamfers/3"],
         }))
-        .unwrap()
-    };
-    let mut prints = {
-        let mut prints = qc::Fingerprints::new(1000.);
-        prints.fingerprint_version = String::new();
-        prints.features = vec![];
-        prints.faces = vec![
-            face(10, &[(11, "smooth"), (31, "smooth"), (32, "convex")]),
-            face(11, &[(10, "smooth"), (12, "smooth"), (20, "convex")]),
-            face(12, &[(11, "smooth"), (13, "smooth")]),
-            face(13, &[(12, "smooth"), (20, "convex")]),
-            face(30, &[(20, "convex")]),
-            face(31, &[(10, "smooth"), (20, "convex")]),
-            face(32, &[(10, "convex"), (20, "convex")]),
-        ];
-        prints
-    };
-    let original: Vec<_> = new.iter().skip(1).map(|f| change(f, "new")).collect();
+        .unwrap(),
+    ];
+    let old_records = BTreeMap::from([("chamfers/0".to_string(), "chamfers:1".to_string())]);
+    let new_records: BTreeMap<_, _> = [
+        ("chamfers/1", "chamfers:10"),
+        ("chamfers/2", "chamfers:11"),
+        ("chamfers/3", "chamfers:12"),
+        ("chamfers/4", "chamfers:30"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    let original: Vec<_> = new.iter().map(|f| change(f, "new")).collect();
     let mut changes = original.clone();
-    continue_chamfers(
-        &mut changes,
-        std::slice::from_ref(&old),
-        &new,
-        &corr,
-        &prints,
-    );
+    continue_chamfers(&mut changes, &corr, [&old_records, &new_records]);
     let carried: Vec<_> = changes.iter().filter(|c| c.class == "continued").collect();
     assert_eq!(carried.len(), 1);
     assert_eq!(carried[0].old.as_deref(), Some("chamfers:1"));
     assert_eq!(
         carried[0].candidates,
-        ["chamfers:10", "chamfers:11", "chamfers:12", "chamfers:13"]
-    );
-    for id in ["chamfers:30", "chamfers:31", "chamfers:32"] {
-        assert!(
-            changes
-                .iter()
-                .any(|c| c.class == "new" && c.new.as_deref() == Some(id)),
-            "{id}"
-        );
-    }
-    // Mere proximity to old chamfers, without fillet borders, is not continuation.
-    let with_fillet_borders = prints.clone();
-    for f in &mut prints.faces {
-        f.neighbours.retain(|(i, _)| *i != 20);
-    }
-    let mut changes = original.clone();
-    continue_chamfers(
-        &mut changes,
-        std::slice::from_ref(&old),
-        &new,
-        &corr,
-        &prints,
+        ["chamfers:10", "chamfers:11", "chamfers:12"]
     );
     assert_eq!(
         changes
             .iter()
-            .filter(|c| c.class == "new" && c.family == "chamfers")
-            .count(),
-        6
+            .filter(|c| c.class == "new")
+            .map(|c| c.new.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["chamfers:30"]
     );
+    // A bevel the report already has as changed is never turned into a continuation.
+    let mut changes = original.clone();
+    changes.push(change(&old, "orphaned"));
+    continue_chamfers(&mut changes, &corr, [&old_records, &new_records]);
     assert!(changes.iter().all(|c| c.class != "continued"));
-    // No definite old-to-new face correspondence means no claim about continuation.
-    prints = with_fillet_borders;
-    corr.faces[0].class = Class::Ambiguous;
-    let mut changes = original;
-    continue_chamfers(&mut changes, &[old], &new, &corr, &prints);
-    assert!(changes.iter().all(|c| c.class != "continued"));
+    // Nothing continues without quiddity's continuation.
+    corr.continuations.clear();
+    let mut changes = original.clone();
+    continue_chamfers(&mut changes, &corr, [&old_records, &new_records]);
+    assert_eq!(changes.len(), original.len());
+    assert!(changes.iter().all(|c| c.class == "new"));
 }
 
 #[test]
@@ -501,8 +477,27 @@ fn profile_surfaces_are_not_located_as_rounds_on_a_boss() {
         vec![2],
     );
     let size = report().measures.old;
+    // quiddity places the profile on its cylinder's axis, but its record states no axis
+    // direction: it is not located along one, and only a round is "round" a boss.
+    let placed = BTreeMap::from([
+        (
+            "cylindrical_profiles:1".to_string(),
+            Placed {
+                part_axis: Some(0),
+                rounds: vec!["bosses:2".into()],
+                ..Placed::default()
+            },
+        ),
+        (
+            "fillets:1".to_string(),
+            Placed {
+                rounds: vec!["bosses:2".into()],
+                ..Placed::default()
+            },
+        ),
+    ]);
     assert!(
-        locate(&profile, std::slice::from_ref(&boss), &size)
+        locate(&profile, std::slice::from_ref(&boss), &size, &placed)
             .on
             .is_empty()
     );
@@ -512,77 +507,33 @@ fn profile_surfaces_are_not_located_as_rounds_on_a_boss() {
         json!({"radius":1.,"axis":"x","at":[0.,5.,0.],"side":"concave"}),
         vec![1],
     );
-    assert_eq!(locate(&round, &[boss], &size).on, "round the Ø10 boss");
+    assert_eq!(
+        locate(&round, &[boss], &size, &placed).on,
+        "round the Ø10 boss"
+    );
 }
 
 #[test]
 fn pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor() {
+    // Whether a pocket and a section recess are one feature is quiddity's (`Fingerprints::twins`:
+    // the recess's faces are the pocket's walls, the pocket's one face more a planar floor
+    // meeting every wall); the report says such a pair once.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/revisions/complex_many.old.step.gz");
     let loaded = crate::part::load(&path, None).unwrap();
     let features = crate::features::recognise(&loaded).unwrap();
-    let mut pocket = features
+    let prints = &loaded.recognition().fingerprints;
+    let pairs = twins(prints, &records(&features, prints));
+    let [pocket, section] = pairs
         .iter()
-        .find(|f| f.family == "pockets")
-        .unwrap()
+        .next()
+        .expect("a pocket and its section")
         .clone();
-    // Model both pre- and post-#216 supports without depending on the kernel pin.
-    let walls: Vec<_> = pocket
-        .faces
+    let fs: Vec<Feature> = [&pocket, &section]
         .iter()
-        .copied()
-        .filter(|f| {
-            loaded
-                .part
-                .neighbours(*f)
-                .iter()
-                .filter(|n| pocket.faces.contains(n))
-                .count()
-                < pocket.faces.len() - 1
-        })
+        .map(|id| features.iter().find(|f| &&f.id == id).unwrap().clone())
         .collect();
-    let walls = if walls.is_empty() {
-        pocket.faces.clone()
-    } else {
-        walls
-    };
-    let floor = (0..loaded.part.faces.len())
-        .find(|f| {
-            !walls.contains(f)
-                && matches!(
-                    loaded.part.faces[*f].surface,
-                    haecceity::geom::Surface::Plane { .. }
-                )
-                && walls.iter().all(|w| loaded.part.neighbours(*f).contains(w))
-        })
-        .unwrap();
-    pocket.faces = walls.clone();
-    pocket.faces.push(floor);
-    let mut section = pocket.clone();
-    section.family = "section_recesses".into();
-    section.faces = walls;
-    assert!(pocket_section_twins(&pocket, &section, &loaded.part));
-    assert!(pocket_section_twins(&section, &pocket, &loaded.part));
-    pocket.faces.sort_unstable();
-    pocket.id = format!(
-        "pockets:{}",
-        pocket
-            .faces
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    );
-    section.id = format!(
-        "section_recesses:{}",
-        section
-            .faces
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    );
-    let fs = [pocket.clone(), section.clone()];
+    assert_eq!(fs[1].family, "section_recesses");
     let mut changes: Vec<_> = fs
         .iter()
         .map(|f| {
@@ -594,19 +545,20 @@ fn pocket_section_fold_requires_exact_walls_and_one_adjacent_planar_floor() {
         .collect();
     changes[0].what = "pocket".into();
     changes[1].what = "section recess".into();
-    fold(&mut changes, &fs, &fs, &loaded.part, &loaded.part);
+    let unfolded = changes.clone();
+    fold(&mut changes, &fs, &fs, [&pairs, &pairs], &BTreeMap::new());
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].what, "section recess");
-    assert_eq!(changes[0].old.as_deref(), Some(pocket.id.as_str()));
-    assert_eq!(changes[0].new.as_deref(), Some(pocket.id.as_str()));
-
-    let mut other = section.clone();
-    other.family = "slots".into();
-    assert!(!pocket_section_twins(&pocket, &other, &loaded.part));
-    other = section.clone();
-    other.faces.pop();
-    assert!(!pocket_section_twins(&pocket, &other, &loaded.part));
-    other = section.clone();
-    other.faces.push(floor);
-    assert!(!pocket_section_twins(&pocket, &other, &loaded.part));
+    assert_eq!(changes[0].old.as_deref(), Some(pocket.as_str()));
+    assert_eq!(changes[0].new.as_deref(), Some(pocket.as_str()));
+    // Twins in only one revision are two features changed, each said.
+    let mut changes = unfolded;
+    fold(
+        &mut changes,
+        &fs,
+        &fs,
+        [&pairs, &BTreeSet::new()],
+        &BTreeMap::new(),
+    );
+    assert_eq!(changes.len(), 2);
 }

@@ -49,7 +49,8 @@ const CARDINAL_AXES: readonly Vec3[] = [
   [0, 0, 1], [0, 0, -1],
 ];
 
-const SPECIFY_ITEM_PREFIX = /^(datum:|planner:dim:|position:|thread:|flatness:|perpendicularity:|parallelism:|angularity:|cylindricity:|circularity:|runout:|total_runout:|profile:|concentricity:|symmetry:|straightness:|knurl:|surface:|extra\.)/;
+// Planner rows are `planner:dim:…`, or `planner:contract:dim:…` for a contract dimension.
+const SPECIFY_ITEM_PREFIX = /^(datum:|planner:(?:contract:)?dim:|position:|thread:|flatness:|perpendicularity:|parallelism:|angularity:|cylindricity:|circularity:|runout:|total_runout:|profile:|concentricity:|symmetry:|straightness:|knurl:|surface:|extra\.)/;
 
 /** Closest point on 3D triangle (a, b, c) to query point p (Ericson Voronoi regions). */
 function closestPointOnTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Vec3 {

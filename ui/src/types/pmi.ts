@@ -71,6 +71,10 @@ export interface PmiAnalysis {
   readonly binding: PmiBinding;
   readonly faces: readonly PmiFace[];
   readonly features: readonly PmiFeature[];
+  /** quiddity's datum candidates; the picker reads its coplanar groups. */
+  readonly datum_candidates?: {
+    readonly planes: readonly { readonly faces: readonly number[] }[];
+  };
   readonly existing: readonly PmiExisting[];
   /** The material and general tolerance the file already states; not asked again. */
   readonly part?: Readonly<Record<string, string>>;

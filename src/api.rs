@@ -293,6 +293,17 @@ pub(crate) fn analyse_recognised(
     analyse_with(loaded, None, None, Some(recognition)).map(|(analysis, _)| analysis)
 }
 
+/// quiddity's datum candidates of `loaded` (`quiddity::datums::candidates`), as the analysis
+/// carries them (`datum_candidates`): the facts the rules choose default datums from. With
+/// `recognition`, from that recognition of the part; else from the part's own.
+pub fn datum_candidates(
+    loaded: &LoadedPart,
+    recognition: Option<&quiddity::correspondence::Recognition>,
+) -> serde_json::Result<Value> {
+    let recognition = recognition.unwrap_or_else(|| loaded.recognition());
+    serde_json::to_value(quiddity::datums::candidates(&loaded.part, recognition))
+}
+
 /// The analysis of `loaded`, with every part of its file (`assembly`) for a part of an
 /// assembly and its file's part definitions (`definitions`) when they are already read. The
 /// file is parsed as Part 21 once, for its stored answers and its PMI.
@@ -305,7 +316,7 @@ fn analyse_with(
     let refused = |e: &dyn fmt::Display| Error::Analysis(format!("{}: {e}", loaded.path.display()));
     // Features first: on a part rebuilt without its record of unresolved geometry (U1),
     // recognition's refusal names the part and why, which is the failure to pass on.
-    let (features, document) =
+    let (features, _) =
         features::recognise_with_accounting(loaded, recognition).map_err(|e| refused(&e))?;
     let faces = features::describe_faces(loaded).map_err(|e| refused(&e))?;
     let mut faces = serde_json::to_value(faces).map_err(|e| refused(&e))?;
@@ -335,6 +346,10 @@ fn analyse_with(
         warnings = refusals;
     }
     analysis.insert("faces".into(), faces);
+    analysis.insert(
+        "datum_candidates".into(),
+        datum_candidates(loaded, recognition).map_err(|e| refused(&e))?,
+    );
     let mut described = serde_json::to_value(&features).map_err(|e| refused(&e))?;
     for (value, feature) in described
         .as_array_mut()
@@ -356,26 +371,7 @@ fn analyse_with(
         analysis.insert("unmeasured_faces".into(), Value::Array(unmeasured));
     }
     let dimensioning = match crate::dimensioning::input(&loaded.part) {
-        Ok(input) => {
-            let mut value = serde_json::to_value(input).map_err(|e| refused(&e))?;
-            let supporting: Vec<_> = document
-                .face_accounting
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .filter_map(|(face, group)| {
-                    matches!(
-                        group,
-                        quiddity::recognition::FaceAccounting::Supporting { .. }
-                    )
-                    .then_some(face)
-                })
-                .collect();
-            if !supporting.is_empty() {
-                value["supporting_faces"] = json!(supporting);
-            }
-            value
-        }
+        Ok(input) => serde_json::to_value(input).map_err(|e| refused(&e))?,
         Err(reason) => {
             if crate::dimensioning::is_unmeasured_frame(&reason) {
                 warnings.push(crate::dimensioning::unplanned_note(loaded));
@@ -423,16 +419,19 @@ fn analyse_with(
     warnings.extend(unresolved_datums(&reading));
     // ADR P11: the file's PMI is the only copy, whoever wrote it. Every requirement is the
     // file's, including the dimensions Specify wrote under the general tolerance.
-    let existing = reading.existing_all(loaded).map_err(|e| refused(&e))?;
+    let (existing, located) = reading
+        .existing_located(loaded, recognition.unwrap_or_else(|| loaded.recognition()))
+        .map_err(|e| refused(&e))?;
     let settings = reading.settings(loaded);
     let stated = crate::dimensioning::stated(reading.model());
     if !stated.is_empty() {
         analysis.insert("dimensioning_stated".into(), json!(stated));
     }
-    analysis.insert(
-        "existing".into(),
-        serde_json::to_value(existing).map_err(|e| refused(&e))?,
-    );
+    analysis.insert("existing".into(), Value::Array(existing));
+    // Where quiddity finds the file's PMI locates the part's holes, for the feature table.
+    if !located.is_empty() {
+        analysis.insert("located".into(), Value::Array(located));
+    }
     analysis.insert("part".into(), Value::Object(settings));
     crate::process::stated_entries(reading.process().or(process), None, &mut analysis);
     // Stored answers that leave no PMI behind (decided none, and choices that are not

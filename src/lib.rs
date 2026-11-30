@@ -18,7 +18,6 @@ pub mod existing;
 pub mod extras;
 pub mod feature_table;
 pub mod features;
-pub mod general;
 pub mod input;
 pub mod locations;
 pub mod materials;
@@ -49,7 +48,6 @@ pub mod sightlines;
 pub mod standards;
 pub mod tolerance_block;
 pub mod tolerancing;
-pub mod triangulate;
 pub mod writer;
 
 pub mod bom;

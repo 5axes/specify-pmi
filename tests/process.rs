@@ -1,6 +1,8 @@
 //! How a part is made (`part.process`, docs/process.md): the guess, the process's defaults,
 //! the `specify process` attribute on each product definition, and the unchanged machined path.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use haecceity::p21::{self, Attribute as A, Document, Edit};
@@ -198,16 +200,12 @@ fn a_part_that_is_one_bent_sheet_suggests_sheet_metal_marked_check() {
     }
 }
 
-/// The committed analysis of sm-hanger (build123d's bent hanger), as the rules oracle reads it.
+/// The analysis of sm-hanger (build123d's bent hanger), as the rules oracle reads it: its
+/// committed one predates the planner, so the case's input is analysed again.
 fn hanger() -> Value {
-    use std::io::Read;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/oracle/corpus/ttt_inputs/sm-hanger/analysis.json.gz");
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
-    serde_json::from_str(&text).unwrap()
+    common::case("corpus/ttt_inputs/sm-hanger")
+        .artifact("analysis")
+        .unwrap()
 }
 
 #[test]
@@ -933,12 +931,13 @@ fn sheet_metal_and_metal_printing_defaults() {
 
 #[test]
 fn a_tap_drill_hole_on_a_printed_part_is_a_clearance_hole_for_no_smaller_screw() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/oracle/corpus/nist/nist_ftc_10_asme1_rb/analysis.json.gz");
-    let analysis: Value = serde_json::from_reader(flate2::read::GzDecoder::new(
-        std::fs::File::open(path).unwrap(),
-    ))
-    .unwrap();
+    // The captured analysis predates quiddity's hole bore faces: the case backfills them from
+    // the corpus input, so the test needs the corpus.
+    let case = common::case("corpus/nist/nist_ftc_10_asme1_rb");
+    if case.input().is_none() {
+        return;
+    }
+    let analysis = case.artifact("analysis").unwrap();
     let machined = api::questions(&analysis, &answers(json!({"part.material": "steel"}))).unwrap();
     let m3: Vec<&Question> = machined
         .iter()

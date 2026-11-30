@@ -6,7 +6,7 @@ exclude = ["forwarders"]
 
 [package]
 name = "specify-pmi"
-version = "0.4.0-rc.1"
+version = "0.4.0-rc.2"
 edition = "2024"
 license = "Apache-2.0"
 description = "Interview-driven AP242 PMI authoring for STEP parts"
@@ -38,18 +38,16 @@ bundle-test-fixture = []
 clap = { version = "4.6.1", features = ["derive"], optional = true }
 clap_complete = { version = "4.6", optional = true }
 # pzfreo/quiddity: feature recognition (quiddity) and the geometry kernel with STEP import and
-# AP242 semantic PMI (haecceity). Both use release tag v0.7.0-rc.3.
+# AP242 semantic PMI (haecceity). Both use the reviewed stage23 rev 8979d52a (0.7.0-rc.4), to
+# become release tag v0.7.0-rc.4.
 # See docs/design.md, "Dependency plan".
-quiddity = { version = "=0.7.0-rc.3", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.3", default-features = false, features = ["presentation"] }
-haecceity = { version = "=0.7.0-rc.3", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.3", features = ["json"] }
+quiddity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.4", default-features = false, features = ["presentation"] }
+haecceity = { version = "=0.7.0-rc.4", git = "https://github.com/pzfreo/quiddity", tag = "v0.7.0-rc.4", features = ["json"] }
 # The kernel's own unit reader also converts planner supplemental points into file units.
 step-io = "0.4.0"
 base64 = "0.22.1"
 # Gzipped STEP input is decompressed in memory, and a `.gz` destination written gzipped.
 flate2 = "1.1.10"
-# Overlap area of two facing flat faces (mates::contacts): haecceity has no face boolean yet
-# (upstream need U5), so the faces' boundaries are intersected as polygons with holes.
-i_overlay = "8.1.2"
 # specify-pmi reads typed specs and added requirements with regular expressions (choices, extras).
 regex = "1.11.1"
 # The revision picture (revision.rs) is written as a PNG.
@@ -59,9 +57,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 # read in the same order as specify-pmi's.
 serde_json = { version = "1.0.151", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.11.0"
-# Constrained Delaunay triangulation of faces in their parameter space (triangulate.rs, the
-# stand-in for haecceity face meshing, upstream need U4).
-spade = "2.15.1"
 
 [build-dependencies]
 # build.rs gzips the app and engine it builds in, and reads the app's manifest.

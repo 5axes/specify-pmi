@@ -11,6 +11,49 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The 0.2.4 general spans quiddity's plan no longer states (`lost`) or adds (`added`), per
+/// case, as the normalised row, with why.
+const ORIGIN_2_6: &str = "plane 8 is located from the axis origin, flats 2 and 6 (1.9), as plane 10 is (4.9): the same station, not a second chain";
+const TANGENT_END: &str = "#314: planes 4 and 12 (the slot's sides) and the flats are located from the round's tangent end (faces 0, 1), quiddity's origin on that axis; 0.2.4 gave the slot width 12 from 4";
+const PLAN_DIFFERENCES: &[(&str, &str, &str, &str)] = &[
+    (
+        "chamfer",
+        "lost",
+        r#"{"kind":"location","faces":[10],"reference":[8],"distance":3.0,"upper":0.1,"lower":-0.1,"general":true}"#,
+        ORIGIN_2_6,
+    ),
+    (
+        "chamfer",
+        "lost",
+        r#"{"kind":"location","faces":[12],"reference":[4],"distance":4.75,"upper":0.1,"lower":-0.1,"general":true}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[12],"distance":6.375,"reference":[0,1],"general":true,"upper":0.2,"lower":-0.2}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[2,6],"distance":7.4,"reference":[0,1],"general":true,"upper":0.2,"lower":-0.2}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[4],"distance":1.625,"reference":[0,1],"general":true,"upper":0.1,"lower":-0.1}"#,
+        TANGENT_END,
+    ),
+    (
+        "chamfer",
+        "added",
+        r#"{"kind":"location","faces":[8],"distance":1.9,"reference":[2,6],"general":true,"upper":0.1,"lower":-0.1}"#,
+        ORIGIN_2_6,
+    ),
+];
+
 #[test]
 fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections() {
     for (name, old_height, height) in [("chamfer", 36.1, 37.6), ("round", 18.5, 20.)] {
@@ -89,12 +132,20 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         let unchanged = revision::diff(&loaded, &loaded).unwrap();
         assert!(unchanged.pmi.items.is_empty(), "{:?}", unchanged.pmi.items);
         assert!(unchanged.check.is_empty());
-        assert!(
-            api::review(&a, answers).unwrap()["open"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        // #314 and the planner's turned envelope: the chamfered shaft's plan measures the
+        // flats from the turned diameter's tangent ends (faces 0, 1; a curved end, which v0.2.4
+        // dropped). v0.2.4 never asked those rows, so they are open (the browser twin,
+        // kernel_upgrade.rs, approves them and reads them back stated). Every other row the
+        // file answered stays bound (decision 3: the stored location on the channel plane
+        // reaches the planner; since quiddity 8979d52a's D8 fix, 12 is located once, by the
+        // file's stored 4.75 from 4, so no 0.1-12). The round boss opens nothing.
+        let review = api::review(&a, answers).unwrap();
+        let new = if name == "chamfer" {
+            json!(["length:planes:0.1-4", "length:planes:0.1-2.6"])
+        } else {
+            json!([])
+        };
+        assert_eq!(review["open"], new, "{name}");
         assert_eq!(
             json!(existing::read_existing(&loaded).unwrap()),
             base["existing"]
@@ -125,21 +176,15 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             approved
         };
         let intent = rules::apply(&a, &approved(&a)).unwrap();
-        // Preserve the complete historical comparison on the legacy path. #75's
-        // live path adds planner metadata and removes generated drill-floor rows;
-        // it must still preserve every answered requirement and physical span.
+        // The legacy path (general.rs) is gone: an analysis from before the planner is read
+        // again, never applied (Paul's rule), so only the live plan is compared below.
         let mut legacy_analysis = a.clone();
         legacy_analysis
             .as_object_mut()
             .unwrap()
             .shift_remove("dimensioning");
-        legacy_analysis
-            .as_object_mut()
-            .unwrap()
-            .shift_remove("dimensioning_stated");
-        let mut legacy = rules::apply(&legacy_analysis, &approved(&legacy_analysis))
-            .unwrap()
-            .to_dict();
+        let refused = rules::apply(&legacy_analysis, &approved(&a)).unwrap_err();
+        assert!(refused.to_string().contains(rules::STALE_ANALYSIS));
         let remove_standalone_id = |row: &mut Map<String, Value>| {
             if row
                 .get("question")
@@ -149,9 +194,6 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                 row.shift_remove("question");
             }
         };
-        for row in legacy["general"].as_array_mut().unwrap() {
-            remove_standalone_id(row.as_object_mut().unwrap());
-        }
         let mut prior = base["intent"].clone();
         // Only identity fields change; literal notes and every other value stay exact.
         for list in ["requirements", "general"] {
@@ -163,32 +205,7 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                 }
             }
         }
-        legacy.as_object_mut().unwrap().shift_remove("binding");
         prior.as_object_mut().unwrap().shift_remove("binding");
-        let mut expected_legacy = prior.clone();
-        if name == "chamfer" {
-            // #216 claims plane 16 as the M2 floor. The legacy path now omits
-            // its floor-to-datum span too; the live planner already omitted it
-            // under #75. Pin that exact row and compare every remaining field.
-            assert!(
-                fs.iter()
-                    .find(|f| f.id == "holes:15.16")
-                    .unwrap()
-                    .faces
-                    .contains(&16)
-            );
-            assert_eq!(a["faces"][16]["kind"], "plane");
-            let rows = expected_legacy["general"].as_array_mut().unwrap();
-            let index = rows.iter().position(|r| r["faces"] == json!([16])).unwrap();
-            assert_eq!(
-                rows.remove(index),
-                json!({
-                    "kind":"location", "feature":"", "faces":[16], "reference":[7,11],
-                    "distance":5.0, "upper":0.1, "lower":-0.1, "general":true,
-                })
-            );
-        }
-        assert_eq!(legacy, expected_legacy, "{name}: complete legacy intent");
         assert_eq!(json!(intent.part), prior["part"]);
         assert_eq!(json!(intent.datums), prior["datums"]);
         let rows = |rs: &[Value], general: bool| {
@@ -204,6 +221,12 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                         // Anonymous plane rows can acquire the shared support's name;
                         // physical endpoints, nominal and tolerance remain authoritative.
                         map.shift_remove("feature");
+                        // A planned span's last digits differ by platform libm (CI Linux gave
+                        // 4.8999999999999995 and 1.625 where macOS gives 4.9 and
+                        // 1.6249999999999996); compare spans to 1e-9 mm.
+                        if let Some(d) = map.get("distance").and_then(Value::as_f64) {
+                            map.insert("distance".into(), json!((d * 1e9).round() / 1e9));
+                        }
                         if r["kind"] == "location"
                             && r["faces"]
                                 .as_array()
@@ -268,17 +291,13 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                     .contains("General contract conflicts with an answered requirement")
             );
         } else {
-            // Quiddity 0.5.5 classifies the round boss cap (face 3) as supporting
-            // evidence. Its old 24 mm location is still in the file PMI.
-            assert_eq!(a["dimensioning"]["supporting_faces"], json!([3]));
+            // Quiddity classifies the round boss cap (face 3) as supporting evidence and plans
+            // no location to it. Its old 24 mm location is still the file's (#6): other PMI, or
+            // the stated row of a plan that takes the file's location as specified.
+            let table = annotated["table"].to_string();
             assert!(
-                annotated["table"]["file_pmi"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|r| r["number"] == "#6"
-                        && r["faces"] == json!([8, 3])
-                        && r["text"] == "24")
+                table.contains(r##""number":"#6""##) && table.contains(r#""text":"24""#),
+                "{table}"
             );
             let cap = expected_general
                 .iter()
@@ -299,15 +318,35 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             .filter(|r| r.get("not_written_reason").is_none())
             .cloned()
             .collect();
+        // The general rows are quiddity's plan now (joint list 2.1-2.4), not 0.2.4's baseline
+        // set: every span it does not state, and every one it adds, is listed with its reason.
+        let (now, then) = (rows(&written_general, true), rows(&expected_general, true));
+        let text = |r: &Value| r.to_string();
+        let lost: Vec<String> = then.iter().filter(|r| !now.contains(r)).map(text).collect();
+        let added: Vec<String> = now.iter().filter(|r| !then.contains(r)).map(text).collect();
+        let listed = |change: &str| -> Vec<String> {
+            PLAN_DIFFERENCES
+                .iter()
+                .filter(|(n, c, _, _)| *n == name && *c == change)
+                .map(|(_, _, row, _)| row.to_string())
+                .collect()
+        };
         assert_eq!(
-            rows(&written_general, true),
-            rows(&expected_general, true),
-            "{name}: all independent physical spans"
+            (lost, added),
+            (listed("lost"), listed("added")),
+            "{name}: physical spans the plan changes"
         );
         // A save of the file from its stored answers (ADR P11): the intent made on the file as
         // it is. The file's PMI stands, with its numbers, and only storable answers are stored.
-        let saved = rules::apply(&annotated, answers).unwrap();
-        let (bytes, _) = writer::write_bytes(&loaded, &saved, Some(answers)).unwrap();
+        // The rows v0.2.4 never asked (above) are approved as suggested, as a person saving it does.
+        let mut approved = answers.clone();
+        for q in rules::questions(&annotated, answers).unwrap() {
+            if review["open"].as_array().unwrap().contains(&json!(q.id)) {
+                approved.insert(q.id, q.default.unwrap());
+            }
+        }
+        let saved = rules::apply(&annotated, &approved).unwrap();
+        let (bytes, _) = writer::write_bytes(&loaded, &saved, Some(&approved)).unwrap();
         let back = part::load_bytes("rewritten.step", bytes).unwrap();
         assert_eq!(resume::answers_for(&back).unwrap(), Some(stored));
         let expected = existing::read_existing(&loaded).unwrap();
@@ -335,6 +374,16 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             })
             .collect::<Vec<_>>();
         assert_eq!(legacy, expected);
+        // The approved new rows are the table's, stated.
+        let table = api::analyse(&back).unwrap()["table"]["rows"].clone();
+        for id in review["open"].as_array().unwrap() {
+            let row = table.as_array().unwrap().iter().find(|r| r["id"] == *id);
+            assert_eq!(
+                row.map(|r| &r["state"]),
+                Some(&json!("stated")),
+                "{name}: {id}"
+            );
+        }
 
         for evidence in [Some(&base["evidence"]), None] {
             let out = resume::rematch_answers(&loaded, &fs, answers, evidence, None).unwrap();

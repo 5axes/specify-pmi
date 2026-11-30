@@ -55,31 +55,55 @@ fn plate_writes_every_required_quantity_and_basics_use_the_pattern_origin() {
     assert_eq!(quiddity::dimensioning::plan(&input).0.len(), 11);
     input.specified = rs
         .iter()
-        .filter(|r| r.id.starts_with("specified:") || r.id.starts_with("answered:"))
+        .filter(|r| r.id.starts_with("specified:"))
         .cloned()
         .collect();
-    // The pattern's answered Y origin remains an authority even when its Basic
-    // claim coincides with the M5's origin. Reconstruct that source claim using
-    // the shared planner on the isolated pattern, before final consolidation.
-    let pattern = input
-        .patterns
+    // The position answers are location contracts: their holes are located Basic from the
+    // frame's datum planes, before consolidation, so the pattern's answered Y origin remains
+    // an authority even when it coincides with the M5's origin.
+    let planes: Vec<String> = i
+        .datums
         .iter()
-        .find(|p| p.members.len() == 6)
-        .unwrap()
-        .clone();
-    let mut isolated = input.clone();
-    isolated.specified.clear();
-    isolated
-        .holes
-        .retain(|h| pattern.members.contains(&h.support.feature));
-    isolated.patterns = vec![pattern.clone()];
-    isolated.steps = Default::default();
-    isolated.cartesian_envelope = false;
-    let mut origin = quiddity::dimensioning::plan(&isolated).0.into_iter().find(|r|
-        matches!(&r.kind,quiddity::dimensioning::Kind::Location {to,axis:1,..} if to.feature == pattern.id())).unwrap();
-    origin.id = format!("answered:{}", origin.id);
-    origin.tolerance = Tolerance::Basic;
-    input.specified.push(origin);
+        .filter(|d| {
+            let faces: Vec<usize> = serde_json::from_value(d["faces"].clone()).unwrap();
+            input
+                .planes
+                .iter()
+                .any(|p| faces.iter().all(|f| p.support.faces.contains(f)))
+        })
+        .map(|d| d["letter"].as_str().unwrap().to_owned())
+        .collect();
+    let mut contracts: Vec<quiddity::dimensioning::Contract> = vec![];
+    for h in &input.holes {
+        let Some(r) = i.requirements.iter().find(|r| {
+            r["kind"] == "position"
+                && r["faces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| h.support.faces.contains(&(f.as_u64().unwrap() as usize)))
+        }) else {
+            continue;
+        };
+        let mut datums: Vec<String> = r["datums"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d.as_str().unwrap().to_owned())
+            .filter(|d| planes.contains(d))
+            .collect();
+        datums.sort();
+        match contracts.iter_mut().find(|c| c.datums == datums) {
+            Some(c) => c.members.push(h.support.feature.clone()),
+            None => contracts.push(quiddity::dimensioning::Contract::new(
+                vec![h.support.feature.clone()],
+                Tolerance::Basic,
+                datums,
+            )),
+        }
+    }
+    assert!(!contracts.is_empty());
+    input.contracts = contracts;
     let mut planned = quiddity::dimensioning::plan(&input).0;
     // M5's thread manufacturing attribute already states the 4.2 tapping drill.
     planned.retain(|r| r.id != "dim:hole:12/bore.diameter");
@@ -366,34 +390,58 @@ fn stored_pattern_origin_is_a_specified_authority_not_a_second_origin() {
     );
 }
 
+/// An old intent: the rows a saved project kept from before planner metadata existed.
+fn without_planner(mut i: rules::Intent) -> rules::Intent {
+    for row in i.requirements.iter_mut().chain(i.general.iter_mut()) {
+        row.shift_remove("planner");
+    }
+    i
+}
+
+/// Paul's rule: an analysis from before the planner is read again, never trusted. Without the
+/// STEP at hand, applying it is refused, saying to analyse again, whatever the tolerance.
 #[test]
-fn an_old_general_only_analysis_is_upgraded_at_the_writer_boundary() {
+fn an_analysis_from_before_the_planner_is_refused_and_read_again() {
     let p = plate();
     let a = api::analyse(&p).unwrap();
     let mut old = a.clone();
     old.as_object_mut().unwrap().shift_remove("dimensioning");
     let given = json!({"part.general_tolerance":"ISO 2768-m"});
-    // P9 / D1: the general tolerance writes only its note, so a general-only intent from an
-    // old analysis has nothing to upgrade and the writer adds no dimension nobody approved.
-    let i = api::preview(&old, given.as_object().unwrap()).unwrap();
-    assert!(i.requirements.is_empty());
-    assert!(i.datums.is_empty());
-    assert!(i.general.is_empty());
+    let refused = api::preview(&old, given.as_object().unwrap()).unwrap_err();
+    assert!(
+        refused.to_string().contains(rules::STALE_ANALYSIS),
+        "{refused}"
+    );
+    // Without a general tolerance too: its datums and called-out distances need the planes it
+    // lacks, so it is refused rather than degraded silently.
+    let refused = api::preview(&old, &serde_json::Map::new()).unwrap_err();
+    assert!(
+        refused.to_string().contains(rules::STALE_ANALYSIS),
+        "{refused}"
+    );
+    // Read again, the part's plan is there.
+    let all = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
+    assert!(!required(&api::preview(&a, &all).unwrap()).is_empty());
+}
+
+/// P9 / D1 at the writer boundary: an old intent (no planner rows) with every suggestion
+/// approved is upgraded to the current plan; with only the note, nothing is added.
+#[test]
+fn an_old_intent_is_upgraded_at_the_writer_boundary() {
+    let p = plate();
+    let a = api::analyse(&p).unwrap();
+    let given = json!({"part.general_tolerance":"ISO 2768-m"});
+    let i = without_planner(api::preview(&a, given.as_object().unwrap()).unwrap());
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
     let written = part::load_bytes("old-general.step", bytes).unwrap();
     assert!(model(&written).parts[0].dimensions.is_empty());
-    // Every suggestion approved: the old intent is upgraded to the current plan.
     let all = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
     let current = api::preview(&a, &all).unwrap();
     let expected = required(&current).len();
     assert!(expected > 0);
-    let all = rules::with_all_defaults(&old, given.as_object().unwrap()).unwrap();
-    let i = api::preview(&old, &all).unwrap();
-    assert!(required(&i).is_empty());
-    assert!(!i.general.is_empty());
+    let i = without_planner(current);
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
-    let written = part::load_bytes("old-general.step", bytes).unwrap();
-    let read = model(&written);
+    let read = model(&part::load_bytes("old-general.step", bytes).unwrap());
     assert_eq!(read.parts[0].dimensions.len(), expected);
     assert_eq!(
         read.parts[0]
@@ -405,21 +453,16 @@ fn an_old_general_only_analysis_is_upgraded_at_the_writer_boundary() {
     );
 }
 
-/// P9 / D1 at the writer boundary: an old intent (no planner input) that approves one hole's
-/// size is upgraded to that hole's dimensions only, never the planner's whole general set.
+/// P9 / D1 at the writer boundary: an old intent that approves one hole's size is upgraded to
+/// that hole's dimensions only, never the planner's whole general set.
 #[test]
 fn an_old_intent_is_upgraded_only_where_it_approves_general_dimensions() {
     let p = plate();
-    let mut old = api::analyse(&p).unwrap();
-    old.as_object_mut().unwrap().shift_remove("dimensioning");
+    let a = api::analyse(&p).unwrap();
     let given = json!({"part.general_tolerance":"ISO 2768-m", "hole.function:holes:9":"general"});
-    let i = api::preview(&old, given.as_object().unwrap()).unwrap();
+    let mut i = without_planner(api::preview(&a, given.as_object().unwrap()).unwrap());
+    i.general.retain(|r| r["faces"] == json!([9]));
     assert!(!i.general.is_empty());
-    assert!(
-        i.general.iter().all(|r| r["faces"] == json!([9])),
-        "{:?}",
-        i.general
-    );
     let (bytes, _) = writer::write_bytes(&p, &i, None).unwrap();
     let written = part::load_bytes("old-hole.step", bytes).unwrap();
     // The file's whole PMI (ADR P11), the general tolerance's dimensions included.
@@ -441,30 +484,34 @@ fn an_old_intent_is_upgraded_only_where_it_approves_general_dimensions() {
 #[test]
 fn old_plan_upgrades_cannot_approve_other_lengths_sharing_a_holes_reference() {
     let p = plate();
-    let mut old = api::analyse(&p).unwrap();
-    old.as_object_mut().unwrap().shift_remove("dimensioning");
+    let a = api::analyse(&p).unwrap();
     let given = json!({"part.material": "steel"});
-    let mut answers = rules::with_all_defaults(&old, given.as_object().unwrap()).unwrap();
+    let mut answers = rules::with_all_defaults(&a, given.as_object().unwrap()).unwrap();
     answers.retain(|id, _| !id.starts_with("length:planes:") && !id.starts_with("location:holes:"));
-    // Standalone lengths and hole locations need approval before CLI write.
-    // A partial save exercises the upgrade with those approvals absent.
-    let review = api::review(&old, &answers).unwrap();
-    let intent = api::preview(&old, &answers).unwrap();
-    let lengths = [
-        "length:planes:0-5",
-        "length:planes:1-3",
-        "length:planes:2-4",
-    ];
+    // Standalone lengths and hole locations need approval before CLI write. A partial save of
+    // an old intent (no planner rows) exercises the upgrade with those approvals absent.
+    let open: Vec<String> = api::review(&a, &answers).unwrap()["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    // The plan's own lengths and both hole locations stay open (recorded on quiddity 8979d52a).
     assert_eq!(
-        review["open"],
-        json!([
+        open,
+        [
+            "location:holes:0-9",
             "length:planes:0-5",
+            "location:holes:1-9",
             "length:planes:1-3",
             "length:planes:2-4",
-            "location:holes:0-9",
-            "location:holes:1-9"
-        ])
+        ]
     );
+    let lengths: Vec<&String> = open
+        .iter()
+        .filter(|id| id.starts_with("length:planes:"))
+        .collect();
+    let intent = without_planner(api::preview(&a, &answers).unwrap());
     let (bytes, _) = writer::write_bytes(&p, &intent, Some(&answers)).unwrap();
     let analysed = api::analyse(&part::load_bytes("old-plate.step", bytes).unwrap()).unwrap();
     for id in lengths {
@@ -472,7 +519,7 @@ fn old_plan_upgrades_cannot_approve_other_lengths_sharing_a_holes_reference() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["id"] == id)
+            .find(|row| row["id"] == *id)
             .unwrap_or_else(|| panic!("missing {id}"));
         assert_eq!(row["state"], "gap", "{id}");
     }
@@ -929,4 +976,146 @@ fn ctc04_depths_have_measurable_endpoints_and_do_not_repeat_a_legacy_span() {
     assert!(
         matches!(&spans[0].nominal.as_ref().unwrap().quantity,pmi::Quantity::Length(n) if n.mm()==20.)
     );
+}
+
+/// A position's basic dimensions are those that locate its holes. GRM-01's contracted plans
+/// (each answered position with its datum planes) also state the shank's envelope from those
+/// planes: the width 13.55 from flat A to the curved side, and the thickness 11 between the
+/// flats. Those locate no hole, so they stay general dimensions, not basic ones of the positions.
+#[test]
+fn a_positions_basic_dimensions_locate_its_holes_not_the_envelope() {
+    let shank = part::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/GRM-01_shank.step.gz"),
+        None,
+    )
+    .unwrap();
+    let analysis = api::analyse(&shank).unwrap();
+    let answers = json!({"part.material": "steel"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let intent = rules::apply_with_defaults(&analysis, &answers, true).unwrap();
+    // quiddity plans each answered position as a location contract (`contract:` claims).
+    let answered: Vec<Required> = required(&intent)
+        .into_iter()
+        .filter(|r| r.id.starts_with("contract:"))
+        .collect();
+    let ids: Vec<&str> = answered.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "contract:dim:plane:0/to/hole:20.25/0",
+            "contract:dim:plane:10/to/hole:7/2",
+            "contract:dim:plane:8/to/hole:20.25/1",
+        ]
+    );
+    assert!(answered.iter().all(|r| r.tolerance == Tolerance::Basic));
+    for envelope in [
+        "dim:plane:0/to/end:6.7.12.13:axis:0:max/0",
+        "dim:plane:8/to/plane:15/1",
+    ] {
+        let r = required(&intent)
+            .into_iter()
+            .find(|r| r.id == envelope)
+            .unwrap_or_else(|| panic!("{envelope} is planned"));
+        assert_eq!(r.tolerance, Tolerance::General, "{envelope}");
+    }
+}
+
+/// A location to a curved end measures to the part's bound, whatever holes also open on it
+/// there: GRM-01's width from flat A to the shank's curved side (end:6.7.12.13, where the ⌀8 and
+/// ⌀2.5 holes break out) is its own question, not one the holes' answers approve unasked.
+#[test]
+fn a_curved_end_location_is_asked_even_where_holes_open_on_the_end() {
+    let shank = part::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/GRM-01_shank.step.gz"),
+        None,
+    )
+    .unwrap();
+    let a = api::analyse(&shank).unwrap();
+    let id = "length:planes:0-6.7.12.13";
+    let none = serde_json::Map::new();
+    let q = rules::questions(&a, &none)
+        .unwrap()
+        .into_iter()
+        .find(|q| q.id == id)
+        .expect("the curved end's location is asked");
+    assert_eq!(q.default, Some(json!("13.55 ±0.2 from B")));
+    let end = "dim:plane:0/to/end:6.7.12.13:axis:0:max/0";
+    let holes_only = rules::with_all_defaults(&a, &none)
+        .unwrap()
+        .into_iter()
+        .filter(|(k, _)| !k.starts_with("length:") && !k.starts_with("location:"))
+        .collect();
+    let unasked = api::preview(&a, &holes_only).unwrap();
+    assert!(required(&unasked).iter().all(|r| r.id != end));
+    let mut approved = holes_only;
+    approved.insert(id.into(), q.default.unwrap());
+    let asked = api::preview(&a, &approved).unwrap();
+    assert!(required(&asked).iter().any(|r| r.id == end));
+}
+
+#[test]
+fn inclined_holes_are_located_along_their_normal() {
+    // CTC-03's 45-degree holes 77 and 79 (quiddity stage 3): each is located along the
+    // inclined face's normal (an id ending `/normal`, no principal axis), and written.
+    let Some(dir) = common::corpus_dir() else {
+        return;
+    };
+    let p = part::load(&dir.join("nist/nist_ctc_03_asme1_rc.stp"), None).unwrap();
+    let a = api::analyse(&p).unwrap();
+    let given = json!({"part.material": "steel", "part.locating": rules::LOCATING[1]});
+    let i = rules::apply_with_defaults(&a, given.as_object().unwrap(), true).unwrap();
+    let rs = required(&i);
+    for hole in ["hole:77", "hole:79"] {
+        let normal: Vec<_> = rs
+            .iter()
+            .filter(|r| r.covers.iter().any(|c| c == hole) && r.id.ends_with("/normal"))
+            .collect();
+        assert_eq!(
+            normal.len(),
+            1,
+            "{hole}: {:?}",
+            rs.iter()
+                .filter(|r| r.covers.iter().any(|c| c == hole))
+                .map(|r| &r.id)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(normal[0].kind.axis(), None);
+        let row = i
+            .general
+            .iter()
+            .chain(&i.requirements)
+            .find(|r| {
+                r.get("planner")
+                    .is_some_and(|p| p["required"]["id"] == normal[0].id.as_str())
+            })
+            .unwrap();
+        assert_eq!(row["kind"], "location");
+        assert!(!row["reference"].as_array().unwrap().is_empty());
+    }
+    let (bytes, report) = writer::write_bytes(&p, &i, Some(given.as_object().unwrap())).unwrap();
+    let written = model(&part::load_bytes("planned.step", bytes).unwrap());
+    let planned: Vec<String> = written.parts[0]
+        .attributes
+        .iter()
+        .filter(|a| a.name == "specify dimension plan")
+        .filter_map(|a| match &a.items[0].1 {
+            pmi::AttributeValue::Text(s) => Some(
+                serde_json::from_str::<Value>(s).unwrap()["required"]["id"]
+                    .as_str()?
+                    .to_owned(),
+            ),
+            _ => None,
+        })
+        .collect();
+    for hole in ["hole:77", "hole:79"] {
+        assert!(
+            planned
+                .iter()
+                .any(|id| id.ends_with("/normal") && id.contains(hole)),
+            "{hole} not written: {:?}",
+            report.not_written
+        );
+    }
 }

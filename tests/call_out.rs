@@ -165,12 +165,11 @@ fn a_called_out_length_is_written_and_leaves_the_general_list() {
         ids.dedup();
         ids
     };
-    assert!(
-        !intent
-            .general
-            .iter()
-            .any(|g| g["kind"] == "location" && set(&g["faces"]) == set(&length["faces"]))
-    );
+    // That measurement leaves the list; the plan's first location is now hole 9's 50 from
+    // face 0, whose other direction (30 from face 1) stays a general row of its own.
+    assert!(!intent.general.iter().any(|g| g["kind"] == "location"
+        && set(&g["faces"]) == set(&length["faces"])
+        && set(&g["reference"]) == set(&length["reference"])));
 }
 
 // test_call_out.py::test_a_distance_to_a_holes_axis_is_measured_from_a_plane_along_it

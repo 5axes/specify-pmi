@@ -2370,7 +2370,9 @@ fn general_length_suggestions_can_be_accepted_declined_and_removed() {
     };
     let part = load(&corpus.join("gramel/GRM-05_depth_lock_bolt.step"), None).unwrap();
     let declined = "length:planes:2-3";
-    let accepted = ["length:planes:2-5", "length:planes:2-8"];
+    // The plan states plane 8 by the overall length from plane 3 (quiddity's turned envelope),
+    // not a second length from datum B (2-8).
+    let accepted = ["length:planes:2-5", "length:planes:3-8"];
     let offered: Vec<Value> = table(&part)["rows"]
         .as_array()
         .unwrap()
@@ -2432,14 +2434,82 @@ fn filling_an_unowned_hole_location_preserves_imported_pmi() {
     }
 }
 
+/// A general dimension's suggestion shows its nominal as the writer writes it (six decimal
+/// places, not six significant figures): the cast bearing unit's 56.855272 was offered as
+/// "56.8553 ±0.3" but written as 56.855272, so it read back as another value and the same
+/// approval, sent again, was an edit. Approved, every suggested general row reads back as the
+/// text the person approved, and approving it again changes nothing.
+#[test]
+fn a_general_dimension_reads_back_as_approved_and_approving_it_again_changes_nothing() {
+    let part = load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("ui/test/fixtures/cast_bearing_unit_before.step.gz")
+            .as_path(),
+        None,
+    )
+    .unwrap();
+    let fills: serde_json::Map<String, Value> = table(&part)["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "gap" && r["suggestion"].is_string())
+        .filter(|r| {
+            let id = r["id"].as_str().unwrap();
+            id.starts_with("length:planes:") || id.starts_with("location:holes:")
+        })
+        .map(|r| {
+            (
+                r["id"].as_str().unwrap().to_string(),
+                r["suggestion"].clone(),
+            )
+        })
+        .collect();
+    // The row whose nominal has more than six significant figures.
+    let long = "length:planes:2.14.28-10.25.30";
+    assert!(
+        fills[long]
+            .as_str()
+            .unwrap()
+            .starts_with("56.855272 ±0.3 from "),
+        "{}",
+        fills[long]
+    );
+    let written = applied(&part, json!({ "fill": fills }));
+    let after = reload(&written.bytes);
+    let state = table(&after);
+    for (id, suggestion) in &fills {
+        let row = row(&state, id);
+        assert_eq!(row["state"], "stated", "{id}");
+        let approved = suggestion.as_str().unwrap().split_once(" from ").unwrap().0;
+        assert_eq!(row["value"], json!(approved), "{id}");
+    }
+    let list = json!({ "fill": fills });
+    let check = specify_pmi::writer::apply::check(&after, &list.to_string());
+    assert!(check.applicable, "{}", check.message());
+    assert_eq!(check.unchanged.len(), fills.len(), "{:?}", check.unchanged);
+    let again = applied(&after, list);
+    assert!(again.unchanged);
+    assert_eq!(again.bytes, *after.bytes);
+}
+
 /// A change to the value a stated row already says, in the answer's own form (a hole's function as
 /// `tapped:M5`, a position as its magnitude), changes nothing, as a fill of it does: a host that
 /// re-applies the answers it stored on a file Specify wrote sends changes, and gets no write.
+/// The spindle fixture's thread was written before #316 (↧ 6.5 on a drill depth of 9.2, below
+/// the mouth chamfer); the drill depth is now 10 from the opening face, so its M5 thread is
+/// written again first, as Specify writes it now (↧ 7.5).
 #[test]
 fn a_change_to_what_the_row_states_changes_nothing() {
-    let loaded = fixture("spindle.step");
+    let old = fixture("spindle.step");
+    let rewritten = applied(
+        &old,
+        json!({"change": {
+            "hole.function:holes:3.5": {"to": "tapped:M5", "expect": "M5×0.8-6H ↧ 6.5"},
+        }}),
+    );
+    let loaded = reload(&rewritten.bytes);
     let list = json!({"change": {
-        "hole.function:holes:3.5": {"to": "tapped:M5", "expect": "M5×0.8-6H ↧ 6.5"},
+        "hole.function:holes:3.5": {"to": "tapped:M5", "expect": "M5×0.8-6H ↧ 7.5"},
         "hole.position:holes:3.5": {"to": "0.25", "expect": "⌖ ⌀0.25 A B"},
     }});
     let check = specify_pmi::writer::apply::check(&loaded, &list.to_string());

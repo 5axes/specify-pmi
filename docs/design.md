@@ -141,11 +141,11 @@ the resume correspondence rule below handles feature-ID changes.
 | `choices.py` | `choices.rs` | `describe`, `split`, `code`, `callout`, `interpret`, `check`, `SpecError`. |
 | `rules.py` | `rules/` (`mod.rs` Question, Intent, questions, apply, preview, with_all_defaults, IncompleteError; `datums.rs`; `holes.rs`; `turned.rs`) | Pure functions of the analysis JSON and the answers JSON; no geometry. |
 | `extras.py` | `extras.rs` | Added requirements, checked and turned into requirements. |
-| `general.py` | `general.rs` | ISO 2768-1 deviations and the general dimensions. |
+| `general.py` | `tolerancing.rs` (deviations); quiddity's plan (the dimensions) | ISO 2768-1 deviations; the general dimensions are now quiddity's plan. |
 | `locations.py` | `locations.rs` | `along`, `references`, `distance`, `dimensions`, `parse`. `mark_basic` is not ported (basic is `DimTolerance::Basic`). |
 | `problems.py` | `problems.rs` | |
 | `mates.py` | `mates.rs` | Cylinders and planes per instance, `mates`, `contacts`, `suggestion`. Overlap area of facing planes by a local polygon intersection of the faces' boundaries (stand-in for U5). |
-| `mesh.py` | `mesh.rs`, `triangulate.rs` | Mesh format `pmi-assist-mesh` v2 kept. Triangulation is a local stand-in (U4): each face triangulated in its parameter space from its boundary loops and refined to the deflection; a face it cannot do is listed in `missing`, as the format allows. Edges from the edges' samples, seams left out. |
+| `mesh.py` | `mesh.rs` | Mesh format `pmi-assist-mesh` v2 kept. Triangulation is haecceity's (`Part::mesh`, U4 met): each face triangulated in its parameter space from its boundary loops and refined to the deflection; a face it cannot do is listed in `missing`, as the format allows. Edges from the edges' samples, seams left out. |
 | `anchors.py`, `sightlines.py` | `anchors.rs`, `sightlines.rs` | Anchor point: `face_centre` checked to lie on the trimmed face (stand-in for quiddity's `inspect_face`, U6); sightlines by `Classifier`. The reach (0.12 of the diagonal) uses the exact bbox diagonal, where Python's `serve._diagonal` uses OCCT's loose `BRepBndLib` box: anchor points differ systematically by that ratio, recorded once as a `rust-correct` pattern. |
 | `writer.py`, `requirements.py` | `writer.rs` | Intent → one `PartPmi` per part → `pmi::write` (Replace for a bare/legacy resumed part, Add for foreign or mixed PMI) → atomic replace of the output → read back and compare. Report format kept. |
 | `resume.py` | `resume.rs`, `pyjson.rs` | Stored answers as a CAx-IF user defined attribute on the part (`AttributeSet` 'pmi-assist answers'); Python-written files are read too. Schema 3 is written using Quiddity's own versioned `geometry` fingerprints (`fingerprint_version`, faces, features) and optional authored `face_names`; legacy schemas 1 and 2 (Specify's SHA-256 hash, `pyjson.rs`) remain readable and upgrade to schema 3 on the next save. |
@@ -162,10 +162,11 @@ specify-core's keys, key order and omission rules (`serde_json` with `preserve_o
 except where a hash is taken (resume fingerprint, `pyjson.rs`).
 
 - `Binding { source_sha256, face_count, loader_version: 2, part }`.
-- Analysis (`schema` 1): `{schema, binding, faces: [Face], features: [Feature], dimensioning, mates?,
+- Analysis (`schema` 1): `{schema, binding, faces: [Face], datum_candidates, features: [Feature], dimensioning, mates?,
   existing: [ExistingPmi], part: {material?, general_tolerance?, surface_finish?, coating?,
   heat_treatment?, edges?}, unmeasured_faces?: [{face, reason, detail}], resume?: {answers, dropped_answers?, unresolved?}, table: {rows, file_pmi, decided_none}}` (ExistingPmi adds `text`, `text_only?` and planner-named fields: answers.md, "What the file states, read back whole"). `Face { id, kind: plane|cylinder|cone|torus|
-  other, area, centroid, direction?, origin?, radius?, contact? }`. `Feature { id, family, record
+  other, area, centroid, direction?, origin?, radius?, plane?, axis?, contact? }` (`plane`, `axis`:
+  haecceity's exact `measure::plane`/`measure::axis`, read by a called-out distance). `Feature { id, family, record
   (JSON object), faces, members?, notes?, description? }`. Analysis snapshots add plain
   `description` text for turned bodies, face grooves, cylindrical profiles and concave
   fillets. `unmeasured_faces` is present only when a face with resolved geometry has no
@@ -373,10 +374,12 @@ Axis/coordinate consumer audit (native and `crates/specify-pmi-wasm/src`):
   normals/origins. This avoids both legacy position snapping and sampled prismatic-section
   direction error. Unclaimed or ambiguous ends retain the published-record fallback;
   no plane is borrowed from another feature.
-- `rules::datums::recess_planes` uses those published end planes, including when reading
-  older analysis JSON without derived fields. Blind-hole floors use file `axis`, `location`
-  and scalar `depth`. Both letter and vector axes are accepted. End-plane comparisons allow
-  half the published 0.01-mm step plus the geometry floor (0.005001 mm).
+- Default datums choose from quiddity's datum candidates (`quiddity::datums::candidates`,
+  the analysis's `datum_candidates`): its axis and coplanar groups, the turned seats, and the
+  recess facts (`recess_faces`, `at_open_end`). Specify keeps the choice: A by the largest
+  single face or the resting face, B and C the largest square faces, a turned part's seat
+  that is not threaded or knurled, recess faces and slot end planes excluded as axial stops,
+  and the "nearly as large" doubt. An analysis without `datum_candidates` proposes none.
 - `features::hole_sets`, `rules::holes::hole_key`, `rules::records::Feature::vector`,
   `rules::holes` and `locations` accept letters and vectors for hole `axis`. Hole `location`
   is a file point; grouping and questions read scalar sizes/depths unchanged.
@@ -625,9 +628,9 @@ are the specification now.
 | `standards.rs`, `materials.rs`, `choices.rs`, `pyfmt.rs`, `pyjson.rs` | `tests/standards.rs`, `tests/materials.rs`, `tests/choices.rs`, `tests/pyfmt.rs`: equal to frozen tables (`iso286_oracle.json.gz`, `choices_oracle.json.gz`, `pyfmt.json`) |
 | `features.rs` | `tests/features.rs`, `tests/schema6.rs`, the corpus pass |
 | `existing.rs` | `tests/existing.rs` |
-| `rules/`, `extras.rs`, `general.rs`, `locations.rs`, `problems.rs` | `tests/rules.rs`, `tests/datums.rs`, `tests/general.rs`, `tests/locations.rs`, `tests/extras.rs`, `tests/problems.rs`, `tests/attention.rs`, `tests/basis.rs`, `tests/call_out.rs`, `tests/same_as.rs`, `tests/profile_runout.rs`, `tests/threads.rs`, `tests/mmc_finish_notes.rs`, `tests/preview.rs`, `tests/rust_analyses.rs` |
+| `rules/`, `extras.rs`, `locations.rs`, `problems.rs` | `tests/rules.rs`, `tests/datums.rs`, `tests/general.rs`, `tests/locations.rs`, `tests/extras.rs`, `tests/problems.rs`, `tests/attention.rs`, `tests/basis.rs`, `tests/call_out.rs`, `tests/same_as.rs`, `tests/profile_runout.rs`, `tests/threads.rs`, `tests/mmc_finish_notes.rs`, `tests/preview.rs`, `tests/rust_analyses.rs` |
 | `mates.rs` | `tests/mates.rs` |
-| `mesh.rs`, `triangulate.rs` | `tests/mesh.rs` (every captured part against the exact geometry) |
+| `mesh.rs` | `tests/mesh.rs` (every captured part against the exact geometry) |
 | `anchors.rs`, `sightlines.rs` | `tests/anchors.rs` |
 | `writer.rs`, `resume.rs` | `tests/writer.rs`, `tests/resume.rs`, `tests/assembly_write.rs`, `tests/cross_engine.rs` (files 0.2.x wrote), the corpus pass (EXPRESS checks of every write) |
 | `api.rs`, `main.rs`, `serve.rs` | `tests/api.rs`, `tests/cli.rs` (the binary and `serve` equal the library exactly), `tests/serve.rs` |
@@ -642,7 +645,7 @@ in [upstream-needs.md](upstream-needs.md)) and the parts each affects:
 | U1 part of an assembly in its own frame | None: met at quiddity-rust 0d601d2 (`StepFile::part`); the stand-in is gone | The 5 parts of `parts/assembly` and `parts/stack` are haecceity's own `Part`s, checked against their first instance in the whole read (`tests/part.rs`, `parts_of_assemblies_carry_their_instances_unresolved_lists`) |
 | U2 constituent faces, pattern members | Defining faces; members matched to hole records by equality | Feature ids can still differ from Python's (constituent faces, member links). #100 now claims drill-point cones, rectangular slot end walls and proved polygonal-boss free-end caps |
 | U3 notes and surface finish | None: met at 10884b8, written in standard forms | specify-core does not read the surface texture |
-| U4 face triangulation | `triangulate.rs` (constrained Delaunay in parameter space, `spade`) | Every mesh; faces listed in `missing`: cgb202 face 399 (U13), the zero-area thread end faces of `threaded_connector_109` and cgb242 face 483, and `inventory_refusal/14052` face 1 (a hole crossing its outer loop) |
+| U4 face triangulation | met: haecceity `Part::mesh` / `Part::triangulate` | Every mesh; faces listed in `missing`: cgb202 face 399 (U13), the zero-area thread end faces of `threaded_connector_109` and cgb242 face 483, and `inventory_refusal/14052` face 1 (a hole crossing its outer loop) |
 | U5 overlap area of coplanar faces | Polygon intersection of the faces' loops (`i_overlay`), arcs resampled exactly | Contacts of every assembly part (`tests/mates.rs`) |
 | U6 a point on the trimmed face | `face_centre` if inside the face's domain, else the largest triangle's centroid, else no anchor | Every anchor |
 | U7 read-back verification as a library function | The comparison rebuilt from `pmi::read` and `pmi::write::differences` | Every write (the corpus pass writes every captured part) |

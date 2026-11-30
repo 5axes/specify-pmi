@@ -220,11 +220,16 @@ fn a_bare_new_revision_with_changed_geometry_gets_everything_it_can() {
         if r["state"] == "stated" {
             let id = r["id"].as_str().unwrap();
             // The chamfer changes the reference supports of these general rows. Locating
-            // their other side is insufficient to carry a measurement onto the new file.
+            // their other side is insufficient to carry a measurement onto the new file. The
+            // flats' rows (2.6) are each the plan's now: the chamfer trims flat 2, whose match
+            // is ambiguous. The end's (0-12, 0-4) carry: the chamfer joins the curved end's
+            // support (end:0 is end:0.1), the same measurement from the same tangent.
             if [
                 "length:planes:1-9",
                 "length:planes:1-5",
                 "length:planes:1-3",
+                "length:planes:0-2.6",
+                "length:planes:2.6-8",
                 "length:planes:2.6-10",
                 "location:holes:2.6-13",
             ]
@@ -479,11 +484,29 @@ fn a_kind_specify_does_not_understand_is_reported_not_carried() {
         assert_eq!(json!(n.faces), item["faces"]);
         assert!(n.reason.contains("no feature-and-kind"), "{}", n.reason);
     }
-    // And not written.
+    // And not written. The old file's plain locations of holes 3.11 (#9 100 from C, #21 70 from
+    // B) are basics of the plan's position scheme now (quiddity's positioned holes), so they
+    // are file PMI here; the carried position restates them as basics, and each keeps its
+    // number as the same measurement.
     let out = numbers(&written(&outcome));
+    let was = numbers(&old.load(None).unwrap());
     for item in &file_pmi {
         let n: u64 = item["number"].as_str().unwrap()[1..].parse().unwrap();
-        assert!(!out.contains_key(&n), "#{n} written");
+        if item["type"] == "ProfileOfSurface" {
+            assert!(!out.contains_key(&n), "#{n} written");
+            continue;
+        }
+        let (now, before) = (&out[&n], &was[&n]);
+        assert_eq!(
+            (&now.r#type, &now.faces, &now.reference),
+            (&before.r#type, &before.faces, &before.reference),
+            "#{n}"
+        );
+        assert_eq!(
+            now.origin,
+            Some(specify_pmi::pmi_origin::Origin::Requirement),
+            "#{n}"
+        );
     }
     let md = report.markdown();
     assert!(md.contains("## Not carried"), "{md}");

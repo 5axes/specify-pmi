@@ -129,10 +129,12 @@ fn grm05_write_accepts_every_listed_default() {
     );
 }
 
+// The plan states plane 8 by the turned envelope's overall length from plane 3 (32), not a
+// second length from datum B (2-8, 18).
 const GRM05_LENGTHS: [(&str, u64, f64, &str); 3] = [
     ("length:planes:2-3", 3, 14.0, "14 ±0.2 from B"),
     ("length:planes:2-5", 5, 5.0, "5 ±0.1 from B"),
-    ("length:planes:2-8", 8, 18.0, "18 ±0.2 from B"),
+    ("length:planes:3-8", 8, 32.0, "32 ±0.3 from face 3"),
 ];
 
 struct Grm05 {
@@ -201,9 +203,18 @@ fn grm05_row<'a>(analysis: &'a Value, id: &str) -> &'a Value {
 }
 
 fn grm05_written(analysis: &Value, face: u64, nominal: f64) -> bool {
+    // Each length is written from its row's first face (`length:planes:<from>-<face>`): the
+    // 32 from face 3, the others from 2 (B).
+    let (id, ..) = GRM05_LENGTHS.iter().find(|l| l.1 == face).unwrap();
+    let from: u64 = id["length:planes:".len()..]
+        .split('-')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     analysis["existing"].as_array().unwrap().iter().any(|item| {
         item["type"] == "Location_LinearDistance"
-            && item["faces"] == json!([2])
+            && item["faces"] == json!([from])
             && item["faces2"] == json!([face])
             && item["value"].as_f64() == Some(nominal)
     })
@@ -553,9 +564,10 @@ fn freecad_write_roundtrip(name: &str) {
                     .collect::<Vec<_>>()
             })
             .collect();
+        // Written in the plan's order (quiddity's; the lands tie in the numbering walk).
         assert_eq!(
             lands,
-            [vec![8], vec![4], vec![0]],
+            [vec![0], vec![4], vec![8]],
             "three independently sized lands"
         );
     }

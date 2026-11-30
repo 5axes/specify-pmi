@@ -56,7 +56,10 @@ export function statedRows(table: FeatureTable, bare: readonly PmiQuestion[], an
   const asked = new Set(questions.map((q) => q.id));
   return {
     ids: new Set(rows.filter((r) => r.state === 'stated').map((r) => r.id)),
-    values: Object.fromEntries(rows.filter((r) => asked.has(r.id)).map((r) => [r.id, r.value])),
+    // The part's notes as the engine takes them, a list (the file's own), not the table's one text
+    // joined by "; ": else the page's notes differ from the file's and are taken for an edit.
+    values: Object.fromEntries(rows.filter((r) => asked.has(r.id)).map((r) => [r.id,
+      r.id === 'part.notes' && Array.isArray(analysis?.part?.['notes']) ? analysis.part['notes'] : r.value])),
     questions,
     texts: Object.fromEntries(rows.filter((r) => asked.has(r.id)).map((r) => [r.id, statedText(r, byId.get(r.id), analysis)])),
     decided: new Set(rows.filter((r) => r.state === 'decided_none' && asked.has(r.id)).map((r) => r.id)),
@@ -140,6 +143,9 @@ export function callOutEdit(d: CalledOut, tolerance: string, key: string, stated
   // tolerance (the engine's change takes the tolerance alone), in place; nothing added beside it.
   if (stated) return { kind: 'change', id: stated.id, name: d.what, value: `±${t}`, // One unit for both, or each its own (an inch file's dimension, a typed mm tolerance).
     text: / in\b/.test(stated.label ?? '') ? `${stated.label}, ±${t} mm` : `${stated.value} ±${t} mm`, expect: stated.value, was: stated.label ?? stated.value };
+  // A planned dimension: its own question answered with the tolerance, so Save writes the planned
+  // row (its supports, a curved end's tangent too, and its nominal), never a distance measured again.
+  if (d.question) return { kind: 'fill', id: key, name: `Call out ${d.what}`, value: `±${t}`, text: `±${t} mm` };
   const value = d.kind === 'size'
     ? { faces: [...d.faces], kind: 'size', value: `±${t}` }
     : { faces: [...d.faces], kind: 'distance', value: `±${t}`, reference: [...d.reference] };

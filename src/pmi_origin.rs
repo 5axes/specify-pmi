@@ -187,9 +187,10 @@ impl Planner {
                 })
                 .and_then(|p| match p.required.kind {
                     quiddity::dimensioning::Kind::Size { role, .. } => Some(role),
-                    quiddity::dimensioning::Kind::Location { axis, .. } => {
-                        Some(format!("location.length.{}", ["x", "y", "z"][axis]))
-                    }
+                    kind @ quiddity::dimensioning::Kind::Location { .. } => Some(format!(
+                        "location.length.{}",
+                        kind.axis().map_or("normal", |axis| ["x", "y", "z"][axis])
+                    )),
                     // A kind this build does not know names no parameter.
                     _ => None,
                 })

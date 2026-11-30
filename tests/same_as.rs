@@ -24,6 +24,16 @@ fn merged(analysis: &Value, text: &str) -> Question {
         .unwrap_or_else(|| panic!("no question asks {text:?}"))
 }
 
+/// Face ids as a set.
+fn set(faces: &Value) -> std::collections::BTreeSet<u64> {
+    faces
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_u64().unwrap())
+        .collect()
+}
+
 /// `answers | _defaults(analysis, answers)`: Python's dict union, the defaults' values
 /// winning.
 fn with_defaults(analysis: &Value, answers: Map<String, Value>) -> Map<String, Value> {
@@ -94,7 +104,8 @@ fn outer_counterbores_separate_questions_and_keep_bore_requirements() {
         .collect();
     assert_eq!(fit.len(), 1);
     assert_eq!(fit[0]["feature"], *id);
-    assert_eq!(fit[0]["faces"], json!(q.parts[0].1));
+    // The planner's faces are in face order, the question's in member order.
+    assert_eq!(set(&fit[0]["faces"]), set(&json!(q.parts[0].1)));
     assert_eq!(fit[0]["nominal"], 8.0);
 }
 
@@ -114,10 +125,20 @@ fn each_group_keeps_its_own_size_and_position() {
             .iter()
             .filter(|r| r.get("feature") == Some(&json!(fid)))
             .collect();
+        // The position's contract states its bolt circle's diameter too (Basic, quiddity
+        // stage 3), under the position's question.
         let mut kinds: Vec<&str> = mine.iter().map(|r| r["kind"].as_str().unwrap()).collect();
         kinds.sort_unstable();
-        assert_eq!(kinds, ["position", "size"]);
-        assert!(mine.iter().all(|r| r["faces"] == json!(bores)));
+        assert_eq!(kinds, ["position", "size", "size"]);
+        assert_eq!(
+            mine.iter()
+                .filter(|r| r["kind"] == "size"
+                    && r.get("basic") == Some(&json!(true))
+                    && r["question"] == json!(position))
+                .count(),
+            1
+        );
+        assert!(mine.iter().all(|r| set(&r["faces"]) == set(&json!(bores))));
         assert!(
             mine.iter()
                 .all(|r| r["question"] == json!(q.id) || r["question"] == json!(position))

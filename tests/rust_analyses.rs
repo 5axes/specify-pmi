@@ -55,6 +55,13 @@ fn analyse(loaded: &LoadedPart, all: &[LoadedPart]) -> Value {
         serde_json::to_value(read_existing(loaded).unwrap()).unwrap(),
     );
     analysis.insert("part".into(), Value::Object(part_settings(loaded).unwrap()));
+    // The plan is read from the part like the rest (an analysis without one is refused).
+    let live = specify_pmi::api::analyse(loaded).unwrap();
+    for key in ["dimensioning", "dimensioning_stated"] {
+        if let Some(v) = live.get(key) {
+            analysis.insert(key.into(), v.clone());
+        }
+    }
     Value::Object(analysis)
 }
 
@@ -251,9 +258,17 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             "cadgenbench_inputs/cgb243.step.gz",
             4,
             66,
-            43,
-            55, // 0.7.0-rc.3 plans no depth for hole 128.220's unknown bottom (was a refused row).
-            42, // 0.5.5 removes the two supporting-cap locations.
+            // stage23 recognises holes 57.333 and 58.332 as one set: one function and one
+            // position question for both.
+            41,
+            // 0.7.0-rc.3 plans no depth for hole 128.220's unknown bottom (was a refused row);
+            // stage23's set of 57.58.332.333 states its thread and position once (55 → 53).
+            53,
+            // 0.5.5 removes the two supporting-cap locations. stage23: 203.212, 221.230.235
+            // and 334 are conveyed by the hole contracts that join their stations (D8); the
+            // three lengths between chamfer faces go (chamfers are their own rows); the
+            // overall length 245–215 is planned (42 → 37).
+            37,
             3,
         ),
         (
@@ -290,7 +305,8 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             "corpus/{}",
             file.trim_end_matches(".gz").trim_end_matches(".step")
         );
-        let captured = common::case(&case_name).artifact("analysis").unwrap();
+        // The frozen capture, not its live re-analysis (which would compare live with live).
+        let captured = common::case(&case_name).captured("analysis").unwrap();
         let claimed: std::collections::BTreeSet<_> = features
             .iter()
             .filter(|f| f["family"] == "modelled_threads")
@@ -328,8 +344,9 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             .filter(|q| q.id.starts_with("length:planes:") || q.id.starts_with("location:holes:"))
             .count();
         // 0.5.5 omits the two supporting-cap lengths in CGB243 and the one
-        // in the threaded connector.
-        assert_eq!(standalone, if count == 4 { 34 } else { 8 }, "{file}");
+        // in the threaded connector. stage23 (CGB243, 34 → 29): the three D8-conveyed
+        // lengths and the three between chamfer faces go, the overall 245–215 comes.
+        assert_eq!(standalone, if count == 4 { 29 } else { 8 }, "{file}");
         // Fillet rows wait for quiddity 0.5.6 radius groups (Paul, 2026-11-22).
         assert_eq!(
             qs.len() - standalone,

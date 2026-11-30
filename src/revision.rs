@@ -166,6 +166,10 @@ pub struct FaceChange {
     pub axis_move: Option<[f64; 3]>,
     /// The face's area centroid (the new one's; the old one's for a removed face).
     pub at: [f64; 3],
+    /// The same surface in the same place, only its boundary changed (quiddity's
+    /// `Entry::trimmed`).
+    #[serde(skip)]
+    trimmed: bool,
 }
 
 /// A requirement the new file states on a feature that moved or changed size: it still
@@ -600,88 +604,162 @@ fn position(r: &Map<String, Value>) -> Option<[f64; 3]> {
         })
 }
 
-/// A feature's axis, when it lies along one of the part's (`1` for Y), with its diameter and
-/// its length along it.
-fn along(r: &Map<String, Value>) -> Option<(usize, f64, f64)> {
-    let first = r
+/// Where a feature sits on its part, from quiddity's placement of its record
+/// (`quiddity::placement`), the records it names read as specify-pmi's feature IDs.
+#[derive(Clone, Debug, Default)]
+struct Placed {
+    /// The part axis its axis runs along.
+    part_axis: Option<usize>,
+    /// The ways along that axis, out of the part, it reaches the part's extreme.
+    opens_on: Vec<[f64; 3]>,
+    through: bool,
+    /// The bosses it lies in, smallest first.
+    hosts: Vec<String>,
+    /// The features on its axis line.
+    coaxial_with: Vec<String>,
+    /// For a round: the bosses it rounds, smallest first.
+    rounds: Vec<String>,
+}
+
+/// Each feature's place (see [`Placed`]): the placement of the record that maps to it (of
+/// its own family when several do; *records* maps record IDs to feature IDs).
+fn placed(
+    part: &Part,
+    recognition: &qc::Recognition,
+    features: &[Feature],
+    records: &BTreeMap<String, String>,
+) -> BTreeMap<String, Placed> {
+    let ids = |rs: &[String]| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for id in rs.iter().filter_map(|r| records.get(r)) {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
+        out
+    };
+    let mut out: BTreeMap<String, (bool, Placed)> = BTreeMap::new();
+    for p in quiddity::placement::placements(part, recognition) {
+        let Some(id) = records.get(&p.record) else {
+            continue;
+        };
+        let own = features
+            .iter()
+            .find(|f| &f.id == id)
+            .is_some_and(|f| p.record.split('/').next() == Some(f.family.as_str()));
+        if out.get(id).is_some_and(|(was_own, _)| *was_own || !own) {
+            continue;
+        }
+        out.insert(
+            id.clone(),
+            (
+                own,
+                Placed {
+                    part_axis: p.part_axis,
+                    opens_on: p.opens_on.clone(),
+                    through: p.through,
+                    hosts: ids(&p.hosts),
+                    coaxial_with: ids(&p.coaxial_with),
+                    rounds: ids(&p.rounds),
+                },
+            ),
+        );
+    }
+    out.into_iter().map(|(id, (_, p))| (id, p)).collect()
+}
+
+/// The place of an axial feature (its record states an axis direction, or a pattern's first
+/// hole's does): its own, or a pattern's first member's.
+fn place_of<'a>(f: &Feature, placed: &'a BTreeMap<String, Placed>) -> Option<&'a Placed> {
+    let first = f
+        .record
         .get("holes")
         .and_then(|h| h.get(0))
         .and_then(Value::as_object);
-    let rec = |k: &str| r.get(k).or_else(|| first.and_then(|h| h.get(k)));
-    let axis = xyz(rec("axis")?)?;
-    let k = (0..3).find(|&k| axis[k].abs() > 0.999)?;
-    let n = |key: &str| rec(key).and_then(Value::as_f64);
-    let d = first
-        .and_then(|h| h.get("diameter"))
-        .and_then(Value::as_f64)
-        .or_else(|| n("diameter"))
-        .unwrap_or(0.0);
-    Some((k, d, n("depth").or_else(|| n("height")).unwrap_or(0.0)))
+    let axial = f
+        .record
+        .get("axis")
+        .or_else(|| first.and_then(|h| h.get("axis")))
+        .and_then(xyz)
+        .is_some();
+    if !axial {
+        return None;
+    }
+    placed
+        .get(&f.id)
+        .filter(|p| p.part_axis.is_some())
+        .or_else(|| f.members.first().and_then(|m| placed.get(m)))
+        .filter(|p| p.part_axis.is_some())
 }
 
-/// Where *f* is on its part (*all* its features, *box* its size), as a person finds it.
-fn locate(f: &Feature, all: &[Feature], size: &Size) -> Place {
-    // A round along one of the part's axes: the boss whose edge it rounds.
-    if matches!(f.family.as_str(), "fillets" | "blends")
-        && let (Some(p), Some(k), Some(radius)) = (
-            position(&f.record),
-            f.record
-                .get("axis")
-                .and_then(Value::as_str)
-                .and_then(|a| AXES.iter().position(|x| x.eq_ignore_ascii_case(a))),
-            f.record.get("radius").and_then(Value::as_f64),
-        )
-    {
-        let round = all
-            .iter()
-            .filter(|g| g.family == "bosses")
-            .filter_map(|g| {
-                let (q, (j, db, _)) = (position(&g.record)?, along(&g.record)?);
-                let r = (0..3)
-                    .filter(|&i| i != k)
-                    .map(|i| (q[i] - p[i]).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                (j == k && (r - db / 2.0).abs() <= radius + 0.5).then_some(db)
-            })
-            .min_by(f64::total_cmp);
-        return match round {
-            Some(db) => Place {
-                on: format!("round the Ø{} boss", num(db)),
+/// The part axis an axial feature runs along: quiddity's placement `part_axis` (see
+/// [`place_of`]), for a notch or channel without a cylinder too.
+fn axis_of(f: &Feature, placed: &BTreeMap<String, Placed>) -> Option<usize> {
+    place_of(f, placed).and_then(|p| p.part_axis)
+}
+
+/// A feature's diameter as its record states it (a pattern's: its first hole's).
+fn diameter(r: &Map<String, Value>) -> f64 {
+    r.get("holes")
+        .and_then(|h| h.get(0))
+        .and_then(|h| h.get("diameter"))
+        .and_then(Value::as_f64)
+        .or_else(|| r.get("diameter").and_then(Value::as_f64))
+        .unwrap_or(0.0)
+}
+
+fn locate(f: &Feature, all: &[Feature], size: &Size, placed: &BTreeMap<String, Placed>) -> Place {
+    let find = |id: &String| all.iter().find(|g| &g.id == id);
+    // A round: the smallest boss whose edge it rounds.
+    if matches!(f.family.as_str(), "fillets" | "blends") {
+        return match placed
+            .get(&f.id)
+            .and_then(|p| p.rounds.first())
+            .and_then(find)
+        {
+            Some(boss) => Place {
+                on: format!("round the Ø{} boss", num(diameter(&boss.record))),
                 ..Place::default()
             },
             None => Place::default(),
         };
     }
-    let (Some(p), Some((k, d, length))) = (position(&f.record), along(&f.record)) else {
+    let (Some(p), Some(k)) = (position(&f.record), axis_of(f, placed)) else {
         return Place::default();
     };
-    // Its side of the part: an end of it on a face of the part's box, or both.
-    let ends = [p[k], p[k] + length, p[k] - length];
-    let touches = |edge: f64| ends.iter().any(|x| (x - edge).abs() < 1.0);
-    let points = f.record.get("axis").and_then(xyz).map(|a| a[k]);
-    let side = match (touches(size.min[k]), touches(size.max[k])) {
-        _ if f.family == "bosses" => {
-            points.map(|a| format!("on the {}{} side", if a > 0.0 { "+" } else { "−" }, AXES[k]))
-        }
-        (true, true) => Some(format!("through the part along {}", AXES[k])),
-        (true, false) => Some(format!("on the −{} side", AXES[k])),
-        (false, true) => Some(format!("on the +{} side", AXES[k])),
-        _ => None,
+    let unplaced = Placed::default();
+    let at = place_of(f, placed).unwrap_or(&unplaced);
+    let d = diameter(&f.record);
+    // Its side of the part: the ends of the part's box it reaches, or a boss's way out.
+    let sign = |way: [f64; 3]| if way[k] > 0.0 { "+" } else { "−" };
+    let side = if f.family == "bosses" {
+        f.record
+            .get("axis")
+            .and_then(xyz)
+            .map(|a| format!("on the {}{} side", sign(a), AXES[k]))
+    } else if at.through {
+        Some(format!("through the part along {}", AXES[k]))
+    } else {
+        at.opens_on
+            .first()
+            .map(|&way| format!("on the {}{} side", sign(way), AXES[k]))
     };
     let mut on = side.unwrap_or_default();
+    // How far another feature's axis is from this one's, square to it.
+    let across = |q: [f64; 3]| {
+        (0..3)
+            .filter(|&i| i != k)
+            .map(|i| (q[i] - p[i]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
     // Parallel features: their axis's distance from this one's.
     let parallel = |family: &'static str| {
         all.iter()
             .filter(move |g| g.family == family && g.id != f.id)
             .filter_map(move |g| {
-                let (q, (j, dg, _)) = (position(&g.record)?, along(&g.record)?);
-                let r = (0..3)
-                    .filter(|&i| i != k)
-                    .map(|i| (q[i] - p[i]).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                (j == k).then_some((q, dg, r))
+                let q = position(&g.record)?;
+                (axis_of(g, placed) == Some(k)).then(|| (q, diameter(&g.record), across(q)))
             })
     };
     let offset = |from: [f64; 3], sign: bool| {
@@ -706,19 +784,18 @@ fn locate(f: &Feature, all: &[Feature], size: &Size) -> Place {
         on.push_str(&text);
     };
     // The smallest boss it sits in, and the bore through that boss.
-    let boss = parallel("bosses")
-        .filter(|(_, db, r)| *db > d && r + d / 2.0 <= db / 2.0 + 0.01)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((q, db, r)) = boss {
-        let bore = parallel("holes")
-            .filter(|(h, dh, _)| {
-                *dh < db
-                    && (0..3)
-                        .filter(|&i| i != k)
-                        .all(|i| (h[i] - q[i]).abs() < 0.01)
-            })
-            .map(|(_, dh, _)| dh)
-            .filter(|dh| *dh > d)
+    if let Some(boss) = at.hosts.first().and_then(find)
+        && let Some(q) = position(&boss.record)
+    {
+        let db = diameter(&boss.record);
+        let bore = placed
+            .get(&boss.id)
+            .into_iter()
+            .flat_map(|b| &b.coaxial_with)
+            .filter_map(find)
+            .filter(|h| h.family == "holes")
+            .map(|h| diameter(&h.record))
+            .filter(|dh| *dh < db && *dh > d)
             .max_by(f64::total_cmp);
         join(
             &mut on,
@@ -727,7 +804,8 @@ fn locate(f: &Feature, all: &[Feature], size: &Size) -> Place {
                 None => format!("in the Ø{} boss", num(db)),
             },
         );
-        if r < 0.05 {
+        // On the boss's axis: quiddity's placement says so.
+        if at.coaxial_with.contains(&boss.id) {
             return Place {
                 on,
                 ..Place::default()
@@ -767,32 +845,14 @@ fn locate(f: &Feature, all: &[Feature], size: &Size) -> Place {
 /// Keys of a feature's changes that are its surroundings, not the feature: what it borders.
 const CONTEXT: [&str; 2] = ["adjacency", "neighbourhood"];
 
-/// A pocket and its section view may differ only by the pocket's planar floor.
-/// Identical wall faces prove the same place; the extra plane must touch every wall.
-fn pocket_section_twins(a: &Feature, b: &Feature, part: &Part) -> bool {
-    let (pocket, section) = match (a.family.as_str(), b.family.as_str()) {
-        ("pockets" | "prismatic_pockets", "section_recesses") => (a, b),
-        ("section_recesses", "pockets" | "prismatic_pockets") => (b, a),
-        _ => return false,
-    };
-    if section.faces.is_empty()
-        || pocket.faces.len() != section.faces.len() + 1
-        || !section.faces.iter().all(|f| pocket.faces.contains(f))
-    {
-        return false;
-    }
-    let floor = *pocket
-        .faces
-        .iter()
-        .find(|f| !section.faces.contains(f))
-        .unwrap();
-    part.faces
-        .get(floor)
-        .is_some_and(|f| matches!(f.surface, haecceity::geom::Surface::Plane { .. }))
-        && section
-            .faces
-            .iter()
-            .all(|wall| part.neighbours(floor).contains(wall))
+/// The pairs of features (by specify-pmi's IDs) that describe one feature twice: quiddity's
+/// pocket and section-recess twins (`Fingerprints::twins`), through the records' features.
+fn twins(prints: &qc::Fingerprints, records: &BTreeMap<String, String>) -> BTreeSet<[String; 2]> {
+    prints
+        .twins()
+        .into_iter()
+        .filter_map(|[a, b]| Some([records.get(&a)?.clone(), records.get(&b)?.clone()]))
+        .collect()
 }
 
 /// The changes read as a person would say them, not as features were paired:
@@ -802,63 +862,16 @@ fn pocket_section_twins(a: &Feature, b: &Feature, part: &Part) -> bool {
 /// - a pattern laid out again (another count, circle or spacing) as one pattern become
 ///   another, its holes' own pairings folded into it;
 /// - a hole that became another kind of hole in its place (counterbored, blind) as that.
+///
+/// Which records are twins (*twins*, old and new) and which new hole or pattern is in an old
+/// one's place (*replacements*, old ID to new) are quiddity's findings; this only words them.
 fn fold(
     changes: &mut Vec<FeatureChange>,
     old: &[Feature],
     new: &[Feature],
-    old_part: &Part,
-    new_part: &Part,
+    twins: [&BTreeSet<[String; 2]>; 2],
+    replacements: &BTreeMap<String, String>,
 ) {
-    // A tenth of the smaller feature's radius, with a 0.1 mm rounding floor.
-    // The part's box must not make two small, distant holes count as the same place.
-    let radius = |f: &Feature| {
-        if f.family == "hole_patterns" {
-            if f.id.contains("bolt_circle") {
-                return f
-                    .record
-                    .get("diameter")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-                    / 2.0;
-            }
-            if let (Some(center), Some(holes)) = (
-                position(&f.record),
-                f.record.get("holes").and_then(Value::as_array),
-            ) {
-                return holes
-                    .iter()
-                    .filter_map(Value::as_object)
-                    .filter_map(position)
-                    .map(|p| {
-                        (0..3)
-                            .map(|i| (p[i] - center[i]).powi(2))
-                            .sum::<f64>()
-                            .sqrt()
-                    })
-                    .fold(0.0, f64::max);
-            }
-        }
-        f.record
-            .get("diameter")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0)
-            / 2.0
-    };
-    let near = |a: &Feature, b: &Feature, across: Option<usize>| match (
-        position(&a.record),
-        position(&b.record),
-    ) {
-        (Some(p), Some(q)) => {
-            let tolerance = (radius(a).min(radius(b)) * 0.1).max(0.1);
-            (0..3)
-                .filter(|&i| Some(i) != across)
-                .map(|i| (p[i] - q[i]).powi(2))
-                .sum::<f64>()
-                .sqrt()
-                <= tolerance
-        }
-        _ => false,
-    };
     let find = |fs: &'_ [Feature], id: &str| fs.iter().find(|f| f.id == id).cloned();
 
     // The same faces recognised twice: the record with plain sizes, not a section's sides.
@@ -871,25 +884,38 @@ fn fold(
     let mut kept: Vec<FeatureChange> = Vec::new();
     for c in changes.drain(..) {
         match kept.iter_mut().find(|k| {
-            let twins = |a: &Option<String>, b: &Option<String>, fs: &[Feature], part: &Part| {
-                match (a.as_deref().and_then(|id| find(fs, id)), b.as_deref().and_then(|id| find(fs, id))) {
-                    (Some(a), Some(b)) => pocket_section_twins(&a, &b, part),
+            let twinned = |a: &Option<String>,
+                           b: &Option<String>,
+                           pairs: &BTreeSet<[String; 2]>| {
+                match (a, b) {
+                    (Some(a), Some(b)) => {
+                        pairs.contains(&[a.clone(), b.clone()])
+                            || pairs.contains(&[b.clone(), a.clone()])
+                    }
                     _ => false,
                 }
             };
-            k.class == c.class && k.old.is_some()
+            k.class == c.class
+                && k.old.is_some()
                 && ((k.family == c.family && k.old == c.old && k.new == c.new)
-                    || (twins(&k.old, &c.old, old, old_part)
-                        && twins(&k.new, &c.new, new, new_part)))
+                    || (twinned(&k.old, &c.old, twins[0]) && twinned(&k.new, &c.new, twins[1])))
         }) {
             Some(k) => {
                 // Keep the section wording used by the old shared representative,
                 // with the plain measurements and the full pocket support link.
                 let wording = (k.family != c.family).then(|| {
-                    if c.family == "section_recesses" { c.what.clone() } else { k.what.clone() }
+                    if c.family == "section_recesses" {
+                        c.what.clone()
+                    } else {
+                        k.what.clone()
+                    }
                 });
-                if plain(&c) < plain(k) { *k = c; }
-                if let Some(wording) = wording { k.what = wording; }
+                if plain(&c) < plain(k) {
+                    *k = c;
+                }
+                if let Some(wording) = wording {
+                    k.what = wording;
+                }
             }
             None => kept.push(c),
         }
@@ -899,39 +925,24 @@ fn fold(
     // A pattern laid out again: the old one gone or unpaired, a new one in its place.
     let mut folded_old: BTreeSet<String> = BTreeSet::new();
     let mut folded_new: BTreeSet<String> = BTreeSet::new();
-    for i in 0..changes.len() {
-        let c = &changes[i];
+    for c in changes.iter_mut() {
         if c.family != "hole_patterns" || !matches!(c.class.as_str(), "orphaned" | "ambiguous") {
             continue;
         }
         let Some(was) = c.old.as_deref().and_then(|id| find(old, id)) else {
             continue;
         };
-        let candidate = c
-            .candidates
-            .iter()
-            .filter_map(|id| find(new, id))
-            .find(|f| f.family == "hole_patterns")
-            .or_else(|| {
-                changes
-                    .iter()
-                    // Where a pattern is along its holes' axis is where they start, not it.
-                    .filter(|n| {
-                        n.class == "new"
-                            && n.family == "hole_patterns"
-                            && n.new
-                                .as_deref()
-                                .and_then(|id| find(new, id))
-                                .is_some_and(|now| near(&was, &now, c.axis.or(n.axis)))
-                    })
-                    .find_map(|n| n.new.as_deref().and_then(|id| find(new, id)))
-            });
-        let Some(now) = candidate else { continue };
+        let Some(now) = replacements
+            .get(&was.id)
+            .and_then(|id| find(new, id))
+            .filter(|f| f.family == "hole_patterns")
+        else {
+            continue;
+        };
         folded_old.extend(was.members.iter().cloned());
         folded_new.extend(now.members.iter().cloned());
         folded_new.insert(now.id.clone());
         let (became, _) = describe(&now);
-        let c = &mut changes[i];
         c.class = "replaced".into();
         c.new = Some(now.id.clone());
         c.candidates.clear();
@@ -954,20 +965,14 @@ fn fold(
         if changes[i].family != "holes" || changes[i].class != "orphaned" {
             continue;
         }
-        let axis = changes[i].axis;
-        let Some(was) = changes[i].old.as_deref().and_then(|id| find(old, id)) else {
+        let Some(now) = changes[i].old.as_ref().and_then(|id| replacements.get(id)) else {
             continue;
         };
         let Some(j) = (0..changes.len()).find(|&j| {
             !taken.contains(&j)
                 && changes[j].class == "new"
                 && changes[j].family == "holes"
-                && changes[j].axis == axis
-                && changes[j]
-                    .new
-                    .as_deref()
-                    .and_then(|id| find(new, id))
-                    .is_some_and(|now| near(&was, &now, axis))
+                && changes[j].new.as_ref() == Some(now)
         }) else {
             continue;
         };
@@ -1011,129 +1016,48 @@ fn fold(
     });
 }
 
-/// A tangent chain of unchanged bevels can grow round new fillets. Count its old
-/// chamfers, not the extra faces. Require a carried face as the anchor, equal bevel
-/// sizes, and each extra face to touch a new fillet or bridge two such faces.
+/// A chamfer that now runs round new fillets is one change, its old chamfer continued, not its
+/// extra faces as new chamfers. Which old chamfers carry on, and which new chamfers continue
+/// them, is quiddity's (`Correspondence::continuations`), by specify-pmi's IDs here (*records*:
+/// old and new, record ID to feature ID).
 fn continue_chamfers(
     changes: &mut Vec<FeatureChange>,
-    old: &[Feature],
-    new: &[Feature],
     corr: &Correspondence,
-    prints: &qc::Fingerprints,
+    records: [&BTreeMap<String, String>; 2],
 ) {
-    let added = |f: &Feature| {
-        changes
-            .iter()
-            .any(|c| c.class == "new" && c.new.as_ref() == Some(&f.id))
-    };
-    let fillets: BTreeSet<usize> = new
-        .iter()
-        .filter(|f| f.family == "fillets" && added(f))
-        .flat_map(|f| f.faces.iter().copied())
-        .collect();
-    if fillets.is_empty() {
-        return;
-    }
-    let neighbours: BTreeMap<_, _> = prints
-        .faces
-        .iter()
-        .map(|f| (f.index, &f.neighbours))
-        .collect();
-    let touches_fillet = |i: &usize| {
-        neighbours
-            .get(i)
-            .is_some_and(|ns| ns.iter().any(|(j, _)| fillets.contains(j)))
-    };
     let mut continued = Vec::new();
     let mut absorbed = BTreeSet::new();
-    for was in old.iter().filter(|f| f.family == "chamfers") {
+    for c in &corr.continuations {
+        let (Some(was), Some(anchor)) = (records[0].get(&c.old), records[1].get(&c.anchor)) else {
+            continue;
+        };
         // Never turn a resized, removed or ambiguously matched bevel into a continuation.
-        if changes.iter().any(|c| c.old.as_ref() == Some(&was.id)) {
+        if changes.iter().any(|x| x.old.as_ref() == Some(was)) {
             continue;
         }
-        let mapped: Option<Vec<usize>> = was
-            .faces
+        let extensions: Vec<String> = c
+            .extensions
             .iter()
-            .map(|i| {
-                corr.faces
+            .filter_map(|id| records[1].get(id))
+            .filter(|id| {
+                changes
                     .iter()
-                    .find(|e| e.old == *i && matches!(e.class, Class::Carried | Class::Adapted))
-                    .and_then(|e| e.new)
+                    .any(|x| x.class == "new" && x.new.as_ref() == Some(*id))
             })
-            .collect();
-        let Some(mapped) = mapped.filter(|fs| !fs.is_empty()) else {
-            continue;
-        };
-        let same_sizes = |f: &&Feature| {
-            ["leg1", "leg2", "angle"].iter().all(|key| {
-                match (
-                    was.record.get(*key).and_then(Value::as_f64),
-                    f.record.get(*key).and_then(Value::as_f64),
-                ) {
-                    (Some(a), Some(b)) => (a - b).abs() <= 0.01,
-                    _ => false,
-                }
-            })
-        };
-        let bevels: Vec<_> = new
-            .iter()
-            .filter(|f| f.family == "chamfers")
-            .filter(same_sizes)
-            .collect();
-        let Some(anchor) = bevels
-            .iter()
-            .find(|f| mapped.iter().all(|i| f.faces.contains(i)))
-        else {
-            continue;
-        };
-        let allowed: BTreeSet<_> = bevels
-            .iter()
-            .flat_map(|f| f.faces.iter().copied())
-            .collect();
-        let mut reached: BTreeSet<_> = mapped.into_iter().collect();
-        let mut pending: Vec<_> = reached.iter().copied().collect();
-        while let Some(i) = pending.pop() {
-            if let Some(ns) = neighbours.get(&i) {
-                for (j, arc) in *ns {
-                    if arc == "smooth" && allowed.contains(j) && reached.insert(*j) {
-                        pending.push(*j);
-                    }
-                }
-            }
-        }
-        let extensions: Vec<_> = bevels
-            .iter()
-            .filter(|f| {
-                added(f)
-                    && !f.faces.is_empty()
-                    && f.faces.iter().all(|i| {
-                        reached.contains(i)
-                            && (touches_fillet(i)
-                                || neighbours.get(i).is_some_and(|ns| {
-                                    ns.iter()
-                                        .filter(|(j, arc)| {
-                                            arc == "smooth"
-                                                && reached.contains(j)
-                                                && touches_fillet(j)
-                                        })
-                                        .count()
-                                        >= 2
-                                }))
-                    })
-            })
+            .cloned()
             .collect();
         if extensions.is_empty() {
             continue;
         }
-        let candidates: Vec<_> = std::iter::once(anchor.id.clone())
-            .chain(extensions.iter().map(|f| f.id.clone()))
+        let candidates: Vec<_> = std::iter::once(anchor.clone())
+            .chain(extensions.iter().cloned())
             .collect();
-        absorbed.extend(extensions.iter().map(|f| f.id.clone()));
+        absorbed.extend(extensions);
         continued.push(FeatureChange {
             class: "continued".into(),
             family: "chamfers".into(),
-            old: Some(was.id.clone()),
-            new: Some(anchor.id.clone()),
+            old: Some(was.clone()),
+            new: Some(anchor.clone()),
             candidates,
             changes: BTreeMap::new(),
             what: "chamfer".into(),
@@ -1434,6 +1358,11 @@ pub fn diff_with_options(
         records(&old_features, &old_q.fingerprints),
         records(&new_features, &new_q.fingerprints),
     );
+    // Where each feature sits: quiddity's placements of their records.
+    let (old_placed, new_placed) = (
+        placed(&old.part, old_q, &old_features, &old_records),
+        placed(&new.part, new_q, &new_features, &new_records),
+    );
     let family_of = |fs: &[Feature], id: &str| {
         fs.iter()
             .find(|f| f.id == id)
@@ -1457,14 +1386,10 @@ pub fn diff_with_options(
         // A feature's centroid moves when material is cut from it or its holes are resized; it
         // has moved only when its faces have (see `in_place`).
         let mut changes = e.changes.clone();
-        let moved = old_features
-            .iter()
-            .find(|f| &f.id == old_id)
-            .and_then(|f| faces_moved(&f.faces, &corr, [&old_q.fingerprints, &new_q.fingerprints]));
         if e.class == Class::Adapted
             && changes.contains_key("position")
             && corr.alignment.found
-            && moved == Some(false)
+            && e.moved == Some(false)
         {
             changes.remove("position");
         }
@@ -1474,17 +1399,9 @@ pub fn diff_with_options(
         let mut class = e.class;
         if !corr.alignment.found
             && e.class == Class::Carried
-            && moved == Some(true)
-            && let Some(n) = &e.new
-            && let (Some(was), Some(now)) = (
-                old_q.fingerprints.features.iter().find(|f| f.id == e.old),
-                new_q.fingerprints.features.iter().find(|f| &f.id == n),
-            )
-            && let (Some(p0), Some(p1)) = (was.position, now.position)
-            && let Ok(change) =
-                serde_json::from_value::<qc::Change>(serde_json::json!({"old": p0, "new": p1}))
+            && let Some(change) = &e.unaligned_position
         {
-            changes.insert("position".into(), change);
+            changes.insert("position".into(), change.clone());
             class = Class::Adapted;
         }
         let class = match class {
@@ -1509,7 +1426,7 @@ pub fn diff_with_options(
         let old_feature = old_features.iter().find(|f| &f.id == old_id);
         let (what, at) = old_feature.map_or_else(|| (String::new(), None), describe);
         let place = old_feature
-            .map(|f| locate(f, &old_features, &old_size))
+            .map(|f| locate(f, &old_features, &old_size, &old_placed))
             .unwrap_or_default();
         feature_changes.push(FeatureChange {
             class: class.into(),
@@ -1522,9 +1439,7 @@ pub fn diff_with_options(
             became: String::new(),
             at,
             place,
-            axis: old_feature
-                .and_then(|f| along(&f.record))
-                .map(|(k, _, _)| k),
+            axis: old_feature.and_then(|f| axis_of(f, &old_placed)),
             there: Vec::new(),
             new_faces: Vec::new(),
             old_faces: Vec::new(),
@@ -1537,7 +1452,7 @@ pub fn diff_with_options(
             && !reached.contains(&f.id)
         {
             let (what, at) = describe(f);
-            let place = locate(f, &new_features, &new_size);
+            let place = locate(f, &new_features, &new_size, &new_placed);
             feature_changes.push(FeatureChange {
                 class: "new".into(),
                 family: f.family.clone(),
@@ -1549,7 +1464,7 @@ pub fn diff_with_options(
                 became: String::new(),
                 at,
                 place,
-                axis: along(&f.record).map(|(k, _, _)| k),
+                axis: axis_of(f, &new_placed),
                 there: Vec::new(),
                 new_faces: Vec::new(),
                 old_faces: Vec::new(),
@@ -1561,26 +1476,35 @@ pub fn diff_with_options(
         &mut feature_changes,
         &old_features,
         &new_features,
-        &old.part,
-        &new.part,
+        [
+            &twins(&old_q.fingerprints, &old_records),
+            &twins(&new_q.fingerprints, &new_records),
+        ],
+        // A hole or pattern laid out again or made another kind in its place: quiddity's
+        // replacements, by specify-pmi's IDs.
+        &corr
+            .replacements
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    old_records.get(&r.old)?.clone(),
+                    new_records.get(&r.new)?.clone(),
+                ))
+            })
+            .collect(),
     );
 
     treatments::fold_end_chamfers(
         &mut feature_changes,
         &old_features,
         &new_features,
-        &old.part,
+        &qc::end_chamfer_trims(&old.part, &new.part, &new_q.fingerprints, &corr),
+        &new_records,
         &new.part,
         &corr,
     );
 
-    continue_chamfers(
-        &mut feature_changes,
-        &old_features,
-        &new_features,
-        &corr,
-        &new_q.fingerprints,
-    );
+    continue_chamfers(&mut feature_changes, &corr, [&old_records, &new_records]);
 
     // An ambiguous feature's candidates in its own place on the new part.
     for f in feature_changes
@@ -1592,10 +1516,9 @@ pub fn diff_with_options(
             .iter()
             .filter(|c| {
                 f.place.on.is_empty()
-                    || new_features
-                        .iter()
-                        .find(|g| &&g.id == c)
-                        .is_some_and(|g| locate(g, &new_features, &new_size).on == f.place.on)
+                    || new_features.iter().find(|g| &&g.id == c).is_some_and(|g| {
+                        locate(g, &new_features, &new_size, &new_placed).on == f.place.on
+                    })
             })
             .cloned()
             .collect();
@@ -1674,7 +1597,7 @@ pub fn diff_with_options(
     // A face only trimmed by its neighbours' moves stays plain, so the moved face stands out.
     for c in &other_faces {
         match (c.class.as_str(), c.old, c.new) {
-            ("adapted" | "moved", Some(o), Some(n)) if !c.trimmed() => {
+            ("adapted" | "moved", Some(o), Some(n)) if !c.trimmed => {
                 face_class.entry(n).or_insert("changed");
                 gone.push(o);
             }
@@ -1716,7 +1639,7 @@ pub fn diff_with_options(
             changed_features.insert(f.id.clone(), changes.clone());
         }
     }
-    let mut check = pmi::checks(&changed_features, &new_features, &new_file);
+    let mut check = pmi::checks(&changed_features, &new_features, &new_file, &new_placed);
     // Information only: new features with neither PMI nor a stored decision on their faces.
     let mut covered = pmi::stated_faces(&new_file);
     if let Some(rows) = new_analysis["table"]["rows"].as_array() {
@@ -1851,6 +1774,9 @@ pub fn diff_with_options(
         summary.push('.');
     }
     let alignment = corr.alignment.clone();
+    // Whether the motion taken lays the old part onto itself (quiddity compares the faces'
+    // surfaces exactly): a symmetric part saved turned has not moved.
+    let self_fit = corr.self_fit == Some(true);
     let mut revised = Revised {
         pmi_graphics,
         check_lines,
@@ -1873,13 +1799,8 @@ pub fn diff_with_options(
         correspondence: Some(corr),
         still: true,
     };
-    revised.still = revised.motion().is_none() || onto_itself(&old_q.fingerprints, &alignment);
-    revised.frame_tie = frame_tie(
-        &alignment,
-        revised.motion(),
-        [&old_q.fingerprints, &new_q.fingerprints],
-        &old.part,
-    );
+    revised.still = revised.motion().is_none() || self_fit;
+    revised.frame_tie = frame_tie(&alignment, revised.motion());
     Ok(revised)
 }
 
@@ -1903,7 +1824,6 @@ fn other_faces(
         area: f64,
         centroid: [f64; 3],
         direction: Option<[f64; 3]>,
-        origin: Option<[f64; 3]>,
         radius: Option<f64>,
     }
     let described = |a: &Value| -> Result<Vec<Option<Face>>> {
@@ -1918,7 +1838,6 @@ fn other_faces(
                     area,
                     centroid,
                     direction: f.direction,
-                    origin: f.origin,
                     radius: f.radius,
                 })
             })
@@ -1954,8 +1873,6 @@ fn other_faces(
         [0, 1, 2]
             .map(|i| a.rotation[i][0] * d[0] + a.rotation[i][1] * d[1] + a.rotation[i][2] * d[2])
     };
-    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    let sub = |u: [f64; 3], v: [f64; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
     let round = |x: f64| {
         let r = (x * 1e6).round() / 1e6;
         if r == 0.0 { 0.0 } else { r }
@@ -1993,6 +1910,7 @@ fn other_faces(
             } else {
                 f.centroid
             }),
+            trimmed: false,
         }
     };
     // Whether a feature holds a face's neighbour (any of them, or every one) on that side.
@@ -2072,26 +1990,12 @@ fn other_faces(
                     .zip(now.radius)
                     .map(|(x, y)| [round(x), round(y)]);
                 c.was_kind = (was.kind != now.kind).then(|| was.kind.clone());
-                if was.kind == now.kind
-                    && let (Some(d0), Some(d1)) = (was.direction, now.direction)
-                {
-                    let (d0, c0) = (turned(d0), moved(was.centroid));
-                    let tilt = dot(d0, d1).clamp(-1.0, 1.0).acos().to_degrees();
-                    if now.kind == "plane" {
-                        c.offset = Some(round(dot(d1, sub(now.centroid, c0))));
-                        c.tilt = (tilt > 0.01).then(|| round(tilt));
-                    } else if let (Some(o0), Some(o1)) = (was.origin, now.origin) {
-                        // The sideways move of the axis: the new origin's offset from the old
-                        // axis line, perpendicular to it.
-                        let d = sub(o1, moved(o0));
-                        let along = dot(d, d1);
-                        let side = [0, 1, 2].map(|i| d[i] - along * d1[i]);
-                        c.axis_move = Some(round3(side));
-                        let tilt = tilt.min(180.0 - tilt);
-                        c.tilt = (tilt > 0.01).then(|| round(tilt));
-                    }
-                }
-                let trimmed = c.trimmed();
+                // How the surface moved, and whether it only trimmed, are quiddity's.
+                c.offset = e.offset.map(round);
+                c.tilt = e.tilt.map(round);
+                c.axis_move = e.axis_move.map(round3);
+                c.trimmed = e.trimmed;
+                let trimmed = c.trimmed;
                 if carried {
                     unchanged += usize::from(trimmed);
                     if trimmed {
@@ -2126,96 +2030,41 @@ fn other_faces(
         }
     }
     // What moved or changed shape first, then faces only trimmed by their neighbours' changes.
-    out.sort_by_key(FaceChange::trimmed);
+    out.sort_by_key(|c| c.trimmed);
     Ok((out, unchanged, context))
 }
 
 /// The tie a symmetric part leaves (see [`FrameTie`]): quiddity found another motion that fits as
 /// many anchors and took the one nearest the identity. A turned part's free turn about its axis
-/// is no tie: nothing is placed by it. The other motion is named when a quarter or half turn about
-/// an axis through the moved part's box centre, after the motion taken, lays as many old faces on
-/// new ones as the motion taken does.
-fn frame_tie(
-    a: &qc::Alignment,
-    motion: Option<String>,
-    prints: [&qc::Fingerprints; 2],
-    old: &Part,
-) -> Option<FrameTie> {
+/// is no tie: nothing is placed by it. The other motion named is one of quiddity's alternatives
+/// (`Alignment::alternative_motions`), as the turn it makes after the motion taken: the smallest
+/// turn, and of equal turns the one about Z, then Y, then X, then a skew axis, so the note does
+/// not depend on the order quiddity lists them in (which follows the file's face numbering).
+fn frame_tie(a: &qc::Alignment, motion: Option<String>) -> Option<FrameTie> {
     if !a.found || !a.symmetric || a.axisymmetric {
         return None;
     }
-    let apply = |r: &[[f64; 3]; 3], t: [f64; 3], p: [f64; 3]| -> [f64; 3] {
-        [0, 1, 2].map(|i| r[i][0] * p[0] + r[i][1] * p[1] + r[i][2] * p[2] + t[i])
-    };
-    let tol = prints[0].scale.max(prints[1].scale) * 1e-3;
-    // How many old faces, placed by *place*, lie on a new face of the same surface.
-    let fits = |place: &dyn Fn([f64; 3]) -> [f64; 3]| {
-        prints[0]
-            .faces
-            .iter()
-            .filter(|f| {
-                let c = place(f.centroid);
-                prints[1].faces.iter().any(|g| {
-                    g.surface == f.surface
-                        && (0..3)
-                            .map(|k| (c[k] - g.centroid[k]).powi(2))
-                            .sum::<f64>()
-                            .sqrt()
-                            <= tol
-                })
-            })
-            .count()
-    };
-    let taken = |p| apply(&a.rotation, a.translation, p);
     let alternative = match a.fold {
         Some(k) if k > 1 => Some(format!(
             "a {}° turn about the part's axis",
             num(360.0 / k as f64)
         )),
-        _ => {
-            let size = size(old);
-            let centre = taken([0, 1, 2].map(|i| (size.min[i] + size.max[i]) / 2.0));
-            let base = fits(&taken);
-            // The 23 turns of the axes onto themselves, smallest first.
-            let mut turns: Vec<[[f64; 3]; 3]> = Vec::new();
-            for perm in [
-                [0, 1, 2],
-                [0, 2, 1],
-                [1, 0, 2],
-                [1, 2, 0],
-                [2, 0, 1],
-                [2, 1, 0],
-            ] {
-                for signs in 0..8 {
-                    let mut r = [[0.0; 3]; 3];
-                    for i in 0..3 {
-                        r[i][perm[i]] = if signs >> i & 1 == 1 { -1.0 } else { 1.0 };
-                    }
-                    let det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
-                        - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
-                        + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
-                    if det > 0.0 && r[0][0] + r[1][1] + r[2][2] < 3.0 {
-                        turns.push(r);
-                    }
-                }
-            }
-            turns.sort_by(|x, y| {
-                let trace = |r: &[[f64; 3]; 3]| r[0][0] + r[1][1] + r[2][2];
-                trace(y).total_cmp(&trace(x))
-            });
-            turns.into_iter().find_map(|r| {
-                let about = |p| {
-                    let q = taken(p);
-                    let d = [0, 1, 2].map(|i| q[i] - centre[i]);
-                    let d = apply(&r, [0.0; 3], d);
-                    [0, 1, 2].map(|i| d[i] + centre[i])
-                };
-                (fits(&about) >= base)
-                    .then(|| turn(&r))
-                    .flatten()
-                    .map(|(degrees, axis)| format!("a {}° turn about {axis}", num(degrees)))
+        _ => a
+            .alternative_motions
+            .iter()
+            .filter_map(|m| {
+                // The other motion relative to the one taken: its rotation times the taken
+                // one's transpose.
+                let r: [[f64; 3]; 3] = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| (0..3).map(|k| m.r[i][k] * a.rotation[j][k]).sum())
+                });
+                turn(&r)
             })
-        }
+            .min_by_key(|(degrees, axis)| {
+                let rank = ["Z", "Y", "X"].iter().position(|n| n == axis).unwrap_or(3);
+                ((degrees * 10.0).round() as i64, rank)
+            })
+            .map(|(degrees, axis)| format!("a {}° turn about {axis}", num(degrees))),
     };
     let other = alternative
         .clone()
@@ -2262,150 +2111,7 @@ fn turn(r: &[[f64; 3]; 3]) -> Option<(f64, String)> {
     Some((degrees, about))
 }
 
-/// Whether any matched old face of a feature has moved, after the parts' alignment (in the
-/// parts' own frames when none was found); `None` when none of them is matched. A plane has moved when it is offset along its
-/// normal or tilted; a cylinder, cone, sphere or torus when its axis tilted or its placing point
-/// moved off the old axis (a sphere's: at all); any face when its centroid moved and its area did
-/// not (it slid within its surface). Trimming a face (a hole cut into it) or resizing
-/// a hole moves its centroid but not the face. A face of another surface moves with its
-/// centroid. Removed faces are material cut away, not a move.
-fn faces_moved(
-    faces: &[usize],
-    corr: &Correspondence,
-    prints: [&qc::Fingerprints; 2],
-) -> Option<bool> {
-    let a = &corr.alignment;
-    // `scale` is the square root of the part's surface area (124 mm for a 100 × 60 × 10 plate).
-    // Exact surface data (a plane's offset along its normal, an axis or sphere point's offset)
-    // agree to the kernel's precision, 1e-7 mm, on an unchanged face, and a move the report can
-    // print is 0.05 mm or more: a millionth of the scale (0.12 µm there) lies between, so any
-    // printable move is found and rounding never is.
-    let scale = prints[0].scale.max(prints[1].scale);
-    let tol = scale * 1e-6;
-    // A centroid is not exact surface data: it shifts when a face is trimmed. The slide test
-    // takes faces within 0.1% of their area as the same size, and removing that much moves a
-    // centroid by up to about 0.1% of the face's size, so centroids are compared to a thousandth
-    // of the scale (0.12 mm there; the tolerance quiddity's own self-fit check uses).
-    let centroid_tol = scale * 1e-3;
-    let turn = |v: [f64; 3]| {
-        [0, 1, 2]
-            .map(|i| a.rotation[i][0] * v[0] + a.rotation[i][1] * v[1] + a.rotation[i][2] * v[2])
-    };
-    let place = |p: [f64; 3]| {
-        let q = turn(p);
-        [0, 1, 2].map(|i| q[i] + a.translation[i])
-    };
-    let sub = |p: [f64; 3], q: [f64; 3]| [0, 1, 2].map(|i| p[i] - q[i]);
-    let dot = |p: [f64; 3], q: [f64; 3]| (0..3).map(|i| p[i] * q[i]).sum::<f64>();
-    let norm = |p: [f64; 3]| dot(p, p).sqrt();
-    fn face(prints: &qc::Fingerprints, i: usize) -> Option<&qc::FaceFingerprint> {
-        prints.faces.iter().find(|f| f.index == i)
-    }
-    let mut matched = 0;
-    for &old in faces {
-        let Some(e) = corr.faces.iter().find(|e| e.old == old) else {
-            continue;
-        };
-        if !matches!(e.class, Class::Carried | Class::Adapted) {
-            continue;
-        }
-        let (Some(was), Some(now)) = (face(prints[0], old), e.new.and_then(|n| face(prints[1], n)))
-        else {
-            return Some(true);
-        };
-        matched += 1;
-        if was.surface != now.surface {
-            return Some(true);
-        }
-        let moved = match (
-            was.surface.as_str(),
-            was.axis,
-            now.axis,
-            was.support,
-            now.support,
-        ) {
-            (_, Some(d0), Some(d1), _, _) if was.surface != "sphere" => {
-                let d0 = turn(d0);
-                let parallel = if was.surface == "plane" {
-                    dot(d0, d1)
-                } else {
-                    dot(d0, d1).abs()
-                };
-                let off = if was.surface == "plane" {
-                    dot(d1, sub(now.centroid, place(was.centroid))).abs()
-                } else {
-                    match (was.support, now.support) {
-                        (Some(o0), Some(o1)) => {
-                            let d = sub(o1, place(o0));
-                            let along = dot(d, d1);
-                            norm([0, 1, 2].map(|i| d[i] - along * d1[i]))
-                        }
-                        _ => f64::INFINITY,
-                    }
-                };
-                parallel < 1.0 - 1e-6 || off > tol
-            }
-            ("sphere", _, _, Some(o0), Some(o1)) => norm(sub(o1, place(o0))) > tol,
-            _ => norm(sub(now.centroid, place(was.centroid))) > centroid_tol,
-        };
-        // A face of the same area whose centroid moved slid in its own surface: a flat moved
-        // along its plane. A trimmed face changes area too.
-        let same_area = match (was.area, now.area) {
-            (Some(x), Some(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()),
-            _ => true,
-        };
-        let slid = same_area && norm(sub(now.centroid, place(was.centroid))) > centroid_tol;
-        if moved || slid {
-            return Some(true);
-        }
-    }
-    (matched > 0).then_some(false)
-}
-
-/// Whether *a* takes a part onto itself: each face, moved, has a face of the same surface and
-/// area where it now is.
-fn onto_itself(prints: &qc::Fingerprints, a: &qc::Alignment) -> bool {
-    let tol = prints.scale * 1e-3;
-    let moved = |p: [f64; 3]| {
-        [0, 1, 2].map(|i| {
-            a.rotation[i][0] * p[0]
-                + a.rotation[i][1] * p[1]
-                + a.rotation[i][2] * p[2]
-                + a.translation[i]
-        })
-    };
-    let same_area = |x: Option<f64>, y: Option<f64>| match (x, y) {
-        (Some(x), Some(y)) => (x - y).abs() <= 1e-3 * x.abs().max(y.abs()),
-        (x, y) => x == y,
-    };
-    prints.faces.iter().all(|f| {
-        let c = moved(f.centroid);
-        prints.faces.iter().any(|g| {
-            g.surface == f.surface
-                && same_area(f.area, g.area)
-                && (0..3)
-                    .map(|k| (c[k] - g.centroid[k]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= tol
-        })
-    })
-}
-
 impl FaceChange {
-    /// Whether the face is the same surface in the same place and only its area differs.
-    fn trimmed(&self) -> bool {
-        // Only kinds whose placement was compared can be said to have kept it.
-        matches!(self.class.as_str(), "adapted" | "moved")
-            && self.kind != "other"
-            && self.was_kind.is_none()
-            && self.offset.is_none_or(|d| d.abs() < 0.005)
-            && self.tilt.is_none()
-            && self.radius.is_none_or(|[a, b]| (a - b).abs() < 0.005)
-            && self
-                .axis_move
-                .is_none_or(|m| m.iter().all(|x| x.abs() < 0.005))
-    }
     /// The change in a line: `face 7 → 7 (plane, normal (0, 0, 1)): moved 5 mm outward`.
     pub fn line(&self) -> String {
         let name = |i: Option<usize>| i.map_or("—".to_string(), |i| i.to_string());

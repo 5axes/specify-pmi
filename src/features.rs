@@ -12,9 +12,8 @@
 //!   hole now claims its proved planar floor as well as drill-point tips, while other defining/constituent ids can still differ between
 //!   the engines. The families are quiddity-rust's: Python's cross-family reconciliation
 //!   (`step_levels`) is not there; quiddity #123 now suppresses full-length OD bosses on turned bodies.
-//! - A pattern's member holes are found among the hole records by equality, the first not yet
-//!   taken (as quiddity-rust's own `fingerprint::derived_faces`), because `HolePattern` holds
-//!   copies of its members, not their indices (U2).
+//! - A pattern's member holes are the records quiddity names in its published `members`
+//!   (`holes/<k>`); `HolePattern` itself holds copies of its members, not their indices.
 //! - Recognition refuses a part a caller rebuilt (`rebuilt`) with unresolved faces or edges
 //!   ([`LoadedPart::degraded`]): its `Part` has lost haecceity's record of what did not
 //!   resolve, so its solids would be taken as valid.
@@ -74,6 +73,13 @@ pub struct Face {
     /// A cylinder's radius, a torus's minor radius; none for a cone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
+    /// A flat face's exact plane (`haecceity::measure::plane`): what a picked distance is
+    /// measured from and to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<haecceity::measure::Plane>,
+    /// A cylindrical face's exact axis and radius (`haecceity::measure::axis`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<haecceity::measure::Axis>,
 }
 
 /// A recognised feature (Python's `Feature`). Serialises as `Feature.to_dict`: `members` and
@@ -186,7 +192,8 @@ pub const UNMEASURED_REASON: &str = "area_and_centroid_not_computable";
 /// The faces whose surface resolved but whose area and centroid haecceity cannot integrate
 /// (`Part::face_moments` gives none), for example a cylinder bounded by one closed circle, as
 /// some converters write a degenerate face. Ascending. Each is described without area or
-/// centroid ([`describe_faces`], `unmeasured`) and is left out of every feature ([`recognise`]); nothing is described for it, so no value is guessed.
+/// centroid ([`describe_faces`], `unmeasured`), and quiddity keeps no record that defines one,
+/// so it is in no feature ([`recognise`]): no value is guessed.
 /// A face whose surface did not resolve is not one of these: it has its own handling.
 pub fn unmeasured_faces(loaded: &LoadedPart) -> Vec<usize> {
     let part = &loaded.part;
@@ -261,6 +268,8 @@ pub fn describe_faces(loaded: &LoadedPart) -> Result<Vec<Face>, FeatureError> {
                 direction: None,
                 origin: None,
                 radius: None,
+                plane: haecceity::measure::plane(part, index),
+                axis: haecceity::measure::axis(part, index),
             };
             if unresolved.contains(&index) {
                 return Ok(out);
@@ -307,8 +316,8 @@ const NOT_FEATURES: [&str; 3] = ["gusset_rib_patterns", "slot_patterns", "pocket
 
 /// The part's features (Python's `recognise`): every family's records from quiddity with their
 /// defining faces, hole patterns with their members, and sets of identical holes no pattern
-/// claims. A record whose faces include an unmeasured face ([`unmeasured_faces`]), and a
-/// pattern with such a member, is left out. Refused on a degraded part ([`LoadedPart::degraded`]).
+/// claims. quiddity keeps no record that defines an unmeasured face ([`unmeasured_faces`]).
+/// Refused on a degraded part ([`LoadedPart::degraded`]).
 pub fn recognise(loaded: &LoadedPart) -> Result<Vec<Feature>, FeatureError> {
     recognise_with_accounting(loaded, None).map(|(features, _)| features)
 }
@@ -347,11 +356,6 @@ pub(crate) fn recognise_with_accounting(
         return Err(records("every", "not a JSON object".into()));
     };
 
-    // Faces left out of the analysis (`unmeasured_faces`): no feature that uses one is
-    // described, whatever quiddity reports for it.
-    let unmeasured: BTreeSet<usize> = unmeasured_faces(loaded).into_iter().collect();
-    // Records dropped for one: a pattern of such a member is dropped too.
-    let mut dropped: BTreeSet<(&str, usize)> = BTreeSet::new();
     let mut features = Vec::new();
     // Each base family's feature ids, record by record (None where a record had no faces), so
     // patterns can name their members.
@@ -384,20 +388,15 @@ pub(crate) fn recognise_with_accounting(
                 family_ids.push(None);
                 continue;
             }
-            if faces.iter().any(|face| unmeasured.contains(face)) {
-                dropped.insert((family.as_str(), n));
-                family_ids.push(None);
-                continue;
-            }
             let mut feature = Feature {
                 id: feature_id(family, &faces),
                 family: family.clone(),
-                record: published_record(family, object(family, record)?)?,
+                record: published_record(family, object(family, record)?),
                 faces,
                 members: Vec::new(),
                 notes: Vec::new(),
             };
-            refine_owned_end_planes(loaded, &mut feature)?;
+            end_planes(&mut feature);
             family_ids.push(Some(feature.id.clone()));
             features.push(feature);
         }
@@ -410,24 +409,18 @@ pub(crate) fn recognise_with_accounting(
             .get(family)
             .and_then(Value::as_array)
             .ok_or_else(|| records(family, "not a list of records".into()))?;
-        let pool = families
-            .get(base)
-            .and_then(Value::as_array)
-            .ok_or_else(|| records(base, "not a list of records".into()))?;
         let pool_ids = ids
             .iter()
             .find(|(b, _)| *b == base)
             .map(|(_, v)| v.as_slice())
             .unwrap_or_default();
-        let mut taken = vec![false; pool.len()];
         for (n, record) in list.iter().enumerate() {
             let mut record = object(family, record)?;
             let id = format!("{family}/{n}");
-            let record_type = published
+            let entry = published
                 .get(id.as_str())
-                .ok_or_else(|| records(family, format!("no published type for {id}")))?
-                .record_type
-                .as_str();
+                .ok_or_else(|| records(family, format!("no published type for {id}")))?;
+            let record_type = entry.record_type.as_str();
             let kind = HOLE_PATTERN_KINDS
                 .iter()
                 .find(|(variant, _)| *variant == record_type)
@@ -440,25 +433,29 @@ pub(crate) fn recognise_with_accounting(
                 })?;
             let mut members = Vec::new();
             let mut notes = Vec::new();
-            let mut member_dropped = false;
-            let listed = record.get(field).and_then(Value::as_array);
-            for (i, member) in listed.into_iter().flatten().enumerate() {
-                // The first record of the base family equal to the member, not yet taken
-                // (quiddity-rust's `fingerprint::derived_faces`).
-                // taken is allocated with pool.len(); k ranges over that same length.
-                let found = (0..pool.len()).find(|&k| !taken[k] && pool[k] == *member);
-                member_dropped |= found.is_some_and(|k| dropped.contains(&(base, k)));
-                match found.and_then(|k| {
-                    // k was found in 0..pool.len(); taken has the same length.
-                    taken[k] = true;
-                    pool_ids.get(k).cloned().flatten()
-                }) {
+            // quiddity names each member's own record (`Record.members`, `holes/<k>`).
+            for (i, member) in entry.members.iter().enumerate() {
+                let k = member
+                    .strip_prefix(base)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .and_then(|k| k.parse::<usize>().ok())
+                    .ok_or_else(|| {
+                        records(
+                            family,
+                            format!("{id}: member {member} is not a {base} record"),
+                        )
+                    })?;
+                match pool_ids.get(k).cloned().flatten() {
                     Some(id) => members.push(id),
                     None => notes.push(format!("member {i} has no faces in this part")),
                 }
             }
-            if member_dropped {
-                continue;
+            let listed = record
+                .get(field)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            for i in entry.members.len()..listed {
+                notes.push(format!("member {i} has no faces in this part"));
             }
             let mut faces: Vec<usize> = members
                 .iter()
@@ -471,7 +468,7 @@ pub(crate) fn recognise_with_accounting(
                 continue;
             }
             record.insert("kind".into(), Value::String(kind.to_string()));
-            let record = published_record(family, record)?;
+            let record = published_record(family, record);
             features.push(Feature {
                 id: feature_id(&format!("{family}.{kind}"), &faces),
                 family: family.to_string(),
@@ -482,7 +479,12 @@ pub(crate) fn recognise_with_accounting(
             });
         }
     }
-    let sets = hole_sets(&features);
+    let hole_ids = ids
+        .iter()
+        .find(|(family, _)| *family == "holes")
+        .map(|(_, v)| v.as_slice())
+        .unwrap_or_default();
+    let sets = hole_sets(&document.hole_sets, hole_ids, &features);
     features.extend(sets);
     Ok((features, document))
 }
@@ -508,65 +510,7 @@ pub(crate) fn axis_direction(value: &Value) -> Option<V3> {
     }
 }
 
-type EndPlanes = (V3, [V3; 2]);
-
-/// File-coordinate end planes from the published record alone. Also used on saved analysis
-/// JSON, which can predate the derived end_* fields. A bad coordinate is a named refusal.
-pub(crate) fn end_planes(
-    family: &str,
-    record: &Map<String, Value>,
-) -> Result<Option<EndPlanes>, FeatureError> {
-    if !matches!(family, "slots" | "channels") {
-        return Ok(None);
-    }
-    let bad = |field: &str| FeatureError::Records {
-        family: family.into(),
-        reason: format!("invalid or missing published {field} for end planes"),
-    };
-    if record
-        .get("_local")
-        .and_then(Value::as_array)
-        .is_some_and(|fields| fields.iter().any(|field| field == "long_axis"))
-    {
-        return Err(FeatureError::Records {
-            family: family.into(),
-            reason: "legacy frame-local end planes need reanalysis with recognition schema 6"
-                .into(),
-        });
-    }
-    let vector = |field: &str| {
-        record
-            .get(field)
-            .and_then(axis_direction)
-            .ok_or_else(|| bad(field))
-    };
-    let number = |field: &str| {
-        record
-            .get(field)
-            .and_then(Value::as_f64)
-            .filter(|x| x.is_finite())
-            .ok_or_else(|| bad(field))
-    };
-    let direction = vector("long_axis")?;
-    let origin = if record.contains_key("origin") {
-        // Converted records can mix letters and vectors; every scalar shares this origin.
-        vector("origin")?
-    } else if record.get("long_axis").is_some_and(Value::is_string) {
-        [0.0; 3]
-    } else {
-        return Err(bad("origin"));
-    };
-    let levels = [number("lo")?, number("hi")?];
-    Ok(Some((
-        direction,
-        levels.map(|level| std::array::from_fn(|i| origin[i] + level * direction[i])),
-    )))
-}
-
-fn published_record(
-    family: &str,
-    mut record: Map<String, Value>,
-) -> Result<Map<String, Value>, FeatureError> {
+fn published_record(family: &str, mut record: Map<String, Value>) -> Map<String, Value> {
     if family == "plates" {
         // quiddity-rust#134 restores projected edge strips to plate centres. Their
         // integration differs below a nanometre between native and WASM. Publish
@@ -579,72 +523,26 @@ fn published_record(
             }
         }
     }
-    if let Some((direction, [lo, hi])) = end_planes(family, &record)?
-        && (record.contains_key("origin") || !record.get("long_axis").is_some_and(Value::is_string))
-    {
-        // Keep ordinary file-axis payloads unchanged; the datum rule decodes them directly.
-        record.insert("end_direction".into(), serde_json::json!(direction));
-        record.insert("end_lo".into(), serde_json::json!(lo));
-        record.insert("end_hi".into(), serde_json::json!(hi));
-    }
-    Ok(record)
+    record
 }
 
-/// Published file-axis slot coordinates retain a 0.01-mm grid. When recognition claims
-/// the end walls (quiddity #100 and #91), use their actual planes, including walls owned
-/// by the slot itself. Converted records and slots without planar end walls retain the
-/// published-record fallback above; no search can borrow another feature's wall.
-fn refine_owned_end_planes(loaded: &LoadedPart, feature: &mut Feature) -> Result<(), FeatureError> {
-    let Some((direction, ends)) = end_planes(&feature.family, &feature.record)? else {
-        return Ok(());
-    };
-    let mut walls = Vec::new();
-    for end in ends {
-        let planes: Vec<_> = feature
-            .faces
-            .iter()
-            .filter_map(|&id| {
-                let Surface::Plane { frame } = &loaded.part.faces[id].surface else {
-                    return None;
-                };
-                if haecceity::geom::dot(frame.z, direction).abs() < 0.999999 {
-                    return None;
-                }
-                let offset = haecceity::geom::dot(
-                    std::array::from_fn(|i| frame.origin[i] - end[i]),
-                    direction,
-                );
-                // Half a publication grid step, plus the existing geometry floor.
-                (offset.abs() <= 0.005001).then_some(frame)
-            })
-            .collect();
-        let [wall] = planes.as_slice() else {
-            // Unproved/ambiguous ownership: keep the published end plane.
-            return Ok(());
-        };
-        walls.push(*wall);
+/// A slot's or channel's end planes: square to the long axis (published as `end_direction`)
+/// through quiddity's exact centre-line end points (`end_lo`, `end_hi`, already in the
+/// record; the scalar `lo`/`hi` are on a 0.01-mm grid). An end need not be one wall.
+fn end_planes(feature: &mut Feature) {
+    if !matches!(feature.family.as_str(), "slots" | "channels") {
+        return;
     }
-    if haecceity::geom::dot(walls[0].z, walls[1].z).abs() < 1.0 - 1e-9 {
-        return Ok(());
+    let ends = ["end_lo", "end_hi"]
+        .iter()
+        .all(|key| feature.record.get(*key).and_then(axis_direction).is_some());
+    if let Some(direction) = feature.record.get("long_axis").and_then(axis_direction)
+        && ends
+    {
+        feature
+            .record
+            .insert("end_direction".into(), serde_json::json!(direction));
     }
-    // A converted prismatic section's sampled direction can differ slightly from the
-    // native wall normal. Publish the native plane, not a point projected on that sample.
-    let sign = if haecceity::geom::dot(walls[0].z, direction) < 0.0 {
-        -1.0
-    } else {
-        1.0
-    };
-    let direction = walls[0].z.map(|x| sign * x);
-    feature
-        .record
-        .insert("end_direction".into(), serde_json::json!(direction));
-    feature
-        .record
-        .insert("end_lo".into(), serde_json::json!(walls[0].origin));
-    feature
-        .record
-        .insert("end_hi".into(), serde_json::json!(walls[1].origin));
-    Ok(())
 }
 
 /// A record as a JSON object, or a refusal naming the family.
@@ -658,62 +556,37 @@ fn object(family: &str, record: &Value) -> Result<Map<String, Value>, FeatureErr
     }
 }
 
-/// Groups of identical holes that no recognised pattern claims (Python's `_hole_sets`).
-///
-/// Quiddity recognises layouts (circles, rows, grids, rectangles); a pair of holes, or equal
-/// holes scattered over a part, are none of those, but they are specified together: one
-/// question, one position tolerance. Holes group when diameter, depth, bottom, entry treatment
-/// and drilling direction are all the same. These are sets of equal holes, not recognised
-/// layouts: nothing is claimed about their spacing.
-fn hole_sets(features: &[Feature]) -> Vec<Feature> {
-    let claimed: BTreeSet<&str> = features
-        .iter()
-        .filter(|f| f.family == "hole_patterns")
-        .flat_map(|f| f.members.iter().map(String::as_str))
-        .collect();
-    // Groups in order of first appearance, as Python's dict.
-    let mut groups: Vec<(String, Vec<&Feature>)> = Vec::new();
-    for hole in features {
-        if hole.family != "holes" || claimed.contains(hole.id.as_str()) {
-            continue;
-        }
-        let r = &hole.record;
-        let axis: Vec<Value> = r
-            .get("axis")
-            .and_then(axis_direction)
-            .map(|axis| {
-                axis.into_iter()
-                    .map(|x| rounded_value(&serde_json::json!(x)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let key = serde_json::json!([
-            rounded_value(r.get("diameter").unwrap_or(&Value::Null)),
-            rounded_value(r.get("depth").unwrap_or(&Value::Null)),
-            r.get("bottom").unwrap_or(&Value::Null),
-            truthy(r.get("cbore")),
-            truthy(r.get("spotface")),
-            truthy(r.get("csink")),
-            outer_step_key(r.get("outer_steps")),
-            axis,
-        ])
-        .to_string();
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, members)) => members.push(hole),
-            None => groups.push((key, vec![hole])),
-        }
-    }
-    groups
-        .into_iter()
-        .filter(|(_, members)| members.len() >= 2)
-        .map(|(_, members)| {
+/// Sets of equal holes that no recognised pattern claims, as quiddity groups them
+/// (`RecognitionDocument.hole_sets`: drilling direction, bore, bottom, blind depth and every
+/// step's and countersink's size, within quiddity's length tolerance; through holes whatever
+/// their length, as a drawing's callout groups them). They are specified together: one
+/// question, one position tolerance. quiddity keeps no record that defines an unmeasured face,
+/// so no such hole is in a set.
+fn hole_sets(
+    sets: &[quiddity::recognition::HoleSet],
+    hole_ids: &[Option<String>],
+    features: &[Feature],
+) -> Vec<Feature> {
+    sets.iter()
+        .filter_map(|set| {
+            let members: Vec<&Feature> = set
+                .members
+                .iter()
+                .filter_map(|m| {
+                    let k: usize = m.strip_prefix("holes/")?.parse().ok()?;
+                    let id = hole_ids.get(k)?.as_deref()?;
+                    features.iter().find(|f| f.id == id)
+                })
+                .collect();
+            if members.len() < 2 {
+                return None;
+            }
             let mut faces: Vec<usize> = members.iter().flat_map(|h| h.faces.clone()).collect();
             faces.sort_unstable();
             let mut record = Map::new();
             record.insert("kind".into(), Value::String("set".into()));
             record.insert(
                 "diameter".into(),
-                // This branch has already required at least two members.
                 members[0]
                     .record
                     .get("diameter")
@@ -729,14 +602,14 @@ fn hole_sets(features: &[Feature]) -> Vec<Feature> {
                         .collect(),
                 ),
             );
-            Feature {
+            Some(Feature {
                 id: feature_id("hole_patterns.set", &faces),
                 family: "hole_patterns".into(),
                 record,
                 faces,
                 members: members.iter().map(|h| h.id.clone()).collect(),
                 notes: Vec::new(),
-            }
+            })
         })
         .collect()
 }
@@ -761,18 +634,6 @@ pub(crate) fn outer_step_key(value: Option<&Value>) -> Vec<[Value; 2]> {
         .collect()
 }
 
-/// Python's `bool(x)` of a JSON value.
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,54 +650,14 @@ mod tests {
             .unwrap()
             .clone()
         });
-        let published = records
-            .clone()
-            .map(|r| published_record("plates", r).unwrap());
+        let published = records.clone().map(|r| published_record("plates", r));
         assert_eq!(published[0], published[1]);
         assert_eq!(published[0]["u"], 0.0);
         assert_eq!(published[0]["v"], 0.190839);
         for key in ["lo", "hi", "body_key"] {
             assert_eq!(published[0][key], records[0][key]);
         }
-        assert_eq!(
-            published_record("bosses", records[0].clone()).unwrap(),
-            records[0]
-        );
-    }
-
-    #[test]
-    fn published_end_planes_decode_letters_vectors_and_refuse_missing_origins() {
-        let aligned = json!({"long_axis":"y", "lo":2.0, "hi":8.0});
-        assert_eq!(
-            end_planes("slots", aligned.as_object().unwrap()).unwrap(),
-            Some(([0.0, 1.0, 0.0], [[0.0, 2.0, 0.0], [0.0, 8.0, 0.0]]))
-        );
-        let mut converted =
-            json!({"long_axis":[0.6,0.8,0.0], "origin":[10.0,20.0,30.0], "lo":-5.0, "hi":5.0});
-        assert_eq!(
-            end_planes("channels", converted.as_object().unwrap()).unwrap(),
-            Some(([0.6, 0.8, 0.0], [[7.0, 16.0, 30.0], [13.0, 24.0, 30.0]]))
-        );
-        converted["long_axis"] = json!("z");
-        assert_eq!(
-            end_planes("slots", converted.as_object().unwrap()).unwrap(),
-            Some(([0.0, 0.0, 1.0], [[10.0, 20.0, 25.0], [10.0, 20.0, 35.0]]))
-        );
-        converted["long_axis"] = json!([0.6, 0.8, 0.0]);
-        converted.as_object_mut().unwrap().remove("origin");
-        assert!(
-            end_planes("slots", converted.as_object().unwrap())
-                .unwrap_err()
-                .to_string()
-                .contains("origin")
-        );
-        converted["long_axis"] = json!("a");
-        assert!(
-            end_planes("slots", converted.as_object().unwrap())
-                .unwrap_err()
-                .to_string()
-                .contains("long_axis")
-        );
+        assert_eq!(published_record("bosses", records[0].clone()), records[0]);
     }
 
     fn hole(id: &str, diameter: f64, axis: [f64; 3]) -> Feature {
@@ -861,45 +682,34 @@ mod tests {
     }
 
     #[test]
-    fn equal_holes_form_a_set_and_negative_zero_axes_match() {
+    fn quiddity_hole_sets_keep_their_measured_members() {
+        // quiddity groups the equal holes (`RecognitionDocument.hole_sets`, through holes
+        // whatever their length); Specify names its own features and leaves out a record
+        // that is no feature (one with no faces in the part).
         let features = vec![
             hole("holes:1", 5.5, [0.0, 0.0, -1.0]),
-            hole("holes:2", 5.5, [-0.0, 0.0, -1.0000000001]),
-            hole("holes:3", 6.0, [0.0, 0.0, -1.0]),
+            hole("holes:2", 5.5, [0.0, 0.0, -1.0]),
+            hole("holes:4", 5.5, [0.0, 0.0, -1.0]),
         ];
-        let sets = hole_sets(&features);
-        assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0].id, "hole_patterns.set:1.2");
-        assert_eq!(sets[0].members, ["holes:1", "holes:2"]);
-        assert_eq!(sets[0].record["kind"], "set");
-        assert_eq!(sets[0].record["diameter"], 5.5);
-    }
-
-    #[test]
-    fn outer_counterbores_separate_hole_sets() {
-        // quiddity #118: equal bores with different outer counterbores are not equal holes.
-        let mut holes = vec![
-            hole("holes:1", 6.0, [0.0, 0.0, 1.0]),
-            hole("holes:2", 6.0, [0.0, 0.0, 1.0]),
-            hole("holes:3", 6.0, [0.0, 0.0, 1.0]),
+        let sets: Vec<quiddity::recognition::HoleSet> = serde_json::from_value(json!([
+            {"members": ["holes/0", "holes/1", "holes/3"], "faces": [1, 2, 4], "diameter": 5.5},
+            {"members": ["holes/2", "holes/4"], "faces": [3, 5], "diameter": 6.0},
+        ]))
+        .unwrap();
+        let ids = [
+            Some("holes:1".to_string()),
+            None,
+            Some("holes:3".to_string()),
+            Some("holes:2".to_string()),
+            Some("holes:4".to_string()),
         ];
-        holes[0].record.insert("outer_steps".into(), json!([]));
-        assert_eq!(hole_sets(&holes)[0].members.len(), 3);
-        holes[2].record.insert(
-            "outer_steps".into(),
-            json!([{"diameter":18.0,"depth":2.0},{"diameter":15.0,"depth":1.0}]),
-        );
-        assert_eq!(hole_sets(&holes)[0].members, ["holes:1", "holes:2"]);
-        holes[0].record = holes[2].record.clone();
-        assert_eq!(hole_sets(&holes)[0].members, ["holes:1", "holes:3"]);
-        holes[0].record["outer_steps"][0]["depth"] = json!(3.0);
-        assert!(hole_sets(&holes).is_empty());
-    }
-
-    #[test]
-    fn python_truthiness() {
-        assert!(!truthy(None) && !truthy(Some(&Value::Null)));
-        assert!(truthy(Some(&json!({"diameter": 1.0}))));
-        assert!(!truthy(Some(&json!({}))));
+        let out = hole_sets(&sets, &ids, &features);
+        // The second set keeps one measured hole (holes:3 is no feature here): none.
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "hole_patterns.set:1.2");
+        assert_eq!(out[0].members, ["holes:1", "holes:2"]);
+        assert_eq!(out[0].record["kind"], "set");
+        assert_eq!(out[0].record["diameter"], 5.5);
+        assert_eq!(out[0].record["holes"].as_array().unwrap().len(), 2);
     }
 }

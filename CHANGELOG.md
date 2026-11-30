@@ -6,12 +6,83 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **An analysis from before the dimensioning planner is refused whatever the general tolerance**, with
+  "the analysis predates the dimensioning planner and has no general dimensions: analyse the part
+  again (specify-pmi analyse STEP)". Before, it was refused only when a general tolerance applied;
+  without one it was accepted but proposed no default datums and refused called-out distances with
+  the wrong reason ("measure a distance from flat faces").
+- **Accept all saves a part whose dimensions are not planned.** Where a face cannot be measured
+  the part has no planner frame, and a hole left "general" writes nothing, so Save refused the
+  whole list. Such a hole is no longer offered "general": its purpose stays an open gap, with the
+  reason ("dimensions not planned: …"), and accepting the other suggestions saves them.
+- **Call Out of a planned length writes that dimension, as planned.** It answers the length's own
+  question with the tolerance, so Save writes the planned row with its supports and nominal. The
+  gramil shaft's 7.4 to its curved end was written as 3.4 (measured again, to the axis), and the
+  6.375 from the curved end could not be saved ("measure a distance from flat faces"); both are
+  now written as shown. A distance you pick yourself from a curved face is still refused.
+- **A change to a stated length the plan no longer plans is written.** The spindle's 3 mm from
+  face 10 to 8 (since decision 3 the plan locates 8 from 2.6) changed to ±0.05 reported
+  "unchanged" and wrote nothing. It now rewrites the file's own dimension with that tolerance,
+  keeping its number; an id with no stated length is refused with why.
+- **An answered ± hole location waiting for its measurement datums is still listed.** With only
+  datum A chosen, the plate's ±0.1 hole location had no planned row, so the preview showed
+  nothing for the answer. It is now listed, not written, naming the datums it awaits (B, C), and
+  is planned once they are answered.
+- **Saved answers on holes that are now one set keep binding.** Equal through holes are one set
+  (one question, like the callout), so answers saved for each hole on its own (cgb217's two M8
+  clearance holes, `holes:26` and `holes:28`) are the set's answer when they agree. When they
+  differ, or only some of the holes were answered, the set's question is asked again and the
+  saved answers are reported with why, rather than left unused.
+- **A location to a curved end is asked even where holes open on that end**, and an answered
+  position's basic dimensions are only those that locate its holes. GRM-01's shank width (13.55,
+  flat to curved side, where its cross holes break out) and thickness (11) were basic dimensions of
+  the hole positions, written unasked; they are general dimensions now, the width a row of its own.
+- **A suggested general dimension shows its nominal as Save writes it** (six decimal places in mm,
+  shortest form): the cast bearing unit's length was offered as 56.8553 but written as 56.855272, so
+  the saved file read back another number and approving it again was an edit. Now it reads 56.855272
+  before and after Save.
+- **Tilted faces on machined, printed and sheet-metal parts are dimensioned; on moulded and cast
+  parts faces within 5° are treated as draft.** The dimensioning plan takes its draft limit from the
+  part's process (the answer, else the file's, else machined).
+- **Thread depths are checked against the depth from the opening face** (#316). A blind hole's
+  full-thread limit, its default full thread, its thread drill depth and the depth a question
+  quotes now use the depth the plan states and the writer writes (from the surface the hole opens
+  on, outside any entry chamfer), not the recognised record's depth below the chamfer: the spindle
+  sample's ⌀4.2 hole is 10 deep, so an M5 thread of up to 7.6 mm is accepted (was refused above 6.8).
+- **A tapped blind hole under a counterbore, spotface or countersink is drilled from its floor.**
+  The thread's drill depth, full-thread limit and the plan's bore depth are quiddity's drilling
+  depth (the bore's length plus any entry chamfer, without the recess): CTC-04's counterbored ⌀12
+  holes are 20 deep from the counterbore floor, not 40 from the face. Specify now tells the planner
+  which holes its threads, or the file's thread callouts, own.
+- **Each step of a hole is dimensioned on its own cylinder.** A counterbore's, spotface's, far
+  step's or lip's diameter is written on that step's faces, not on the whole hole (LM10UU's ⌀16.4
+  recesses on faces 18 and 10, its ⌀11.2 lips on 16 and 12).
+
+- **Equal holes are asked about as one set whatever their length**, as the drawing's callout groups
+  them: hole sets are quiddity's (`hole_sets`), so equal through holes of different lengths are
+  one question (cgb207's six ⌀10 holes; one more set of two on cgb217 and cgb243).
+- **The analysis carries quiddity's datum facts and each face's exact geometry.** `datum_candidates`
+  (axis groups, coplanar groups with face areas and recess facts, a turned part's seats) is what the
+  default datums are now chosen from, and the picker's coplanar pick selects its groups; each face
+  gains `plane` or `axis` (haecceity's exact plane, or axis and radius), from which a called-out
+  distance is measured. Additive (analysis schema 1); an analysis without them proposes no default
+  datums and measures no called-out distance.
 - **A depth starts on the face quiddity names.** The writer anchors a planned depth's start on the
   plan's `start` faces (the surface the hole opens on, with its coplanar faces): on those faces when
   square to the axis, else at the axis point where the axis meets them. A depth that would start on a
   plane the plan does not name is not written, with its reason; a rim or axis start is unchanged.
-- **A location to a curved end's tangent station (quiddity's `end:` supports) is not written**, as
-  the bounding-box envelope's were not: anchored on the cylinder it would read as one to the axis.
+- **Reopening a file saved by an earlier Specify can ask for locations measured from a curved end**
+  (a turned diameter's edge), which were dropped before (#314).
+- **A location to a curved end is written at its tangent point** (#314): on the end's faces with
+  the point where the part's bound touches its cylinder as supplemental geometry, so it reads back
+  as the distance to the tangent, not to the axis (NIST CTC-02's drafted ends: 680 and 75; CTC-03's
+  ends; GRM-02's), and a reopened file states the row it was written for. A bound no cylinder
+  touches (reached only by inclined faces, as CTC-04's 130.604) is still left to a drawing, and
+  Save's report now lists it as not written, with that reason; it is not asked.
+- **Depths are written from quiddity's published ends.** Each depth's two ends (the planes bounding
+  its stage, else its circular rims, else a point on the axis) come from quiddity, not from the
+  writer's own station search; old saved plans with a hole's floor among its carrier faces are
+  carried on quiddity's floor-free carriers for that hole.
 - **Plane rows and the planned step levels:** a stated location on a step level's plane now reaches
   the planner (which joins its stations, e.g. FTC-09's 0.14 in from 88 to 90), and a General plane
   row on a step level is dropped where the plan itself locates that plane, so a station is not

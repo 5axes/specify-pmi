@@ -224,7 +224,7 @@ fn ctc04_writes_the_position_and_shared_locations_for_unpositioned_holes() {
     let scratch = scratch("ctc04");
     let output = scratch.join("ctc04.step");
     let pattern = "hole_patterns.linear:11.12.13.14.15.16.17.18.19.20";
-    let location = "location:holes:316.330.372-25.26";
+    let location = "location:holes:330-25.26";
     assert_eq!(row(&analysis["table"], location)["open"], true);
     for kind in ["hole.frame", "hole.position"] {
         assert_eq!(
@@ -268,10 +268,10 @@ fn ctc04_writes_the_position_and_shared_locations_for_unpositioned_holes() {
                 item["type"] == "Location_LinearDistance"
                     && item["value"] == value
                     && item["origin"] == "general_tolerance"
-                    && item["faces"] == json!([316, 330, 372])
+                    && item["faces"] == json!([330])
                     && item["faces2"] == faces
             }),
-            "CTC-04: missing {value} from faces 316,330,372 to {faces}"
+            "CTC-04: missing {value} from datum E's face 330 to {faces}"
         );
     }
     std::fs::remove_dir_all(scratch).unwrap();
@@ -685,18 +685,41 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
             .unwrap()
             .contains("⌖ ⌀0.3")
     );
-    // A save with the session's answers drops the repeats from the file, and changes no
+    // #314: the plan now measures the flats from the turned diameter's tangent (a curved end),
+    // which 0.2 never asked: those two rows are new questions, approved here as suggested.
+    // (The turned envelope's 2.6-8 is conveyed by the file's stored 3 from plane 10 to 8,
+    // which reaches the planner as stated since decision 3. Since quiddity 8979d52a's D8 fix,
+    // 12 is located once, by the file's stored 4.75 from 4: no 0.1-12 beside it.)
+    let curved = ["length:planes:0.1-4", "length:planes:0.1-2.6"];
+    let mut answers = resumed.clone();
+    for id in curved {
+        assert_eq!(row(&before, id)["state"], "gap", "{id}");
+        answers.insert(id.into(), row(&before, id)["suggestion"].clone());
+    }
+    // A save with the session's answers drops the repeats from the file, and changes no other
     // requirement.
-    let intent = api::apply(&analysis, resumed, false).unwrap();
+    let intent = api::apply(&analysis, &answers, false).unwrap();
     let (saved, _) =
-        common::whole_intent::write_bytes(old.bytes.to_vec(), &[(intent, Some(resumed.clone()))])
+        common::whole_intent::write_bytes(old.bytes.to_vec(), &[(intent, Some(answers.clone()))])
             .unwrap();
     let now = &resume::stored(&saved)[&0]["answers"];
     assert_eq!(now, &Value::Object(resumed.clone()));
     let reopened = load_bytes("spindle.step", saved).unwrap();
     let (after, warnings) = table(&reopened);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(shape(&before), shape(&after));
+    for id in curved {
+        assert_eq!(row(&after, id)["state"], "stated", "{id}");
+    }
+    let (rows_before, file_before) = shape(&before);
+    let (rows_after, file_after) = shape(&after);
+    let others = |rows: Vec<(String, String, Value)>| -> Vec<_> {
+        rows.into_iter()
+            .filter(|r| !curved.contains(&r.0.as_str()))
+            .collect()
+    };
+    assert_eq!(others(rows_before), others(rows_after));
+    // The new locations are on their rows (stated), not unattached file PMI.
+    assert_eq!(file_before, file_after);
     assert_eq!(before["decided_none"], after["decided_none"]);
     let numbers = |t: &Value| -> Vec<Value> {
         t["rows"]
@@ -707,7 +730,8 @@ fn a_0_2_files_repeats_are_ignored_on_read_and_dropped_at_save() {
             .map(|q| q["number"].clone())
             .collect()
     };
-    assert_eq!(numbers(&before), numbers(&after));
+    let numbered = numbers(&after);
+    assert!(numbers(&before).iter().all(|n| numbered.contains(n)));
 }
 
 #[test]
@@ -1435,5 +1459,283 @@ fn the_origin_hole_is_not_asked_its_origin_directions() {
         (&r["state"], &r["missing"]),
         (&json!("gap"), &json!(["x"])),
         "{r}"
+    );
+}
+
+/// The open rows a Save with every default takes: what `cli_write` accepts.
+fn accepted(analysis: &Value, answers: &Map<String, Value>) -> BTreeSet<String> {
+    analysis["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| {
+            answers.contains_key(r["id"].as_str().unwrap())
+                || (r["state"] == "gap"
+                    && !r["suggestion"].is_null()
+                    && (r["open"] == true
+                        || specify_pmi::feature_table::is_none_value(&r["suggestion"])))
+        })
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Whether the holes a `location:holes:` row locates have a stated position row, which holds
+/// the written location (a pattern's counterbore entries, CTC-04's 94.113.136.137).
+fn positioned(rows: &[&Value], id: &str) -> bool {
+    let Some(sides) = id.strip_prefix("location:holes:") else {
+        return false;
+    };
+    let to: BTreeSet<u64> = sides
+        .split('-')
+        .nth(1)
+        .unwrap()
+        .split('.')
+        .map(|n| n.parse().unwrap())
+        .collect();
+    let on = |faces: &Value| {
+        to.iter()
+            .all(|f| faces.as_array().unwrap().contains(&json!(f)))
+    };
+    rows.iter().any(|r| {
+        r["id"].as_str().unwrap().starts_with("hole.position:")
+            && r["state"] == "stated"
+            && (on(&r["faces"])
+                || r["requirements"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|q| q["type"] == "Location_LinearDistance" && on(&q["faces"])))
+    })
+}
+
+/// A location from a datum's plane is named by the datum's own face (decision 2) and written
+/// from it, so the row keeps its id across Save and its saved answer binds to it on reopen.
+#[test]
+fn ctc04_a_length_from_datum_e_keeps_its_id_across_save() {
+    let part = fixture("nist/nist_ctc_04_asme1_ap242.stp.gz");
+    let analysis = api::analyse(&part).unwrap();
+    let id = "length:planes:330-395";
+    let before = row(&analysis["table"], id);
+    assert_eq!(before["open"], true, "{before}");
+    let answer = before["suggestion"].clone();
+    assert_eq!(answer, "25 ±0.2 from E");
+    let scratch = scratch("ctc04-datum-e");
+    let output = scratch.join("ctc04.step");
+    cli_write(
+        &part,
+        &analysis,
+        &map(json!({"part.material":"6061-T6", id: answer})),
+        &output,
+        true,
+    );
+    let reopened = load(&output, None).unwrap();
+    let after = api::analyse(&reopened).unwrap();
+    let r = row(&after["table"], id);
+    assert_eq!(r["state"], "stated", "{r}");
+    assert_eq!(r["value"], "25", "{r}");
+    let written = |analysis: &Value| {
+        analysis["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| {
+                item["type"] == "Location_LinearDistance"
+                    && item["value"] == 25.0
+                    && item["faces"] == json!([330])
+                    && item["faces2"] == json!([395])
+            })
+            .count()
+    };
+    assert_eq!(
+        written(&after),
+        1,
+        "the 25 is written from datum E's face 330"
+    );
+    // The four lengths from E to the step shoulders' stations are their rows too, not file PMI.
+    for (id, value) in [
+        ("length:planes:330-394.400", "90"),
+        ("length:planes:330-394.399", "20"),
+        ("length:planes:330-401.407", "170"),
+        ("length:planes:330-401.406", "100"),
+    ] {
+        let r = row(&after["table"], id);
+        assert_eq!(
+            (&r["state"], &r["value"]),
+            (&json!("stated"), &json!(value)),
+            "{r}"
+        );
+    }
+    // The same answer, given again by its id to the saved file, binds to the stated row.
+    let again = scratch.join("again.step");
+    cli_write(&reopened, &after, &map(json!({id: answer})), &again, false);
+    let twice = api::analyse(&load(&again, None).unwrap()).unwrap();
+    let r = row(&twice["table"], id);
+    assert_eq!(r["state"], "stated", "{r}");
+    assert_eq!(
+        written(&twice),
+        1,
+        "the answer bound to the stated row, not a second 25"
+    );
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// Every row a Save accepts has the same id when the saved file is read again (the ids
+/// contract: a saved answer is keyed by it), unless the row's requirement is now stated by
+/// another row of the table.
+#[test]
+fn accepted_rows_keep_their_ids_across_save() {
+    let mut lost = Vec::new();
+    for name in [
+        "parts/plate.step",
+        "parts/GRM-02_shaft.step",
+        "nist/nist_ctc_04_asme1_ap242.stp.gz",
+        // Not CTC-02: its file's datums A, B and C read with no faces, so its rows plan from
+        // D and the bore 40.60.497.498.502.524 until the Save writes A on 74 and B on 362,
+        // and the reopened plan locates the holes from those (a separate issue).
+        "nist/nist_ctc_01_asme1_ap242.stp.gz",
+        "nist/nist_ctc_03_asme1_ap242.stp.gz",
+        "nist/nist_ctc_05_asme1_ap242.stp.gz",
+        "parts/general_locations_plate.step",
+    ] {
+        let part = fixture(name);
+        let analysis = api::analyse(&part).unwrap();
+        let answers = map(json!({"part.material":"6061-T6"}));
+        let ids = accepted(&analysis, &answers);
+        let scratch = scratch(&format!("ids-{}", name.replace('/', "-")));
+        let output = scratch.join("saved.step");
+        cli_write(&part, &analysis, &answers, &output, true);
+        let after = api::analyse(&load(&output, None).unwrap()).unwrap();
+        let rows: Vec<_> = after["table"]["rows"].as_array().unwrap().iter().collect();
+        for id in &ids {
+            match rows.iter().find(|r| r["id"] == id.as_str()) {
+                Some(r) if r["state"] != "gap" => {}
+                Some(r) => lost.push(format!("{name}: {id} is still a gap: {r}")),
+                // A shared location of unpositioned holes is the holes' position row once the
+                // Save has positioned them.
+                None if positioned(&rows, id) => {}
+                None => lost.push(format!("{name}: {id} has no row after Save")),
+            }
+        }
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
+}
+
+/// A change to a stated length the plan no longer plans (the spindle's 3 from 10 to 8: since
+/// decision 3 the plan locates 8 from 2.6) applies to the file's own dimension, as any change
+/// to a stated row does: never "unchanged" while it does nothing. An id the file states no
+/// length for is refused with a reason.
+#[test]
+fn a_change_to_a_stated_length_the_plan_no_longer_plans_rewrites_the_files_dimension() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/spindle_pmi_after.step.gz"),
+    )
+    .unwrap();
+    let mut step = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut step).unwrap();
+    let loaded = load_bytes("spindle.step", step).unwrap();
+    let (before, _) = table(&loaded);
+    let stated = row(&before, "length:planes:8-10");
+    assert_eq!(stated["state"], "stated");
+    assert_eq!(stated["value"], "3");
+    let number = stated["requirements"][0]["number"].clone();
+    let list = json!({"change": {"length:planes:8-10": {"to": "±0.05", "expect": "3"}}});
+    let applied = specify_pmi::writer::apply::apply(
+        &loaded,
+        &specify_pmi::edits::read(&list.to_string()).unwrap(),
+    )
+    .unwrap();
+    assert!(!applied.unchanged, "the change does something");
+    let reopened = load_bytes("spindle.step", applied.bytes).unwrap();
+    let analysis = api::analyse(&reopened).unwrap();
+    let n = number
+        .as_str()
+        .unwrap()
+        .trim_start_matches('#')
+        .parse::<u64>()
+        .unwrap();
+    let item = analysis["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["number"] == n)
+        .unwrap();
+    assert_eq!(
+        [&item["value"], &item["upper"], &item["lower"]],
+        [&json!(3.0), &json!(0.05), &json!(-0.05)],
+        "{item}"
+    );
+    let (after, _) = table(&reopened);
+    assert_eq!(row(&after, "length:planes:8-10")["value"], "3 ±0.05");
+    // No stated length for the id: refused, with why.
+    let list = json!({"change": {"length:planes:8-12": {"to": "±0.05", "expect": "3"}}});
+    let refused = specify_pmi::writer::apply::apply(
+        &loaded,
+        &specify_pmi::edits::read(&list.to_string()).unwrap(),
+    );
+    assert!(refused.is_err(), "an id with no stated length is refused");
+}
+
+/// Call Out of a planned length tolerances that dimension in place: the planned row is written
+/// with its own supports (the curved end's tangent point and face, #314) and planned nominal,
+/// under the tolerance called out, never measured again between flat faces. The gramil shaft's
+/// 7.4 to its curved end is written and read back as 7.4, and the 6.375 from the curved end
+/// (face 0) saves. A user-picked distance from the curved face still refuses, with its reason.
+#[test]
+fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/gramil_shaft_before.step.gz"),
+    )
+    .unwrap();
+    let mut step = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut step).unwrap();
+    let loaded = load_bytes("shaft.step", step).unwrap();
+    let (before, _) = table(&loaded);
+    assert_eq!(
+        row(&before, "length:planes:0-2.6")["suggestion"],
+        "7.4 ±0.2 from faces 2, 6"
+    );
+    assert_eq!(
+        row(&before, "length:planes:0-12")["suggestion"],
+        "6.375 ±0.2 from A"
+    );
+    let apply = |list: Value| {
+        specify_pmi::writer::apply::apply(
+            &loaded,
+            &specify_pmi::edits::read(&list.to_string()).unwrap(),
+        )
+    };
+    let applied = apply(json!({"fill": {
+        "part.material": "Steel", "part.general_tolerance": "ISO 2768-m",
+        "length:planes:0-2.6": "±0.05", "length:planes:0-12": "±0.05",
+    }}))
+    .unwrap();
+    let reopened = load_bytes("shaft.step", applied.bytes).unwrap();
+    let (after, _) = table(&reopened);
+    assert_eq!(row(&after, "length:planes:0-2.6")["value"], "7.4 ±0.05");
+    assert_eq!(row(&after, "length:planes:0-12")["value"], "6.375 ±0.05");
+    let analysis = api::analyse(&reopened).unwrap();
+    let to_end = analysis["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "Location_LinearDistance" && e["faces2"] == json!([0]))
+        .unwrap();
+    assert_eq!(
+        [&to_end["value"], &to_end["upper"]],
+        [&json!(7.4), &json!(0.05)],
+        "{to_end}"
+    );
+    // A distance the person picks from the curved end is not measurable from it: refused, never
+    // written with another value.
+    let picked = apply(json!({"fill": {"part.material": "Steel", "extra.1":
+        {"faces": [12], "kind": "distance", "reference": [0], "value": "±0.2"}}}));
+    let Err(refused) = picked else {
+        panic!("a picked distance from the curved face is refused")
+    };
+    let refused = format!("{refused:?}");
+    assert!(
+        refused.contains("measure a distance from flat faces"),
+        "{refused}"
     );
 }

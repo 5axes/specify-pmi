@@ -768,9 +768,19 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
       const ok = callOutDimension({
         id: row.id, what: `${row.feature} ${row.text}`, kind: g.kind === 'size' ? 'size' : 'distance', faces: g.faces,
         reference: Array.isArray(g['reference']) ? g['reference'] as number[] : [],
+        ...(plannedQuestion(g) ? { question: plannedQuestion(g) } : {}),
       }, value);
       setNoteGeneral(null);
       if (ok) setNote(`Called out ${what} ${value}.`);
+      return;
+    }
+    // A planned dimension: its own question answered with the tolerance (Save writes the planned row).
+    const planned = plannedQuestion(g);
+    if (planned) {
+      const t = `±${value.trim().replace(/^±\s*/, '')}`;
+      setNoteGeneral(null);
+      if (await commit(planned, (latest) => ({ ...latest, [planned]: t }), () => null)) setNote(`Called out ${what} ${value}.`);
+      else callOut(i, what, value);
       return;
     }
     const key = freeKey();
@@ -1598,6 +1608,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
                           id: r.id, what: `${r.feature} ${labelRow(r)}`, kind: g?.kind === 'size' ? 'size' : 'distance', faces: g?.faces ?? r.faces,
                           reference: Array.isArray(g?.['reference']) ? g['reference'] as number[] : [],
                           ...(stated && r.n > 0 ? { number: `#${r.n}` } : {}),
+                          ...(plannedQuestion(g) ? { question: plannedQuestion(g) } : {}),
                         }, tolerance);
                         if (ok) setCalledOut((m) => { const next = new Map(m); if (tolerance.trim()) next.set(r.id, tolerance.trim()); else next.delete(r.id); return next; });
                         return ok;
@@ -1783,7 +1794,15 @@ export interface CalledOut {
   /** Set for a dimension the file states with its nominal alone: its requirement's number (#N). The
    * host tolerances that dimension in place rather than adding one. */
   number?: string;
+  /** Set for a planned dimension (a general row with its own question, `length:planes:…`): the
+   * host answers that question with the tolerance, so Save writes the planned row itself, its
+   * supports and nominal as planned, rather than measuring an "Added by you" distance again. */
+  question?: string;
 }
+
+/** The planned dimension's own question of a preview general row, if it has one. */
+const plannedQuestion = (g: { question?: unknown } | undefined): string | undefined =>
+  typeof g?.question === 'string' && /^(length:planes|location:holes):/.test(g.question) ? g.question : undefined;
 
 /** One dimension the general tolerance covers: its feature, characteristic, nominal, ± and number,
  * and Call Out, which takes a tolerance of its own in place (change list item 1). */

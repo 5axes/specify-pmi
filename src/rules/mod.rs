@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::choices::{self, SpecError};
 use crate::rule_sources::{self as sources, Rule};
-use crate::{extras, general, locations, materials, standards};
+use crate::{extras, locations, materials, standards};
 
 pub mod datums;
 pub(crate) mod general_rows;
@@ -31,10 +31,10 @@ pub mod records;
 mod turned;
 
 pub use datums::{Control, datum_control, datum_kind, default_datums};
-pub use records::{Datum, DatumKind, Datums, Face, Faces};
+pub use records::{Datum, DatumCandidates, DatumKind, Datums, Face, Faces};
 pub use turned::RUNOUTS;
 
-pub(crate) use holes::{bores_of, table_bores};
+pub(crate) use holes::bores_of;
 pub(crate) use py::{float_of, int_of, iter_of, object, repr, round, str_of, truthy};
 pub(crate) use records::{Ctx, Feature};
 
@@ -826,7 +826,7 @@ fn every_question(
         Vec::new()
     };
     let located = |hole: &Feature<'_>| -> Result<Vec<String>> {
-        let bores = bores_of(hole, &ctx.faces)?;
+        let bores = bores_of(hole)?;
         if !by_position || (!ctx.has_table() && bores.iter().any(|i| ctx.positioned.contains(i))) {
             return Ok(Vec::new());
         }
@@ -834,7 +834,7 @@ fn every_question(
         // median line in a cylindrical zone coaxial with A. The shoulder does not
         // constrain that zone; keep B for axial dimensions and other features.
         if datums::datum_of(&bores, &datums).is_none()
-            && datums::turned_axis(ctx, answers)?.is_some()
+            && datums::turned_seat(ctx, answers)?.is_some()
             && datums::axis_locates(&bores, &datums, &ctx.faces)?
         {
             return Ok(vec!["A".to_string()]);
@@ -858,7 +858,7 @@ fn every_question(
     for feature in &ctx.features {
         match feature.family {
             "holes" if !pattern_members.contains(feature.id) => {
-                if covered(&bores_of(feature, &ctx.faces)?) {
+                if covered(&bores_of(feature)?) {
                     continue;
                 }
                 holes.push((holes::Target::of(feature)?, feature, located(feature)?));
@@ -873,7 +873,7 @@ fn every_question(
                 // its "4X Ø25" to one hole.
                 let mut any_covered = false;
                 for m in &members {
-                    if covered(&bores_of(m, &ctx.faces)?) {
+                    if covered(&bores_of(m)?) {
                         any_covered = true;
                         break;
                     }
@@ -884,7 +884,7 @@ fn every_question(
                 // A member chosen as a datum leaves its set and is asked about on its own.
                 let mut rest = Vec::new();
                 for &m in &members {
-                    if datums::datum_of(&bores_of(m, &ctx.faces)?, &datums).is_some() {
+                    if datums::datum_of(&bores_of(m)?, &datums).is_some() {
                         holes.push((holes::Target::of(m)?, m, located(m)?));
                     } else {
                         rest.push(m);
@@ -904,11 +904,7 @@ fn every_question(
                 };
                 let mut positions = false;
                 for m in &rest {
-                    if !ctx.has_table()
-                        && bores_of(m, &ctx.faces)?
-                            .iter()
-                            .any(|i| ctx.positioned.contains(i))
-                    {
+                    if !ctx.has_table() && bores_of(m)?.iter().any(|i| ctx.positioned.contains(i)) {
                         positions = true;
                         break;
                     }
@@ -927,14 +923,13 @@ fn every_question(
 
     let mut keys = Vec::with_capacity(holes.len());
     for (target, hole, frames) in &holes {
-        keys.push(holes::hole_key(target, hole, frames, &ctx.faces, &datums)?);
+        keys.push(holes::hole_key(target, hole, frames, &datums)?);
     }
     for group in same(&holes, &keys) {
         // same() creates groups with one item and only appends, so every group is nonempty.
         let (target, hole, located_frames) = group[0];
         let mut target = target.clone();
         if group.len() > 1 {
-            let diameter = hole.number("diameter")?;
             let mut faces = Vec::new();
             let mut members = Vec::new();
             let mut parts = Vec::new();
@@ -945,10 +940,7 @@ fn every_question(
                 } else {
                     members.extend_from_slice(&t.members);
                 }
-                parts.push((
-                    t.id.to_string(),
-                    holes::table_bores(&t.faces, diameter, ctx)?,
-                ));
+                parts.push((t.id.to_string(), holes::target_bores(t, ctx)?));
             }
             target = holes::Target {
                 faces,
@@ -1023,7 +1015,7 @@ fn every_question(
         out.push(q);
     }
     // Add fillet rows here when quiddity #341 supplies radius groups.
-    out.into_iter().map(|q| reviewed(q, &ctx.faces)).collect()
+    out.into_iter().map(|q| reviewed(q, ctx)).collect()
 }
 
 /// The material, general tolerance and notes questions of a machined part.
@@ -1185,7 +1177,8 @@ fn same<'i, T, K: PartialEq>(items: &'i [T], keys: &[K]) -> Vec<Vec<&'i T>> {
 }
 
 /// `_reviewed`: the question with its attention level; the policy for all questions is here.
-fn reviewed(mut q: Question, faces: &Faces) -> Result<Question> {
+fn reviewed(mut q: Question, ctx: &Ctx<'_>) -> Result<Question> {
+    let faces = &ctx.faces;
     // The BOM's questions are optional and have no default by design (their proposals are
     // suggestions), so their own attention stands (`bom::questions`).
     if q.id.starts_with("bom.") {
@@ -1230,7 +1223,7 @@ fn reviewed(mut q: Question, faces: &Faces) -> Result<Question> {
             .iter()
             .any(|&i| faces.get(i).is_some_and(|f| f.is_cylinder()))
     {
-        let doubt = datums::datum_a_doubt(faces)?;
+        let doubt = datums::datum_a_doubt(&ctx.candidates);
         if !doubt.is_empty() {
             q.attention = "check";
             q.reason = doubt;
@@ -1421,22 +1414,106 @@ pub fn preview(analysis: &Value, answers: &Map<String, Value>) -> Result<Intent>
     let qs = questions_in(&ctx, answers)?;
     let mut intent = intent(&ctx, answers, &qs, IntentMode::Preview)?;
     mark_defaults(&mut intent, answers);
+    awaiting_locations(&ctx, answers, &mut intent)?;
     // ADR P11: a preview never plans what the file states. A general dimension the file already
     // has (a reopened file's, whoever wrote it) is the file's row, not a second planned one.
     if let Some(Value::Array(existing)) = ctx.analysis.get("existing")
         && !existing.is_empty()
     {
-        let geometry: Vec<Value> = ctx
+        let located = ctx
             .analysis
-            .get("faces")
+            .get("located")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
+        let features = ctx
+            .analysis
+            .get("features")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
         intent
             .general
-            .retain(|g| !crate::feature_table::requirement_stated(g, existing, &geometry));
+            .retain(|g| !crate::feature_table::requirement_stated(g, existing, located, features));
     }
     Ok(intent)
+}
+
+/// No silent drop: an answered hole location whose measurement datums are not all chosen yet
+/// has no planned row (its contract locates nothing from the datums so far). It is listed,
+/// not written, with the datums its frame awaits: those the settled answers (defaults
+/// standing in) measure it from that are not yet accepted or answered.
+fn awaiting_locations(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    intent: &mut Intent,
+) -> Result<()> {
+    let question =
+        |r: &Map<String, Value>| r.get("question").and_then(Value::as_str).map(str::to_owned);
+    let unplanned: Vec<&String> = answers
+        .keys()
+        .filter(|id| id.starts_with("hole.location:"))
+        .filter(|id| {
+            !intent
+                .requirements
+                .iter()
+                .any(|r| question(r).as_deref() == Some(id.as_str()))
+        })
+        .collect();
+    if unplanned.is_empty() {
+        return Ok(());
+    }
+    let chosen: BTreeSet<String> = intent
+        .datums
+        .iter()
+        .filter_map(|d| Some(d.get("letter")?.as_str()?.to_owned()))
+        .collect();
+    let (proposed, _, _) = proposed_in(ctx, answers)?;
+    for id in unplanned {
+        let rows: Vec<&Map<String, Value>> = proposed
+            .requirements
+            .iter()
+            .filter(|r| {
+                question(r).as_deref() == Some(id.as_str())
+                    && r.get("kind").and_then(Value::as_str) == Some("location")
+            })
+            .collect();
+        let Some(first) = rows.first() else {
+            continue;
+        };
+        let mut missing: Vec<String> = Vec::new();
+        for letter in rows
+            .iter()
+            .filter_map(|r| r.get("datums").and_then(Value::as_array))
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !chosen.contains(letter) && !missing.iter().any(|m| m == letter) {
+                missing.push(letter.to_owned());
+            }
+        }
+        if missing.is_empty() {
+            continue;
+        }
+        let mut row = (*first).clone();
+        for key in ["planner", "distance", "reference"] {
+            row.remove(key);
+        }
+        row.insert(
+            "not_written_reason".into(),
+            Value::from(format!(
+                "awaits measurement datum{} {}: the location is planned once {} answered",
+                if missing.len() == 1 { "" } else { "s" },
+                missing.join(", "),
+                if missing.len() == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                },
+            )),
+        );
+        row.insert("awaiting".into(), Value::from(missing));
+        intent.requirements.push(row);
+    }
+    Ok(())
 }
 
 /// Gate dimensions with a question by its approval. Free-standing dimensions each have
@@ -1481,9 +1558,16 @@ fn intent(
                             .and_then(general_rows::measure_text)
                             == Some(given)
                 });
+                // A call-out: this planned dimension, its supports and nominal as planned, under a
+                // tolerance of its own (`±0.05`), never measured again.
+                if let Some(tolerance) = general_rows::called_out(value) {
+                    general_rows::call_out(&mut s.dimension, tolerance);
+                    accepted.insert(s.question.id, s.dimension);
+                    continue;
+                }
                 if Some(value) != s.question.default.as_ref() && !restated {
                     return invalid(format!(
-                        "{}: choose {} or none",
+                        "{}: choose {} or none, or call it out with a tolerance of its own (±0.05)",
                         s.question.id, s.question.options[0]
                     ));
                 }
@@ -1497,7 +1581,8 @@ fn intent(
     // Preserve the planner's ordering for dimensions it still produces. A separately
     // approved gap also works during a partial save, before the rest of its scheme is given.
     let mut select = |row: &mut Map<String, Value>| {
-        if approved(row) {
+        // A row reported not written is asked nothing and stays, so the report says which and why.
+        if approved(row) || row.contains_key("not_written_reason") {
             return true;
         }
         if !accepted.is_empty()
@@ -1657,10 +1742,13 @@ fn raw_intent(
                     };
                     ctx.feature(first)?
                 };
-                for mut req in holes::hole_requirements(value, bores, feature, hole, process)? {
+                let blind_depth = ctx.hole_depth(hole)?;
+                for mut req in
+                    holes::hole_requirements(value, bores, feature, hole, blind_depth, process)?
+                {
                     if req.get("kind").and_then(Value::as_str) == Some("thread")
                         && !py::is_str(hole.get("bottom")?, "through")
-                        && let Some(drill) = hole.optional_number("depth")?
+                        && let Some(drill) = blind_depth
                     {
                         let id = format!("hole.full_thread:{}", q.feature.as_deref().unwrap_or(""));
                         if let Some(text) = answers.get(&id).and_then(Value::as_str) {
@@ -1677,15 +1765,27 @@ fn raw_intent(
         } else if q.id.starts_with("hole.location:") {
             // A tolerance of 0 is false to Python, and makes no requirement either.
             if let Some(tolerance) = locations::parse(value)?.filter(|&t| t != 0.0) {
-                let planes = datums::planes(&datums);
+                // A location contract: the planner locates its holes from the datum planes
+                // with this ± (`crate::dimensioning`).
+                let planes: Vec<String> = datums
+                    .iter()
+                    .filter(|(_, d)| d.kind == DatumKind::Plane)
+                    .map(|(x, _)| x.to_string())
+                    .collect();
                 for (fid, _) in &parts {
-                    let members = members(ctx.feature(fid)?, ctx)?;
-                    reqs.extend(locations::dimensions(
-                        &members,
-                        &planes,
-                        &ctx.faces,
-                        Some(tolerance),
-                    )?);
+                    let bores: Vec<i64> = members(ctx.feature(fid)?, ctx)?
+                        .into_iter()
+                        .flat_map(|(_, _, bores)| bores)
+                        .collect();
+                    reqs.push(object([
+                        ("kind", Value::from("location")),
+                        ("feature", Value::from(fid.as_str())),
+                        ("faces", Value::from(bores)),
+                        ("reference", Value::Array(vec![])),
+                        ("datums", Value::from(planes.clone())),
+                        ("upper", Value::from(tolerance)),
+                        ("lower", Value::from(-tolerance)),
+                    ]));
                 }
             }
         } else if q.id.starts_with("hole.position:") && !py::is_str(Some(value), NONE) {
@@ -1707,19 +1807,8 @@ fn raw_intent(
             if ctx.table_partly_located(&q.id) {
                 continue;
             }
-            // Basic dimensions from the frame's planes say where "true position" is.
-            let mut planes = Vec::new();
-            for x in &letters {
-                if let Some(d) = one_letter(x).and_then(|x| datums.get(x))
-                    && d.kind == DatumKind::Plane
-                {
-                    planes.push(d.faces.clone());
-                }
-            }
-            for (fid, _) in &parts {
-                let members = members(ctx.feature(fid)?, ctx)?;
-                reqs.extend(locations::dimensions(&members, &planes, &ctx.faces, None)?);
-            }
+            // The position is a location contract too: the planner states Basic locations from
+            // the frame's planes, which say where "true position" is (`crate::dimensioning`).
             let tolerance = number(value)?;
             for (fid, bores) in &parts {
                 let mut req = object([
@@ -1821,15 +1910,17 @@ fn raw_intent(
         })
         .transpose()?
         .or(stated_tolerance);
-    if let Some(tolerance) = tolerance {
-        intent.general = general::dimensions(ctx, &datums, &intent.requirements, tolerance)?;
+    // The general dimensions are quiddity's plan, made at analysis from the part itself. An
+    // analysis from before the planner has none to give (nor the faces' planes its datums and
+    // called-out distances need): it is read again, never trusted, whatever the tolerance.
+    if ctx.analysis.get("dimensioning").is_none() {
+        return invalid(STALE_ANALYSIS);
     }
     if let Some(metadata) = ctx.analysis.get("dimensioning")
         && metadata.get("applicable") != Some(&Value::Bool(false))
     {
         let input = serde_json::from_value(metadata.clone())
             .map_err(|e| Error::Invalid(format!("dimensioning input: {e}")))?;
-        crate::dimensioning::general_plane_rows(&mut intent.general, metadata);
         if let Some(stated) = ctx.analysis.get("dimensioning_stated") {
             intent.requirements.extend(
                 serde_json::from_value::<Vec<Map<String, Value>>>(stated.clone())
@@ -1852,8 +1943,19 @@ fn raw_intent(
                 .part
                 .insert("general_tolerance".into(), Value::from(tolerance));
         }
+        let mut input: quiddity::dimensioning::Input = input;
+        // The holes the file's thread callouts own are threaded too (the intent's own thread
+        // rows are marked by `apply`).
+        if let Some(Value::Array(existing)) = ctx.analysis.get("existing") {
+            crate::dimensioning::mark_threaded(
+                &mut input,
+                crate::dimensioning::internal_threads(existing.iter().filter_map(Value::as_object)),
+            );
+        }
+        // Draft follows the process the questions follow (answer, file, else machined): the
+        // plan applies the limit, so an answered process changes the review at once.
+        input.policy.draft_angle_max_deg = crate::process::draft_angle_max_deg(process);
         crate::dimensioning::apply(input, &mut intent, ctx.has_table()).map_err(Error::Invalid)?;
-        crate::dimensioning::general_plane_rows(&mut intent.general, metadata);
         if seed_tolerance.is_some() {
             intent.part.shift_remove("general_tolerance");
         }
@@ -1862,9 +1964,39 @@ fn raw_intent(
         intent
             .requirements
             .retain(|r| r.get("stored") != Some(&Value::Bool(true)));
+    } else if ctx
+        .analysis
+        .get("dimensioning")
+        .is_some_and(|m| m.get("applicable") == Some(&Value::Bool(false)))
+    {
+        // Without a plan an answered hole location (a location contract) has no dimensions:
+        // say so rather than write it.
+        let (contracts, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut intent.requirements)
+            .into_iter()
+            .partition(|r| {
+                r.get("kind").and_then(Value::as_str) == Some("location")
+                    && r.get("reference")
+                        .and_then(Value::as_array)
+                        .is_some_and(Vec::is_empty)
+                    && r.get("question")
+                        .and_then(Value::as_str)
+                        .is_some_and(|q| q.starts_with("hole.location:"))
+            });
+        intent.requirements = rest;
+        intent.general.extend(contracts.into_iter().map(|mut r| {
+            r.insert(
+                "not_written_reason".into(),
+                Value::from("the hole locations are planned dimensions, and this part has no plan"),
+            );
+            r
+        }));
     }
     Ok(intent)
 }
+
+/// Why an analysis from before the dimensioning planner is refused.
+pub const STALE_ANALYSIS: &str = "the analysis predates the dimensioning planner and has no \
+     general dimensions: analyse the part again (specify-pmi analyse STEP)";
 
 /// The kind of the intent rows for answers no question takes (see [`unasked`]).
 pub const UNASKED: &str = "unasked";
@@ -2146,7 +2278,7 @@ pub(crate) fn members<'a>(
     };
     holes
         .into_iter()
-        .map(|h| Ok((h.id.to_string(), h.clone(), bores_of(h, &ctx.faces)?)))
+        .map(|h| Ok((h.id.to_string(), h.clone(), bores_of(h)?)))
         .collect()
 }
 
@@ -2166,7 +2298,10 @@ mod intent_mode_tests {
 
     #[test]
     fn only_preview_may_skip_a_control_without_its_frame() {
-        let analysis = json!({"binding": {}, "faces": [], "features": []});
+        // A synthetic analysis has no part to plan from (an analysis without `dimensioning` is
+        // one from before the planner, refused).
+        let analysis = json!({"binding": {}, "faces": [], "features": [],
+            "dimensioning": {"applicable": false, "reason": "synthetic analysis"}});
         let ctx = Ctx::new(&analysis).unwrap();
         let given = json!({"datum.B.control": "0.05"})
             .as_object()

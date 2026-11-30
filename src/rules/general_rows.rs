@@ -42,12 +42,26 @@ impl<'a> Owners<'a> {
 
     pub(crate) fn of(&self, row: &Dimension) -> impl Iterator<Item = &'a str> {
         let kind = kind(row);
+        // A location to a curved end measures to the part's bound, whatever bores also open
+        // on it there (GRM-01's ⌀8 and ⌀2.5 holes break out where the shank's side touches its
+        // bound): no hole question owns it, so it is asked as its own row.
+        let to_end = row
+            .get("planner")
+            .and_then(|p| p.get("supports"))
+            .and_then(Value::as_array)
+            .is_some_and(|supports| {
+                supports.iter().any(|s| {
+                    s.get("feature")
+                        .and_then(Value::as_str)
+                        .is_some_and(|f| f.starts_with("end:"))
+                })
+            });
         let on: BTreeSet<_> = face_ids(row, "faces")
             .chain(face_ids(row, "reference").filter(|_| kind == "location"))
             .collect();
         self.0
             .iter()
-            .filter(move |(k, _, faces)| *k == kind && !faces.is_disjoint(&on))
+            .filter(move |(k, _, faces)| !to_end && *k == kind && !faces.is_disjoint(&on))
             .map(|(_, id, _)| *id)
     }
 }
@@ -179,7 +193,17 @@ fn identity(row: &Dimension, from: &BTreeSet<i64>, to: &BTreeSet<i64>) -> Option
     let axis = row.get("planner").and_then(|p| {
         let location = &p["required"]["kind"]["location"];
         (hole && location["from"]["plane"] == false)
-            .then(|| location["axis"].as_u64())
+            .then(|| {
+                // quiddity 0.7 states a direction; a principal one keeps its axis's id.
+                location["axis"].as_u64().or_else(|| {
+                    let d: Vec<f64> = location["direction"]
+                        .as_array()?
+                        .iter()
+                        .map(Value::as_f64)
+                        .collect::<Option<_>>()?;
+                    (0..3u64).find(|&k| d == quiddity::dimensioning::axis_direction(k as usize))
+                })
+            })
             .flatten()
     });
     Some(row_id(kind, from, to, axis))
@@ -281,6 +305,31 @@ fn suggestion(row: &Dimension, datums: &[Dimension]) -> Option<Suggestion> {
     })
 }
 
+/// A call-out's tolerance: an answer `±t` (t > 0 mm) to a planned dimension's question.
+pub(crate) fn called_out(value: &Value) -> Option<f64> {
+    value
+        .as_str()?
+        .trim()
+        .strip_prefix('±')?
+        .trim()
+        .trim_end_matches("mm")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|t| t.is_finite() && *t > 0.0)
+}
+
+/// The planned dimension called out: its own supports (a curved end's tangent point and face
+/// as the plan gives them) and planned nominal, under `tolerance` rather than the general one.
+pub(super) fn call_out(row: &mut Dimension, tolerance: f64) {
+    row.shift_remove("general");
+    row.insert("upper".into(), Value::from(tolerance));
+    row.insert("lower".into(), Value::from(-tolerance));
+    if let Some(planner) = row.get_mut("planner") {
+        planner["required"]["tolerance"] = serde_json::json!({"explicit": "called out"});
+    }
+}
+
 /// If the note itself was left as a gap, preserve the approved deviation on the dimension.
 pub(super) fn explicit_limits(row: &mut Dimension) {
     if row.get("upper").is_none() {
@@ -292,9 +341,17 @@ pub(super) fn explicit_limits(row: &mut Dimension) {
     }
 }
 
+/// A planned nominal as the writer writes it: at Specify's six decimal places in mm
+/// (`writer.rs`), shortest (`32`, `56.855272`), so the value approved is the value saved and
+/// read back.
+fn nominal_text(nominal: f64) -> String {
+    let text = crate::pyfmt::repr(crate::rules::round(nominal, 6) + 0.);
+    text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+}
+
 fn notation(row: &Dimension, key: &str) -> Option<String> {
     let nominal = row.get(key)?.as_f64()?;
-    let mut text = crate::pyfmt::g(nominal);
+    let mut text = nominal_text(nominal);
     if let Some(upper) = row.get("upper").and_then(Value::as_f64) {
         text.push_str(&format!(" ±{}", crate::pyfmt::g(upper)));
     }
@@ -318,6 +375,8 @@ pub(super) fn suggestions(ctx: &Ctx<'_>, intent: &Intent, owners: &Owners<'_>) -
         .general
         .iter()
         .filter(|r| owners.of(r).next().is_none())
+        // A row reported not written (with its reason) is not offered: no answer could write it.
+        .filter(|r| !r.contains_key("not_written_reason"))
         .filter_map(|r| {
             if !ctx.has_table() || (ctx.positioned.is_empty() && positioned.is_empty()) {
                 return suggestion(r, &intent.datums);
@@ -358,6 +417,19 @@ fn measured(id: &str) -> Option<Measured> {
     })
 }
 
+/// Whether the row `new` measures between the supports of `old` (both ids in one revision),
+/// either support having gained faces: a reference plane grown by a coplanar face, or a
+/// curved end now also touched by a chamfer. A length's id does not say which side is which.
+pub(crate) fn grows_into(old: &str, new: &str) -> bool {
+    let (Some(old), Some(new)) = (measured(old), measured(new)) else {
+        return false;
+    };
+    old.hole == new.hole
+        && old.axis == new.axis
+        && ((old.from.is_subset(&new.from) && old.to.is_subset(&new.to))
+            || (!old.hole && old.from.is_subset(&new.to) && old.to.is_subset(&new.from)))
+}
+
 /// The same support: the same faces, or one plane grown or shrunk within its coplanar group.
 fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
     if a == b {
@@ -367,7 +439,7 @@ fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
         return false;
     }
     let faces: Option<Vec<_>> = a.union(b).map(|&f| ctx.faces.get(f)).collect();
-    let Some(faces) = faces.filter(|f| f.iter().all(|f| f.kind == "plane")) else {
+    let Some(faces) = faces.filter(|f| f.iter().all(|f| f.plane.is_some())) else {
         return false;
     };
     faces
@@ -377,15 +449,10 @@ fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
 
 /// Two plane supports square to one line: a measurement from either is along it.
 fn parallel_planes(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
-    let normal = |faces: &BTreeSet<i64>| {
-        let face = ctx.faces.get(*faces.first()?)?;
-        (face.kind == "plane")
-            .then(|| face.direction().ok())
-            .flatten()
-    };
+    let normal = |faces: &BTreeSet<i64>| Some(ctx.faces.get(*faces.first()?)?.plane?.normal);
     normal(a)
         .zip(normal(b))
-        .is_some_and(|(a, b)| super::datums::parallel(&a, &b))
+        .is_some_and(|(a, b)| haecceity::measure::parallel(a, b))
 }
 
 /// Whether the offered row measures what `old` measured: the same located feature or far

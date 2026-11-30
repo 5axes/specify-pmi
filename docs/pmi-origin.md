@@ -86,7 +86,7 @@ feature measurements change; face indices are meaningful only within their finge
 `parameter` follows Draftwright's measurement paths: dot-separated nonempty lowercase
 ASCII/digit/underscore components. Current diameter mappings, checked in Draftwright's
 `src/dims/{holes,bosses,turned}.rs`, are `bore.diameter` for holes/patterns,
-`boss.diameter`, `step.diameter`, and `turned_body.diameter`. These are the recognised diameter families the writer currently produces. Recognised locations use `location.length.x`, `.y`, or `.z`,
+`boss.diameter`, `step.diameter`, and `turned_body.diameter`. These are the recognised diameter families the writer currently produces. Recognised locations use `location.length.x`, `.y`, or `.z` (a planned location along an inclined plane's normal, `location.length.normal`),
 chosen by the reference plane normal's largest absolute component in stored part coordinates
 (ties X, then Y, then Z). A future producer may add paths using the same grammar.
 

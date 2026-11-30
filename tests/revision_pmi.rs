@@ -604,7 +604,12 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
         result
     };
     let before = lands(&old);
-    assert_eq!(before, BTreeMap::from([(0, 8), (4, 6), (8, 4)]));
+    // The lands are end-on in the front view, so they take the plan's order (quiddity's:
+    // 0, 4, 8), after the far-end counterbore's diameter and depth (far_steps.0) now planned
+    // with the near one, and the two lips' diameters and depths (lips.0, far_lips.0: quiddity
+    // 939f4ad6 plans a lip inside a hole step as a further step; written on their own stage
+    // cylinders since a7848e31).
+    assert_eq!(before, BTreeMap::from([(0, 12), (4, 14), (8, 16)]));
     let repeated = write(&bare, &supplied);
     let rewritten = write(&old, &supplied);
     assert_eq!(lands(&repeated), before);
@@ -649,10 +654,13 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
         );
         // This is also the 0.4.3 removal contract: native compositions must read to
         // the same leaf faces/role. Shape-aspect ids and wrapper depth are not identity.
+        // The lands are planner sizes now (turned-step diameters): their key carries the
+        // planner's measure, as every planned size's does; the role before `|planner:` is
+        // the same, which is what matching an old history entry compares.
         assert_eq!(
             entry["key"],
             json!({"kind":"dimension", "type":"Size_Diameter",
-            "role":"size", "faces":[face], "reference":[]})
+            "role":"size|planner:measure=diameter", "faces":[face], "reference":[]})
         );
     }
     let first = characteristics::read(&old)
@@ -945,14 +953,19 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
         // quiddity 0.7.0-rc.2 gives a counterbore floor no step location (its 3 mm depth measures it).
         ("complex_counterbore", [5, 6, 2, 0]),
         ("complex_fillet_all", [0, 2, 2, 2]), // A pitch and a location now measured between other faces: removed and added.
-        // 0.5.5 drops the location to supporting cap 17. Fresh numbers shift
-        // six more rows and the old bore diameter and the new bolt-circle
-        // pattern's bore diameter are reported as a removal and an addition.
-        ("complex_many", [3, 8, 5, 4]),
+        // quiddity 8f87ce25 locates the old boss's cap 17 from A again (6 below it): the boss
+        // is gone, so that row is removed, and the old numbers no longer shift past it (two
+        // renumbered, not eight). The old bore diameter and the new bolt-circle pattern's bore
+        // diameter are still a removal and an addition (the pattern is replaced).
+        ("complex_many", [3, 2, 5, 5]),
         ("complex_moved", [5, 12, 1, 0]), // The pattern's bore Ø6 → Ø7 H11, its pitches and locations re-supported; its position new.
         ("complex_pattern", [0, 6, 2, 3]), // Changed pattern structure replaces requirements.
         ("complex_remodelled", [0, 0, 4, 4]), // Each file's defaults locate the split halves from other faces: never paired across.
-        ("gramil_shaft", [0, 1, 4, 4]), // The end chamfer moves datum B and the lengths' references: new measurements.
+        // The end chamfer moves datum B and the B lengths' references: new measurements (5 and
+        // 5, with the 7.4 from the trimmed flats). The two lengths from the curved end pair
+        // across it as changed: the chamfer joins the end's support (end:0 to end:0.1, #314),
+        // the same 6.375 and 1.625 from the same tangent.
+        ("gramil_shaft", [2, 2, 5, 5]),
         ("hole_added", [0, 9, 4, 0]), // The new hole's four requirements; existing holes stay themselves.
         ("hole_removed", [0, 9, 0, 4]), // The removed hole's four requirements go.
         ("named_plate", [1, 0, 7, 7]), // Thickness 8 → 11; the datums and hole locations move to other faces.
@@ -995,7 +1008,7 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
             .map(|class| report.pmi.items.iter().filter(|i| i.class == class).count());
         assert_eq!(counts, expected, "{case}: {:?}", report.pmi.items);
         if case == "complex_many" {
-            assert!(!report.pmi.items.iter().any(|i| {
+            assert!(report.pmi.items.iter().any(|i| {
                 i.class == "removed" && i.faces.old.iter().map(|f| f.face).eq([3, 17])
             }));
             assert!(report.pmi.items.iter().any(|i| {

@@ -114,6 +114,15 @@ pub struct ExistingPmi {
     /// `diameter`, `teeth`, `tooth_depth`, `root_fillet`, `helix_angle`, `hand`; a finish on
     /// faces' `finish`. Serialised beside the common fields.
     pub fields: Map<String, Value>,
+    /// The dimension or datum of the part's PMI it lists, where it is one (not serialised).
+    pub(crate) pmi: Option<PmiRef>,
+}
+
+/// A dimension or datum of a [`PartPmi`], by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PmiRef {
+    Dimension(usize),
+    Datum(usize),
 }
 
 impl ExistingPmi {
@@ -137,6 +146,7 @@ impl ExistingPmi {
             text: String::new(),
             text_only: false,
             fields: Map::new(),
+            pmi: None,
         }
     }
 }
@@ -361,6 +371,25 @@ impl Reading {
         self.existing_except(loaded, &Selection::default())
     }
 
+    /// [`Self::existing_all`] as the feature table reads it, as JSON, with where quiddity finds
+    /// the items locate the part's holes ([`crate::feature_table::located_facts`]).
+    pub(crate) fn existing_located(
+        &self,
+        loaded: &LoadedPart,
+        recognition: &quiddity::correspondence::Recognition,
+    ) -> Result<(Vec<Value>, Vec<Value>), ExistingError> {
+        let items = self.existing_all(loaded)?;
+        let refs: Vec<_> = items.iter().map(|item| item.pmi).collect();
+        let json = items
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ExistingError::Pmi(e.to_string()))?;
+        let facts =
+            crate::feature_table::located_facts(loaded, recognition, &self.pmi, &json, &refs);
+        Ok((json, facts))
+    }
+
     /// Every requirement the file states (ADR P11: whoever wrote it), including the
     /// dimensions Specify wrote under the general tolerance, which [`Self::existing`] leaves
     /// out.
@@ -433,6 +462,7 @@ impl Reading {
                 continue;
             }
             let mut item = ExistingPmi::new("dimension", r#type, first);
+            item.pmi = Some(PmiRef::Dimension(i));
             item.provenance = owned.then(|| provenance::MARKER.into());
             let metadata =
                 crate::pmi_origin::read(pmi, pmi::NoteOwner::Dimension(pmi::DimensionId(i)));
@@ -585,6 +615,7 @@ impl Reading {
             if !seen.contains(&key) {
                 let mut item = ExistingPmi::new("datum", &key.0, key.1.clone());
                 item.text = format!("datum {}", key.0);
+                item.pmi = Some(PmiRef::Datum(i));
                 item.provenance = owned.then(|| provenance::MARKER.into());
                 item.number = crate::characteristics::on(doc, &prov.datums[i], "datum");
                 item.question = selection.question("datums", i);
@@ -815,8 +846,13 @@ impl Reading {
 /// What `pmi` states, as `existing` items read back would list it (kind, type, faces, the
 /// located side and a location's value), without a document: a plan's PMI before it is
 /// written, for the feature table's matching. Datums, notes on faces (threads, knurls, hole
-/// notes, finishes) and tolerances are included.
-pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
+/// notes, finishes) and tolerances are included; and where quiddity finds they locate the
+/// part's holes ([`crate::feature_table::located_facts`]).
+pub(crate) fn items_of(
+    pmi: &PartPmi,
+    loaded: &LoadedPart,
+    recognition: &quiddity::correspondence::Recognition,
+) -> (Vec<Value>, Vec<Value>) {
     let item = |kind: &str, r#type: &str, faces: Vec<usize>| {
         let mut m = Map::new();
         m.insert("kind".into(), Value::from(kind));
@@ -825,7 +861,9 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
         m
     };
     let mut out = Vec::new();
-    for d in &pmi.dimensions {
+    // The dimension or datum each item lists.
+    let mut refs: Vec<Option<PmiRef>> = Vec::new();
+    for (i, d) in pmi.dimensions.iter().enumerate() {
         let mut m = match &d.kind {
             DimensionKind::Size {
                 feature,
@@ -860,6 +898,8 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
             m.insert("value".into(), Value::from(value(n)));
         }
         out.push(Value::Object(m));
+        refs.resize(out.len() - 1, None);
+        refs.push(Some(PmiRef::Dimension(i)));
     }
     for t in &pmi.tolerances {
         let faces = match &t.target {
@@ -884,9 +924,11 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
             faces,
         )));
     }
-    for d in &pmi.datums {
+    for (i, d) in pmi.datums.iter().enumerate() {
         let faces = faces_of(pmi, &d.feature().into_iter().collect::<Vec<_>>());
         out.push(Value::Object(item("datum", d.label().as_str(), faces)));
+        refs.resize(out.len() - 1, None);
+        refs.push(Some(PmiRef::Datum(i)));
     }
     for t in &pmi.threads {
         let kind = match t.side {
@@ -930,7 +972,9 @@ pub(crate) fn items_of(pmi: &PartPmi) -> Vec<Value> {
             )));
         }
     }
-    out
+    refs.resize(out.len(), None);
+    let facts = crate::feature_table::located_facts(loaded, recognition, pmi, &out, &refs);
+    (out, facts)
 }
 
 /// Whether `set` is a ± general tolerance written as a note on the part (`docs/process.md`).

@@ -1,4 +1,4 @@
-//! The mesh for the picker (`src/mesh.rs`, `src/triangulate.rs`): its behaviour on the
+//! The mesh for the picker (`src/mesh.rs`, on haecceity's mesher): its behaviour on the
 //! committed parts, and on every captured input each face's triangles against the exact
 //! geometry: area within 1% of haecceity's `face_moments` area, every triangle's centroid within
 //! the deflection of the surface, every triangle wound outward (`face_checks`).
@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use common::{cases, corpus_dir};
 use haecceity::geom::{self, V3};
 use serde_json::{Value, json};
+use specify_pmi::mesh::FaceMesh;
 use specify_pmi::mesh::{self, ANGULAR_DEFLECTION};
 use specify_pmi::part::{self, LoadedPart};
-use specify_pmi::triangulate::FaceMesh;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -331,8 +331,6 @@ fn perimeter(loaded: &LoadedPart, face: usize) -> f64 {
 const KNOWN_MESH_ISSUES: &[(&str, usize, &str)] = &[
     // A freeform face whose boundary samples cross at a narrow neck (self-crossing uv loops).
     ("cgb202", 399, "triangulated"),
-    // Refinement of a small freeform face stops at its round cap.
-    ("cgb243", 537, "converged"),
     // A folded freeform surface: refinement does not settle.
     ("13975", 1, "converged"),
 ];
@@ -400,16 +398,19 @@ fn face_checks(
                 geom::add(geom::add(corners[0], corners[1]), corners[2]),
                 1.0 / 3.0,
             );
-            let hint = tri.map(|k| fm.uv[k]);
-            let hint = (
-                (hint[0].0 + hint[1].0 + hint[2].0) / 3.0,
-                (hint[0].1 + hint[1].1 + hint[2].1) / 3.0,
-            );
-            if let Some((u, v)) = surface.parameters(centre, Some(hint)) {
-                worst = worst.max(geom::dist(surface.value(u, v), centre));
-            }
+            // The surface point nearest the centroid, projected from each corner's parameters:
+            // a vertex on a seam carries one side's, so their mean is no hint.
+            let nearest = tri
+                .iter()
+                .filter_map(|&k| surface.parameters(centre, Some(fm.uv[k])))
+                .map(|(u, v)| (geom::dist(surface.value(u, v), centre), (u, v)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((off, (u, v))) = nearest else {
+                continue;
+            };
+            worst = worst.max(off);
             if fm.triangle_area(t) > SPECK_AREA
-                && let Some(n) = part.face_normal(face, hint.0, hint.1)
+                && let Some(n) = part.face_normal(face, u, v)
                 && geom::dot(normal(corners), n) <= 0.0
             {
                 wrong += 1;

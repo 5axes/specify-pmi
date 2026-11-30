@@ -1,5 +1,6 @@
 //! Dimensions under the general tolerance, found and listed (written since #63): specify-pmi's
-//! `tests/test_general.py`, on the captured analyses of the pin and the plate.
+//! `tests/test_general.py`, on the pin and the plate. The dimensions are quiddity's plan
+//! (joint list 2.1-2.4); the deviations are tolerancing.rs's ISO 2768-1 table.
 //!
 //! `test_listed_but_not_written`'s write is the writer's (stage 3); its rules side (listed in
 //! the intent, not among the requirements, kept by an intent's JSON round trip) is here.
@@ -7,8 +8,8 @@
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
-use specify_pmi::general::deviation;
 use specify_pmi::rules::{Intent, apply_with_defaults};
+use specify_pmi::tolerancing::deviation;
 
 fn analysis(case: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -51,7 +52,8 @@ fn iso_2768_linear() {
     }
 }
 
-// test_general.py::test_pin_lengths_are_baseline_from_datum_a
+// test_general.py::test_pin_lengths_are_baseline_from_datum_a, now the plan's: the shoulder
+// (datum B) is the axial origin, and the overall length runs between the end faces.
 #[test]
 fn pin_lengths_are_baseline_from_the_shoulder_datum_b() {
     let (analysis, intent) = general("parts/pin");
@@ -66,14 +68,22 @@ fn pin_lengths_are_baseline_from_the_shoulder_datum_b() {
         .filter(|g| g["kind"] == "location" && g["feature"] == "")
         .collect();
     assert!(!lengths.is_empty(), "{:?}", intent.general);
-    assert!(lengths.iter().all(|g| g["reference"] == b["faces"]));
-    // The tap drill's floor is the hole's, not a length of the part.
-    let mut distances: Vec<f64> = lengths
+    // The tap drill's floor is the hole's, not a length of the part: its depth measures it.
+    let mut distances: Vec<(f64, &Value)> = lengths
         .iter()
-        .map(|g| g["distance"].as_f64().unwrap())
+        .map(|g| (g["distance"].as_f64().unwrap(), &g["reference"]))
         .collect();
-    distances.sort_by(f64::total_cmp);
-    assert_eq!(distances, [20.0, 32.0]);
+    distances.sort_by(|x, y| x.0.total_cmp(&y.0));
+    assert_eq!(distances.len(), 2);
+    assert_eq!(distances[0], (20.0, &b["faces"]));
+    // The other end face (6) is located by the overall length to datum B's face, 32 (the
+    // turned envelope's extent between its end faces), not by a second baseline from B.
+    assert_eq!(distances[1], (32.0, &json!([6])));
+    assert!(
+        lengths
+            .iter()
+            .any(|g| g["faces"] == b["faces"] && g["distance"] == 32.0)
+    );
     for g in lengths {
         let upper = g["upper"].as_f64().unwrap();
         assert_eq!(g["general"], json!(true));
@@ -124,6 +134,10 @@ fn a_diameter_sized_otherwise_is_not_listed_again() {
         .map(|g| g["distance"].as_f64().unwrap())
         .collect();
     outline.sort_by(f64::total_cmp);
+    // The outline's own lengths are General: the thickness 10 and the plate's 60 and 100.
+    // (The 60 and 100 were Basic only while the per-member position chain ran through those
+    // planes; the holes' location contract now states their Basic locations from the datum
+    // planes, so the outline lengths between two planes are General, as the census lists.)
     assert_eq!(outline, [10.0, 60.0, 100.0]);
 }
 

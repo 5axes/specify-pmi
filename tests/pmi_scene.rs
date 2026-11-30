@@ -1274,11 +1274,27 @@ fn spindle_ctc_and_both_plates_have_one_live_notes_block() {
             )
             .unwrap();
         validate(&scene);
-        if matches!(
-            name,
-            "revisions/spindle-q137.step.gz" | "revisions/presentation_plate.step.gz"
-        ) {
-            // ADR P11 (D3): these files state every requirement, so the suggestions plan no gap:
+        if name == "revisions/spindle-q137.step.gz" {
+            // quiddity plans two rows the file does not state (the curved end's locations, as
+            // on the v024 shaft; the 2.6-8 step is conveyed by the file's stored 3 from plane 10
+            // to 8 since decision 3, and since 8979d52a's D8 fix 12 is located once, by the
+            // file's 4.75 from 4): they are gaps, so the scene is live, and its one notes block
+            // is keyed by the file's own (renamed) ids.
+            let mut gaps: Vec<_> = scene["specify"]
+                .as_object()
+                .unwrap()
+                .values()
+                .filter(|m| m["status"] != "stated")
+                .map(|m| m["question"].as_str().unwrap())
+                .collect();
+            gaps.sort_unstable();
+            gaps.dedup();
+            assert_eq!(gaps, ["length:planes:0.1-2.6", "length:planes:0.1-4"]);
+            assert_eq!(notes_blocks(&scene).len(), 1, "{name}");
+            continue;
+        }
+        if name == "revisions/presentation_plate.step.gz" {
+            // ADR P11 (D3): this file states every requirement, so the suggestions plan no gap:
             // the live scene is the file's own, which draws its notes without a block, and
             // nothing adds a second one.
             assert!(

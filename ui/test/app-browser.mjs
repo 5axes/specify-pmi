@@ -38,9 +38,13 @@ const shots = process.env.SHOTS;
 const half = process.env.APP_BROWSER_HALF || '';
 assert.ok(['', '1', '2'].includes(half), `APP_BROWSER_HALF is 1, 2 or unset, not ${half}`);
 const inHalf = n => !half || half === String(n);
+// The shaft's planned lengths, in the table's order. quiddity rc.3/stage23: the curved end's
+// tangent-point rows (#314) locate 12 and 4 from the end (A) and the end from 2.6, and the
+// chain from 2.6 takes 8 (2.6-8 for 8-10; 4-12 is now 0-4 and 0-12).
 const lengthIds = [
-  'length:planes:1-9', 'length:planes:1-5', 'length:planes:1-3', 'length:planes:8-10',
-  'length:planes:2.6-10', 'length:planes:4-12', 'length:planes:1-7.11',
+  'length:planes:0-12', 'length:planes:0-4', 'length:planes:1-3', 'length:planes:1-5',
+  'length:planes:1-9', 'length:planes:0-2.6', 'length:planes:2.6-10', 'length:planes:2.6-8',
+  'length:planes:1-7.11',
 ];
 if (shots) mkdirSync(shots, { recursive: true });
 const builtIn = process.env.SPECIFY_APP_BUILT_IN === '1';
@@ -917,7 +921,8 @@ try {
   }
   // GRM-05 has three plane lengths among its general dimensions (one row, change list item 1).
   // Called out, the file states those rows; one not called out stays a gap and is not written.
-  const lengths = [['length:planes:2-3', 14], ['length:planes:2-5', 5], ['length:planes:2-8', 18]];
+  // The third is 32 from face 3 (the plan's chain since quiddity rc.3, as cli.rs's GRM05_LENGTHS).
+  const lengths = [['length:planes:2-3', 14], ['length:planes:2-5', 5], ['length:planes:3-8', 32]];
   if (inHalf(1)) for (const declined of [null, lengths[0][0]]) {
     const copy = join(dir, declined ? 'grm05-decline' : 'grm05-all');
     mkdirSync(copy);
@@ -1019,13 +1024,16 @@ try {
   }
   // "Other PMI in the file" (requirements on no recognised feature): remove only, a bin per item. The
   // removed item's number is retired; every other requirement keeps its number and text.
+  // The plate's numbered ⏥ 0.2 is on face 4, a face of no recognised feature (and no datum). (The
+  // spindle's 5 mm length, used before, is a planned row now: stated, not other PMI.)
   if (inHalf(2)) {
-    const spindle = join(dir, 'other-pmi.step');
-    writeFileSync(spindle, gunzipSync(readFileSync('test/fixtures/spindle_pmi_after.step.gz')));
-    const before = analyse(spindle);
-    const item = before.table.file_pmi.find(r => r.number)?.number;
-    assert.ok(item, 'the spindle has numbered PMI on no recognised feature');
-    const server = await open(spindle);
+    const plate = join(dir, 'other-pmi.step');
+    writeFileSync(plate, gunzipSync(readFileSync('../tests/fixtures/characteristic-numbers-main.step.gz')));
+    const before = analyse(plate);
+    const featureFaces = new Set(before.features.flatMap(f => f.faces));
+    const item = before.table.file_pmi.find(r => r.number && r.faces.length && r.faces.every(f => !featureFaces.has(f)))?.number;
+    assert.ok(item, 'the plate has numbered PMI on no recognised feature');
+    const server = await open(plate);
     const { context, page, requests } = await load(server);
     await openOther(page);
     const other = otherItem(page, item);

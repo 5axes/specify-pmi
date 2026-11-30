@@ -30,6 +30,24 @@ pub struct Face {
     pub radius: Option<f64>,
     /// In an assembly, the other part this face rests on (`mates.contacts`).
     pub contact: Option<Value>,
+    /// A flat face's exact plane, as haecceity measures it (absent in an older analysis).
+    pub plane: Option<haecceity::measure::Plane>,
+    /// A cylindrical face's exact axis and radius (absent in an older analysis).
+    pub axis: Option<haecceity::measure::Axis>,
+}
+
+/// A face's exact `plane` or `axis` record, when it has one.
+fn exact<T: serde::de::DeserializeOwned>(
+    record: &Map<String, Value>,
+    key: &str,
+    id: i64,
+) -> Result<Option<T>> {
+    match record.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|e| Error::Invalid(format!("face {id}: '{key}' is unreadable: {e}"))),
+    }
 }
 
 impl Face {
@@ -82,6 +100,8 @@ impl Face {
             origin: vector("origin")?,
             radius: number("radius")?,
             contact: record.get("contact").filter(|c| !c.is_null()).cloned(),
+            plane: exact(record, "plane", id)?,
+            axis: exact(record, "axis", id)?,
         })
     }
 
@@ -374,11 +394,78 @@ pub struct Ctx<'a> {
     pub stated: Option<&'a Map<String, Value>>,
     /// Suggested answers from the assembly (`analysis["mates"]`).
     pub mates: Option<&'a Map<String, Value>>,
+    /// quiddity's datum candidates (`analysis["datum_candidates"]`).
+    pub candidates: DatumCandidates,
     default_datums: OnceCell<Result<DefaultDatums>>,
 }
 
 /// The default datum faces: A, B and C (`_default_datums`).
 pub type DefaultDatums = (Vec<i64>, Vec<i64>, Vec<i64>);
+
+/// quiddity's datum candidates (`quiddity::datums::candidates`, the analysis's
+/// `datum_candidates`): the facts the default datums are chosen from. An analysis without them
+/// (from before they were reported) has none, and so proposes no default datums.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct DatumCandidates {
+    /// Present when quiddity finds the part turned.
+    #[serde(default)]
+    pub turned: Option<TurnedCandidate>,
+    /// Every coaxial group of one diameter, largest total area first.
+    #[serde(default)]
+    pub axes: Vec<AxisCandidate>,
+    /// Every coplanar group, largest total area first.
+    #[serde(default)]
+    pub planes: Vec<PlaneCandidate>,
+}
+
+/// A turned part's principal axis: its seats, indexes into [`DatumCandidates::axes`].
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct TurnedCandidate {
+    #[serde(default)]
+    pub seats: Vec<usize>,
+}
+
+/// One hole, boss or turned seat: its coaxial faces of one diameter.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct AxisCandidate {
+    pub faces: Vec<i64>,
+    pub direction: [f64; 3],
+}
+
+/// Coplanar flat faces facing one way at one level, with their recess facts.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct PlaneCandidate {
+    pub faces: Vec<i64>,
+    /// Each face's area, in the order of `faces`.
+    pub face_areas: Vec<f64>,
+    pub normal: [f64; 3],
+    pub area: f64,
+    /// Floors, walls, closed end walls and flat hole bottoms.
+    #[serde(default)]
+    pub recess_faces: Vec<i64>,
+    /// Faces a slot or channel opens through, on its end plane.
+    #[serde(default)]
+    pub at_open_end: Vec<i64>,
+}
+
+impl DatumCandidates {
+    /// `analysis["datum_candidates"]`; none when the analysis has none.
+    pub fn from_analysis(analysis: &Value) -> Result<DatumCandidates> {
+        match analysis.get("datum_candidates") {
+            None | Some(Value::Null) => Ok(DatumCandidates::default()),
+            Some(value) => serde_json::from_value(value.clone()).map_err(|e| {
+                Error::Invalid(format!(
+                    "the analysis's 'datum_candidates' are unreadable: {e}"
+                ))
+            }),
+        }
+    }
+
+    /// The plane group holding `face`, if any.
+    pub fn plane_of(&self, face: i64) -> Option<&PlaneCandidate> {
+        self.planes.iter().find(|g| g.faces.contains(&face))
+    }
+}
 
 /// One entry of the file's PMI (`existing`), as far as the rules read it.
 struct Existing<'a> {
@@ -464,6 +551,7 @@ impl<'a> Ctx<'a> {
             in_file,
             stated,
             mates,
+            candidates: DatumCandidates::from_analysis(analysis)?,
             default_datums: OnceCell::new(),
         })
     }
@@ -514,6 +602,36 @@ impl<'a> Ctx<'a> {
             .flatten()
             .find(|r| r["state"] == "stated" && r["id"] == id)
             .and_then(|r| r["value"].as_str())
+    }
+
+    /// A blind hole's drilling depth as a tapped hole states it: quiddity's planned bore depth
+    /// for a threaded hole (`Hole::bore_depth(true)`: from the surface the hole opens on, the
+    /// bore's length plus any mouth chamfer, without a recess or countersink), the depth the
+    /// planner and the thread callout state. A thread depth answer is checked against it
+    /// (#316). The record's own depth (below a mouth chamfer) only where the plan has no such
+    /// hole. A hole whose record has no depth (its bottom is not known) has none: the plan's
+    /// depth for it is only the measured extent, never a blind depth to check a thread against.
+    pub fn hole_depth(&self, hole: &Feature<'_>) -> Result<Option<f64>> {
+        let Some(recorded) = hole.optional_number("depth")? else {
+            return Ok(None);
+        };
+        let faces = hole.faces().unwrap_or(&[]);
+        let planned = self
+            .analysis
+            .get("dimensioning")
+            .and_then(|d| d.get("holes"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|h| {
+                h["support"]["faces"].as_array().is_some_and(|s| {
+                    s.iter()
+                        .any(|f| f.as_i64().is_some_and(|f| faces.contains(&f)))
+                })
+            })
+            .and_then(|h| serde_json::from_value::<quiddity::dimensioning::Hole>(h.clone()).ok())
+            .and_then(|h| h.bore_depth(true).map(|d| d.0));
+        Ok(Some(planned.unwrap_or(recorded)))
     }
 
     /// The feature `id`; the analysis is expected to have it (a pattern's member).

@@ -91,11 +91,11 @@ the read API; changing an upstream variant's Rust spelling cannot change a key.
 
 A planned dimension appends `|planner:` to its base role, followed by
 `measure=<stated measurement role>` for a size (e.g. `measure=bore.depth`), or
-`axis=x`, `axis=y`, `axis=z` for a location. Measurement roles are literal planner
+`axis=x`, `axis=y`, `axis=z` for a location along a principal axis, or `axis=normal` for one
+along an inclined plane's normal. Measurement roles are literal planner
 measurement names, not its generated requirement IDs. An optional suffix describes
 the structural pattern role: `;pattern=first`, `;pattern=centre`, `;pattern=pitch`.
-Neither pattern counts nor pitch interval counts enter identity. An out-of-domain
-axis is spelled `unknown`; valid planner locations use axes 0–2.
+Neither pattern counts nor pitch interval counts enter identity.
 
 For example, an H7 hole fit and an h6 shaft fit both use `Size_Diameter`; `6H`/`6g`
 thread classes, `ISO 2768-m`, `qualifier=max`, `pattern=6x`, nominal/tolerance values,

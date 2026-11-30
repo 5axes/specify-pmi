@@ -100,15 +100,9 @@ wound outward, at a chordal deflection of 0.001 of the part's diagonal and 0.3 r
 
 **Used by.** `mesh.rs`.
 
-**Stand-in.** `triangulate.rs`: each face triangulated in its parameter space from its boundary
-loops (`uv_loops`), refined until the deflections hold, mapped to 3-D on the exact surface,
-wound by the face's outward normal. A face it cannot triangulate is listed in the mesh's
-`missing` (the format's own way of saying so). Checked by properties: every triangle's centroid
-maps into the face's domain, the triangles' area is within 1% of `face_moments` area, normals
-outward.
-
-**Met when** haecceity offers `Part::triangulate(face, deflection, angular) -> (points,
-triangles)`.
+**Met** (quiddity 0.7.0 stage23): `mesh.rs` uses haecceity's `Part::mesh`, `Part::triangulate`
+and `Part::triangulate_for_deviation`; `triangulate.rs` is deleted. Checked by `tests/mesh.rs`
+(area, centroid deviation, outward winding, convergence).
 
 ## U5. Overlap area of two coplanar faces
 
@@ -308,7 +302,7 @@ degenerate corner, a side whose image leaves the face); at 5798c59 they triangul
 0.06% of the exact area. Closed B-spline surfaces are also left non-periodic, so their loops
 jump at the seam.
 
-**Used by.** `triangulate.rs` (and so `mesh.rs` and the anchors' largest-triangle fallback).
+**Used by.** haecceity's mesher (and so `mesh.rs` and `Part::face_anchor`'s triangle fallback).
 
 **Stand-in.** Closed freeform directions are detected (the surface's two parameter sides are
 the same points) and loops unwrapped across them locally; a polygon side along a parameter line

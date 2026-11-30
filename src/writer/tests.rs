@@ -40,7 +40,7 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
             })
             .collect::<Vec<_>>()
     };
-    let lands: Vec<_> = p
+    let mut lands: Vec<_> = p
         .dimensions
         .iter()
         .filter_map(|d| {
@@ -56,7 +56,10 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
                 .then(|| faces(feature))
         })
         .collect();
-    assert_eq!(lands, [vec![8], vec![4], vec![0]]);
+    // The order is the plan's (quiddity 939f4ad6 plans the lands in face order); the three
+    // lands are what is checked.
+    lands.sort();
+    assert_eq!(lands, [vec![0], vec![4], vec![8]]);
     let a = p
         .datums
         .iter()
@@ -70,7 +73,7 @@ fn upstream_reader_keeps_three_independent_lands_on_a_multi_face_datum() {
 }
 
 #[test]
-fn lm10uu_semantics_match_the_v042_workaround_build_except_straight_depth() {
+fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
     let (loaded, intent, answers) = lm10uu();
     let (bytes, _) = write_bytes(&loaded, &intent, Some(&answers)).unwrap();
     let back = crate::part::load_bytes("lm10uu.step", bytes).unwrap();
@@ -120,27 +123,60 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_straight_depth() {
         "../../tests/fixtures/freecad/lm10uu-v042-semantics.json"
     ))
     .unwrap();
-    // Keep the historical baseline intact. The sole intentional semantic change
-    // is the 1.4 mm recess depth: its actual entry/floor planes replace a curve
-    // length on three cylinders. Every other value and support still compares.
-    let depths: Vec<_> = expected["dimensions"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .filter(|d| d["kind"]["size"]["kind"] == "curve length")
-        .collect();
-    assert_eq!(depths.len(), 1);
-    for depth in depths {
-        assert_eq!(
-            depth["kind"]["size"]["feature"],
-            json!([{"face":10},{"face":14},{"face":18}])
-        );
-        assert_eq!(depth["nominal"]["quantity"]["length"]["value"], "1.4");
-        depth["kind"] = json!({"location": {
-            "from":[{"face":19}], "to":[{"face":17}], "kind":"linear distance",
-            "path":null, "directed":false, "angle":null
-        }});
-    }
+    // Keep the historical baseline intact; the intentional semantic changes are listed here.
+    // quiddity 939f4ad6 recognises the bearing bore's steps at both ends: the ⌀16.4 × 1.4
+    // recess at each end (counterbore on 18, far_steps.0 on 10) and the ⌀11.2 × 0.7 lip
+    // inside each (lips.0 on 16, far_lips.0 on 12). Each step's diameter is on its own
+    // cylinder (quiddity's `stage`), not on the whole hole, and each step's depth is from the
+    // end face it opens on (19, 9), not a length along the cylinders or a plane location
+    // from face 11; the overall length is from face 9.
+    let dimension = |kind: Json, value: &str| {
+        json!({"kind": kind, "modifiers": [], "principle": null, "qualifier": null,
+            "tolerance": "none", "nominal": {"decimal_places": null,
+            "quantity": {"length": {"unit": "millimetre", "value": value}}}})
+    };
+    let location = |from: usize, to: usize, value: &str| {
+        dimension(
+            json!({"location": {"from": [{"face": from}], "to": [{"face": to}],
+                "kind": "linear distance", "path": null, "directed": false, "angle": null}}),
+            value,
+        )
+    };
+    let diameter = |faces: &[usize], value: &str| {
+        let faces: Vec<_> = faces.iter().map(|f| json!({"face": f})).collect();
+        dimension(
+            json!({"size": {"feature": faces, "kind": "diameter", "path": null, "angle": null}}),
+            value,
+        )
+    };
+    let dimensions = expected["dimensions"].as_array_mut().unwrap();
+    let before = dimensions.len();
+    dimensions.retain(|d| {
+        let size = &d["kind"]["size"];
+        let whole = json!([{"face": 10}, {"face": 14}, {"face": 18}]);
+        let from_11 = d["kind"]["location"]["from"] == json!([{"face": 11}])
+            && [9, 13, 15, 17, 19]
+                .iter()
+                .any(|&f| d["kind"]["location"]["to"] == json!([{"face": f}]));
+        let on_hole = size["feature"] == whole
+            && (size["kind"] == "curve length"
+                || d["nominal"]["quantity"]["length"]["value"] == "16.4");
+        !from_11 && !on_hole
+    });
+    assert_eq!(before - dimensions.len(), 7, "the baseline rows replaced");
+    dimensions.extend([
+        location(19, 17, "1.4"),
+        location(19, 15, "0.7"),
+        location(9, 11, "1.4"),
+        location(9, 13, "0.7"),
+        location(9, 19, "29."),
+        diameter(&[18], "16.4"),
+        diameter(&[10], "16.4"),
+        diameter(&[16], "11.2"),
+        diameter(&[12], "11.2"),
+    ]);
+    // Two more diameters than the baseline (21 characteristics).
+    expected["characteristic_count"] = json!(23);
     expected["dimensions"]
         .as_array_mut()
         .unwrap()
@@ -702,7 +738,7 @@ fn unresolved_pattern_depth_rolls_back_its_partial_endpoint_geometry() {
     .unwrap();
     let input = crate::dimensioning::input(&loaded.part).unwrap();
     let hole = input.holes.iter().find(|h| h.depth == Some(8.)).unwrap();
-    let mut planned = crate::dimensioning::Planned {
+    let planned = crate::dimensioning::Planned {
         required: {
             let mut required = quiddity::dimensioning::Required::new(
                 "test:unresolved-pattern.depth".into(),
@@ -725,7 +761,6 @@ fn unresolved_pattern_depth_rolls_back_its_partial_endpoint_geometry() {
         frame: input.frame,
         witnesses: None,
     };
-    planned.bore_supports(&loaded.part);
     let mut features = vec![Feature::Items(vec![Anchor::Face(FaceIndex(0))])];
     let prior = features.clone();
     let mut model = PartPmi::default();
@@ -833,7 +868,7 @@ fn disjoint_coplanar_features_do_not_convey_each_others_dimensions() {
     let loaded = crate::part::load(&path, None).unwrap();
     let a = DepthPlane::of(&loaded.part, &[21]).unwrap();
     let b = DepthPlane::of(&loaded.part, &[22]).unwrap();
-    assert!(haecceity::geom::dot(haecceity::geom::sub(a.at, b.at), a.normal).abs() < 1e-8);
+    assert!(haecceity::measure::coplanar(&a.plane, &b.plane));
     assert!(
         !a.same(&b),
         "different hole floors remain different physical carriers"
@@ -926,46 +961,32 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
         });
     }
     let part = Part::new(faces, edges, vec![Solid::new((0..rings.len()).collect())]);
-    let mut input = crate::dimensioning::input(&part).unwrap();
+    let input = crate::dimensioning::input(&part).unwrap();
     let h = input
         .holes
-        .iter_mut()
+        .iter()
         .find(|h| (h.diameter - 10.).abs() < 1e-8)
         .unwrap();
-    // #169's published contract has equal diameter/depth quantities at both
-    // mouths. Preserve the actual geometry and exercise those two distinct roles.
-    use quiddity::dimensioning::{Kind, Required, Size, SizeKind, Tolerance};
-    h.details = vec![
-        Size::new("counterbore.diameter".into(), 26., SizeKind::Diameter),
-        Size::new("counterbore.depth".into(), 7., SizeKind::Length),
-        Size::new("outer_steps.0.diameter".into(), 26., SizeKind::Diameter),
-        Size::new("outer_steps.0.depth".into(), 7., SizeKind::Length),
-    ];
-    let h = h.clone();
-    let origin = input.frame.to_world(h.support.at);
-    let direction = haecceity::geom::sub(
-        input
-            .frame
-            .to_world(std::array::from_fn(|k| h.support.at[k] + h.direction[k])),
-        origin,
-    );
-    let expected = if direction[2] < 0. {
-        [[40., 33.], [0., 7.]]
-    } else {
-        [[0., 7.], [40., 33.]]
-    };
+    // #169: equal diameter/depth steps at both mouths. quiddity publishes each step's depth
+    // with its own stage and ends; each must stay on its own mouth's planes.
+    use quiddity::dimensioning::{Kind, Required, SizeKind, Tolerance};
+    let roles: Vec<_> = h
+        .details
+        .iter()
+        .filter(|s| s.role.ends_with(".depth") && (s.nominal - 7.).abs() < 1e-8)
+        .map(|s| s.role.clone())
+        .collect();
+    assert_eq!(roles.len(), 2, "{:?}", h.details);
     let mut all_faces = Vec::new();
-    for (i, role) in ["counterbore.depth", "outer_steps.0.depth"]
-        .into_iter()
-        .enumerate()
-    {
+    let mut spans = Vec::new();
+    for role in roles {
         let plan = crate::dimensioning::Planned {
             required: {
                 let mut required = Required::new(
                     format!("test:{role}"),
                     Kind::Size {
                         feature: h.support.feature.clone(),
-                        role: role.into(),
+                        role: role.clone(),
                         kind: SizeKind::Length,
                     },
                     7.,
@@ -973,17 +994,6 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
                     Tolerance::General,
                 );
                 required.covers = vec![h.support.feature.clone()];
-                // These hand-made sizes carry no start: each depth opens on its end face.
-                required.start = part
-                    .faces
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| {
-                        matches!(&f.surface, Surface::Plane { frame }
-                        if (frame.origin[2] - expected[i][0]).abs() < 1e-8)
-                    })
-                    .map(|(k, _)| k)
-                    .collect();
                 required
             },
             supports: vec![h.support.clone()],
@@ -1011,7 +1021,8 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
             panic!("linear depth")
         };
         let mut supports = Vec::new();
-        for (end, z) in [from, to].into_iter().zip(expected[i]) {
+        let mut span = Vec::new();
+        for end in [from, to] {
             let Feature::Items(items) = &features[end.0] else {
                 panic!("physical endpoint")
             };
@@ -1022,16 +1033,14 @@ fn equal_counterbores_at_opposite_ends_have_distinct_mouth_to_floor_depths() {
             let Surface::Plane { frame } = &part.faces[f.0].surface else {
                 panic!("plane")
             };
-            assert!(
-                (frame.origin[2] - z).abs() < 1e-8,
-                "{role}: {} != {z}",
-                frame.origin[2]
-            );
+            span.push(frame.origin[2]);
             supports.push(f.0);
         }
-        assert_eq!(plan.required.nominal, 7.);
+        spans.push(span);
         all_faces.push(supports);
     }
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(spans, [[0., 7.], [40., 33.]]);
     assert!(all_faces[0].iter().all(|f| !all_faces[1].contains(f)));
 }
 

@@ -16,8 +16,8 @@ mod common;
 use serde_json::{Map, Value, json};
 use specify_pmi::pyfmt::g;
 use specify_pmi::rules::{
-    Control, Datum, DatumKind, Datums, Error, Faces, Question, apply_with_defaults, datum_control,
-    datum_kind, default_datums, questions, questions_proposing,
+    Control, Datum, DatumCandidates, DatumKind, Datums, Error, Faces, Question,
+    apply_with_defaults, datum_control, datum_kind, default_datums, questions, questions_proposing,
 };
 
 const INCH: f64 = 25.4;
@@ -359,11 +359,15 @@ fn faces(specs: &[Value]) -> Faces {
 // test_datums.py::test_a_bore_parallel_to_datum_a_gets_no_control
 #[test]
 fn a_bore_parallel_to_datum_a_gets_no_control() {
-    // A cross-bore runs along A: it would need parallelism, which v1 cannot write.
+    // A cross-bore runs along A: it would need parallelism, which v1 cannot write. The square
+    // test reads each face's exact plane or axis (haecceity's), not its rounded direction.
     let faces = faces(&[
-        json!({"kind": "plane", "direction": [0, 0, 1]}),
-        json!({"kind": "cylinder", "direction": [1, 0, 0]}),
-        json!({"kind": "cylinder", "direction": [0, 0, 1]}),
+        json!({"kind": "plane", "direction": [0, 0, 1],
+               "plane": {"normal": [0, 0, 1], "point": [0, 0, 0]}}),
+        json!({"kind": "cylinder", "direction": [1, 0, 0],
+               "axis": {"point": [0, 0, 0], "direction": [1, 0, 0], "radius": 2.0}}),
+        json!({"kind": "cylinder", "direction": [0, 0, 1],
+               "axis": {"point": [0, 0, 0], "direction": [0, 0, 1], "radius": 2.0}}),
     ]);
     let datum = |faces: Vec<i64>, kind| Datum {
         faces,
@@ -387,43 +391,29 @@ fn a_bore_parallel_to_datum_a_gets_no_control() {
     );
 }
 
-// test_datums.py::test_turned_datum_b_takes_every_face_of_a_split_bore
+// test_datums.py::test_turned_datum_b_takes_every_face_of_a_split_bore. Grouping split faces
+// by axis and diameter, and ordering the groups by total area, are quiddity's
+// (`datums::candidates`); Specify takes the largest seat, every face of it, and B square to it.
 #[test]
 fn turned_datum_a_takes_every_face_of_the_greatest_area_seat() {
-    let common = json!({"kind": "cylinder", "direction": [0, 0, 1], "origin": [0, 0, 0],
-                        "radius": 5.0, "centroid": [0, 0, 0]});
-    let with = |extra: Value| {
-        let mut face = common.clone();
-        for (k, v) in extra.as_object().unwrap() {
-            face[k] = v.clone();
-        }
-        face
-    };
     let faces = faces(&[
         json!({"kind": "plane", "direction": [0, 0, 1], "centroid": [0, 0, 0], "area": 100.0}),
-        with(json!({"area": 20.0})),
-        with(json!({"area": 20.0})),
-        with(json!({"radius": 9.0, "area": 10.0})),
+        json!({"kind": "cylinder", "direction": [0, 0, 1], "origin": [0, 0, 0], "radius": 5.0}),
+        json!({"kind": "cylinder", "direction": [0, 0, 1], "origin": [0, 0, 0], "radius": 5.0}),
+        json!({"kind": "cylinder", "direction": [0, 0, 1], "origin": [0, 0, 0], "radius": 9.0}),
     ]);
-    let (a, b, c) = default_datums(&faces, true).unwrap();
+    let candidates: DatumCandidates = serde_json::from_value(json!({
+        "axes": [
+            {"faces": [2, 1], "direction": [0, 0, 1]},
+            {"faces": [3], "direction": [0, 0, 1]}
+        ],
+        "planes": [{"faces": [0], "face_areas": [100.0], "normal": [0, 0, 1], "area": 100.0}]
+    }))
+    .unwrap();
+    let (a, b, c) = default_datums(&candidates, &faces, true).unwrap();
     assert_eq!(a, [1, 2]);
     assert_eq!(b, [0]);
     assert!(c.is_empty());
-    // Equal diameters are one feature even when the seam splits their faces.
-    let split = Faces::from_values(
-        &faces
-            .iter()
-            .map(|f| {
-                json!({
-                    "id": f.id, "kind": f.kind, "direction": f.direction, "centroid": f.centroid,
-                    "origin": f.origin, "radius": if f.id == 3 { Some(4.0) } else { f.radius },
-                    "area": f.area
-                })
-            })
-            .collect::<Vec<_>>(),
-    )
-    .unwrap();
-    assert_eq!(default_datums(&split, true).unwrap().0, [1, 2]);
 }
 
 // test_datums.py::test_a_datum_bore_on_a_turned_part_keeps_its_fit

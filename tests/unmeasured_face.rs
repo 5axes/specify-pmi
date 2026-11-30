@@ -20,6 +20,26 @@ fn skipped(loaded: &LoadedPart) -> usize {
     faces[0]
 }
 
+/// The material, and each hole's purpose: with no dimensions planned a hole left general writes
+/// nothing, so it is offered no default and is answered here (its first clearance option).
+fn given(analysis: &Value) -> Map<String, Value> {
+    let mut answers = json!({"part.material": "steel"})
+        .as_object()
+        .unwrap()
+        .clone();
+    for q in api::questions(analysis, &answers).unwrap() {
+        if q.id.starts_with("hole.function:") && q.default.is_none() {
+            let clearance = q
+                .options
+                .iter()
+                .find(|o| o.starts_with("clearance"))
+                .unwrap_or_else(|| panic!("{}: {:?}", q.id, q.options));
+            answers.insert(q.id.clone(), json!(clearance));
+        }
+    }
+    answers
+}
+
 fn uses(value: &Value, face: usize) -> bool {
     value["faces"]
         .as_array()
@@ -119,10 +139,7 @@ fn the_closed_part_is_written_without_targeting_the_unmeasured_face() {
     let loaded = part::load(&path, Some(0)).unwrap();
     let face = skipped(&loaded);
     let analysis = api::analyse(&loaded).unwrap();
-    let answers = json!({"part.material": "steel"})
-        .as_object()
-        .unwrap()
-        .clone();
+    let answers = given(&analysis);
     let intent = api::apply(&analysis, &answers, true).unwrap();
     assert!(
         intent
@@ -184,6 +201,85 @@ fn the_closed_part_is_written_without_targeting_the_unmeasured_face() {
         assert!(!uses(existing, face), "{existing}");
     }
     assert_eq!(again["unmeasured_faces"][0]["face"], json!(face));
+}
+
+#[test]
+fn accepting_every_suggestion_saves_when_no_dimensions_are_planned() {
+    // With no planner frame, a hole left "general" writes nothing, so Save refuses it. The
+    // review offers no suggestion Save cannot write: the hole's purpose stays an open gap,
+    // with the reason, and accepting every suggestion (as Accept all does) saves the rest.
+    let loaded = part::load(&fixture("unmeasured_face_closed.step"), Some(0)).unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let given = json!({"part.material": "steel"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let offered = specify_pmi::rules::with_all_defaults(&analysis, &given).unwrap();
+    let rows = analysis["table"]["rows"].as_array().unwrap();
+    let functions: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["id"].as_str().unwrap().starts_with("hole.function:"))
+        .collect();
+    assert!(!functions.is_empty(), "{rows:?}");
+    let review = api::review(&analysis, &given).unwrap();
+    for row in &functions {
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(row["state"], "gap", "{row}");
+        assert!(row["suggestion"].is_null(), "{row}");
+        assert!(row["open"] == json!(true), "{row}");
+        assert!(!offered.contains_key(id), "{id}: {offered:?}");
+        let question = review["questions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is asked"));
+        assert!(question["default"].is_null(), "{question}");
+        assert!(
+            question["reason"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("dimensions not planned")),
+            "{question}"
+        );
+    }
+    // The editor's default path leaves it open too.
+    let state = specify_pmi::tolerancing::State {
+        answers: given.clone(),
+        auto: Some(vec![]),
+        gdt: None,
+    };
+    let (_, settled) = specify_pmi::tolerancing::settle(&analysis, &state).unwrap();
+    for row in &functions {
+        assert!(!settled.answers.contains_key(row["id"].as_str().unwrap()));
+    }
+
+    // Every suggestion accepted, as the Python test's accept_defaults does.
+    let mut fill = given.clone();
+    let mut accept = Vec::new();
+    for row in rows {
+        let id = row["id"].as_str().unwrap();
+        if row["state"] != "gap"
+            || fill.contains_key(id)
+            || id == "part.process"
+            || id.starts_with("bom.")
+            || id.starts_with("hole.full_thread:")
+        {
+            continue;
+        }
+        let Some(value) = offered.get(id) else {
+            continue;
+        };
+        if &row["suggestion"] == value {
+            accept.push(id.to_string());
+        } else {
+            fill.insert(id.to_string(), value.clone());
+        }
+    }
+    let list = specify_pmi::edits::parse_value(json!({"fill": fill, "accept_suggestions": accept}))
+        .unwrap();
+    let applied = specify_pmi::writer::apply::apply(&loaded, &list)
+        .unwrap_or_else(|f| panic!("refused: {f:#?}"));
+    assert!(!applied.report.written.is_empty(), "{:?}", applied.report);
 }
 
 #[test]
@@ -268,17 +364,27 @@ fn a_diff_reads_the_faces_after_the_unmeasured_one_by_their_own_index() {
 #[test]
 fn location_axes_follow_the_reference_face_after_the_unmeasured_one() {
     // Written with the wall first and last, the same rows name the same measurement axes.
+    // Since the planner owns dimensions (quiddity 0.7.0), the unmeasured wall leaves the part
+    // without a frame to plan in, so the only dimension with an origin is the answered hole's
+    // clearance size (its bore diameter); each write reports why ("dimensions not planned", the
+    // review's `dimensions_not_planned` problem is checked above), nothing is dropped silently,
+    // and the two writes still agree.
     let parameters = |path: &std::path::Path| {
         let loaded = part::load(path, Some(0)).unwrap();
         let analysis = api::analyse(&loaded).unwrap();
-        let answers = specify_pmi::rules::with_all_defaults(
-            &analysis,
-            json!({"part.material": "steel"}).as_object().unwrap(),
-        )
-        .unwrap();
+        let answers = specify_pmi::rules::with_all_defaults(&analysis, &given(&analysis)).unwrap();
         let intent = api::apply(&analysis, &answers, true).unwrap();
-        let (bytes, _) =
+        let (bytes, report) =
             specify_pmi::writer::write_bytes(&loaded, &intent, Some(&answers)).unwrap();
+        let face = skipped(&loaded);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("dimensions not planned") && w.contains(&face.to_string())),
+            "{:?}",
+            report.warnings
+        );
         let written = part::load_bytes("origins.step", bytes).unwrap();
         let read = haecceity::pmi::read(
             &haecceity::p21::Document::parse(written.bytes.to_vec()).unwrap(),
@@ -300,10 +406,7 @@ fn location_axes_follow_the_reference_face_after_the_unmeasured_one() {
         out
     };
     let last = parameters(&fixture("unmeasured_face_closed.step"));
-    assert!(
-        last.iter().any(|p| p.starts_with("location.length.")),
-        "{last:?}"
-    );
+    assert_eq!(last, ["bore.diameter"]);
     let first = parameters(&wall_first("axes"));
     assert_eq!(first, last);
 }
@@ -315,11 +418,7 @@ fn a_reopened_file_resumes_its_answers_with_the_unmeasured_face_first() {
     let path = wall_first("resume");
     let loaded = part::load(&path, Some(0)).unwrap();
     let analysis = api::analyse(&loaded).unwrap();
-    let answers = specify_pmi::rules::with_all_defaults(
-        &analysis,
-        json!({"part.material": "steel"}).as_object().unwrap(),
-    )
-    .unwrap();
+    let answers = specify_pmi::rules::with_all_defaults(&analysis, &given(&analysis)).unwrap();
     let intent = api::apply(&analysis, &answers, true).unwrap();
     let (bytes, _) = specify_pmi::writer::write_bytes(&loaded, &intent, Some(&answers)).unwrap();
     let written = part::load_bytes("resume.step", bytes).unwrap();

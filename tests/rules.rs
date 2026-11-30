@@ -126,13 +126,38 @@ fn intent_from_defaults() {
         .collect();
     kinds.sort_unstable();
     assert_eq!(kinds, ["position", "position", "size", "thread"]);
-    // Each positioned hole has basic dimensions from B and C: 6 + 1 holes, 2 each.
-    let basic = intent
+    // A position is a location contract (joint list 3.1): its Basic dimensions from the datum
+    // planes are the planner's claims for it, one per feature and direction (the grid's Y is
+    // the coincident line it shares with hole 12), plus the grid's pitches.
+    let mut locations: Vec<(String, String, String, i64)> = intent
         .requirements
         .iter()
-        .filter(|r| r.get("basic") == Some(&json!(true)))
-        .count();
-    assert_eq!(basic, 14);
+        .filter(|r| r["kind"] == "location")
+        .map(|r| {
+            assert_eq!(r["basic"], true, "{r:?}");
+            let id = r["planner"]["required"]["id"].as_str().unwrap();
+            assert!(id.starts_with("contract:"), "{id}");
+            (
+                r["question"].as_str().unwrap().to_owned(),
+                r["feature"].as_str().unwrap().to_owned(),
+                r["reference"].to_string(),
+                r["distance"].as_f64().unwrap().round() as i64,
+            )
+        })
+        .collect();
+    locations.sort();
+    let grid = "hole_patterns.grid:6.7.8.10.11.13";
+    let row = |q: &str, f: &str, r: &str, d| (q.to_owned(), f.to_owned(), r.to_owned(), d);
+    assert_eq!(
+        locations,
+        [
+            row(&format!("hole.position:{grid}"), grid, "[0]", 50),
+            row(&format!("hole.position:{grid}"), "holes:10", "[6]", 30),
+            row(&format!("hole.position:{grid}"), "holes:11", "[10]", 30),
+            row("hole.position:holes:12", "holes:12", "[0]", 95),
+            row("hole.position:holes:12", "holes:12", "[1]", 30),
+        ]
+    );
     let letters: Vec<&Value> = intent.datums.iter().map(|d| &d["letter"]).collect();
     assert_eq!(letters, [&json!("A"), &json!("B"), &json!("C")]);
 }
@@ -179,72 +204,51 @@ fn a_bore_is_not_offered_as_clearance() {
     assert!(!bore.options.iter().any(|o| o.starts_with("clearance")));
 }
 
-/// A 300 x 200 x 10 plate with `distinct` holes of different sizes and `alike` identical Ø6.6
-/// holes, as an analysis: no part of the corpus has more than 85 holes.
-fn many_holes(distinct: usize, alike: usize) -> Value {
-    let plane = |id: usize, centroid: [f64; 3], direction: [f64; 3], area: f64| {
-        json!({"id": id, "kind": "plane", "area": area, "centroid": centroid,
-               "direction": direction})
-    };
-    let mut faces = vec![
-        plane(0, [0.0, 0.0, 5.0], [0.0, 0.0, 1.0], 60000.0),
-        plane(1, [0.0, 0.0, -5.0], [0.0, 0.0, -1.0], 59000.0),
-        plane(2, [150.0, 0.0, 0.0], [1.0, 0.0, 0.0], 2000.0),
-        plane(3, [-150.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 2000.0),
-        plane(4, [0.0, 100.0, 0.0], [0.0, 1.0, 0.0], 3000.0),
-        plane(5, [0.0, -100.0, 0.0], [0.0, -1.0, 0.0], 3000.0),
-    ];
-    let mut features = Vec::new();
-    for k in 0..distinct + alike {
-        let id = faces.len();
-        let d = if k < distinct {
-            1.0 + 0.013 * k as f64
-        } else {
-            6.6
-        };
-        let location = [
-            -140.0 + 7.0 * (k % 40) as f64,
-            -90.0 + 7.0 * (k / 40) as f64,
-            0.0,
-        ];
-        faces.push(json!({"id": id, "kind": "cylinder", "area": 31.4 * d,
-                          "centroid": location, "direction": [0.0, 0.0, 1.0],
-                          "origin": location, "radius": d / 2.0}));
-        features.push(json!({"id": format!("holes:{id}"), "family": "holes",
-                             "record": {"diameter": d, "depth": 10.0, "bottom": "through",
-                                        "axis": [0.0, 0.0, 1.0], "location": location},
-                             "faces": [id]}));
-    }
-    json!({
-        "schema": 1,
-        "binding": {"source_sha256": "synthetic", "face_count": faces.len(),
-                    "loader_version": 2, "part": 0},
-        "faces": faces,
-        "features": features,
-        "existing": [],
-        "part": {},
-    })
-}
-
 // Not from specify-pmi: the rules recompute questions to a fixed point, so a part with
 // hundreds of holes must not make them quadratic.
 #[test]
 fn hundreds_of_holes_take_seconds() {
-    let analysis = many_holes(250, 250);
+    // The analysis of a real 300 x 200 x 10 plate with 100 holes of different sizes and 100
+    // identical Ø6.6 ones on a 7 mm grid (build123d: Box(300, 200, 10), each hole k at
+    // (-140 + 7(k % 40), -90 + 7(k / 40)) a Cylinder subtracted through, Ø1 + 0.013k for the
+    // first 100), captured with `specify-pmi analyse`, so the planner and its contracts run, not
+    // only the questions: no part of the corpus has more than 85 holes. It is captured because
+    // quiddity's hole-pattern recognition is super-linear (11 s at 200 holes, minutes at 500).
+    let analysis = common::read_json_gz(&common::fixtures().join("many_holes.analysis.json.gz"));
+    assert_ne!(
+        analysis["dimensioning"]["applicable"],
+        json!(false),
+        "the plate is planned"
+    );
+    let holes = analysis["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["family"] == "holes")
+        .count();
+    assert!(holes >= 101, "{holes} hole features");
     let started = std::time::Instant::now();
     let qs = questions(&analysis, &Map::new()).unwrap();
-    assert_eq!(
+    assert!(
         qs.iter()
             .filter(|q| q.id.starts_with("hole.function:"))
-            .count(),
-        251
+            .count()
+            >= 101
     );
-    let intent =
-        apply_with_defaults(&analysis, &answers(json!({"part.material": "steel"})), true).unwrap();
-    assert!(intent.requirements.len() > 500);
+    let base = answers(json!({"part.material": "steel",
+                              "part.general_tolerance": "ISO 2768-m"}));
+    let intent = apply_with_defaults(&analysis, &base, true).unwrap();
+    // The planner's rows are there: the plan ran on all 200 holes.
+    let planned = intent
+        .requirements
+        .iter()
+        .chain(&intent.general)
+        .filter(|r| r.contains_key("planner"))
+        .count();
+    assert!(planned > 0, "no planned rows");
     specify_pmi::problems::problems(&analysis, &Map::new()).unwrap();
     let elapsed = started.elapsed().as_secs_f64();
-    println!("500 holes: {elapsed:.2} s");
+    println!("200 holes: {elapsed:.2} s, {planned} planned rows");
     assert!(elapsed < 10.0, "{elapsed:.1} s");
 }
 

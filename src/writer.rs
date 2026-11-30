@@ -765,19 +765,19 @@ fn unwritten_approvals(
         return BTreeSet::new();
     }
     // What the file states and what the plan made, as the feature table reads PMI.
-    let mut stated: Vec<Json> = crate::existing::read(loaded)
+    let recognition = loaded.recognition();
+    let (mut stated, mut located) = crate::existing::read(loaded)
         .ok()
-        .and_then(|reading| reading.existing_all(loaded).ok())
-        .and_then(|items| serde_json::to_value(items).ok())
-        .and_then(|v| v.as_array().cloned())
+        .and_then(|reading| reading.existing_located(loaded, recognition).ok())
         .unwrap_or_default();
-    stated.extend(crate::existing::items_of(planned));
-    let geometry: Vec<Json> = crate::features::describe_faces(loaded)
-        .ok()
-        .and_then(|faces| serde_json::to_value(faces).ok())
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
+    let (items, facts) = crate::existing::items_of(planned, loaded, recognition);
+    stated.extend(items);
+    located.extend(facts);
     let features = crate::features::recognise(loaded).unwrap_or_default();
+    let described: Vec<Json> = serde_json::to_value(&features)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     candidates
         .into_iter()
         .filter(|id| {
@@ -788,7 +788,9 @@ fn unwritten_approvals(
                     .iter()
                     .find(|r| r.get("question").and_then(Json::as_str) == Some(id.as_str()))
                     .is_some_and(|row| {
-                        !crate::feature_table::requirement_stated(row, &stated, &geometry)
+                        !crate::feature_table::requirement_stated(
+                            row, &stated, &located, &described,
+                        )
                     });
             }
             let (_, feature) = crate::feature_table::kind_and_feature(id);
@@ -798,7 +800,7 @@ fn unwritten_approvals(
             let mut req = Map::new();
             req.insert("question".into(), Json::from(id.as_str()));
             req.insert("faces".into(), Json::from(f.faces.clone()));
-            !crate::feature_table::requirement_stated(&req, &stated, &geometry)
+            !crate::feature_table::requirement_stated(&req, &stated, &located, &described)
         })
         .cloned()
         .collect()
@@ -834,17 +836,26 @@ fn part_pmi_added(
             .map(|((collection, i), key)| ((collection.to_string(), i), key))
             .collect();
     // The feature table's matching of each requirement to the file's PMI.
-    let existing: Vec<Json> = crate::existing::read(loaded)
+    let (existing, located): (Vec<Json>, Vec<Json>) = crate::existing::read(loaded)
         .ok()
-        .and_then(|reading| reading.existing_all(loaded).ok())
-        .and_then(|items| serde_json::to_value(items).ok())
+        .and_then(|reading| reading.existing_located(loaded, loaded.recognition()).ok())
+        .unwrap_or_default();
+    let features: Vec<Json> = crate::features::recognise(loaded)
+        .ok()
+        .and_then(|features| serde_json::to_value(features).ok())
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
-    let geometry: Vec<Json> = crate::features::describe_faces(loaded)
-        .ok()
-        .and_then(|faces| serde_json::to_value(faces).ok())
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
+    // The direction each planned location measures along, from its semantic geometry.
+    let directions: std::collections::BTreeMap<usize, [f64; 3]> =
+        quiddity::dimensioning::located(&loaded.part, loaded.recognition(), &planned)
+            .into_iter()
+            .flat_map(|fact| {
+                fact.by.into_iter().filter_map(move |by| match by {
+                    quiddity::dimensioning::LocatedBy::Dimension(i) => Some((i, fact.direction?)),
+                    _ => None,
+                })
+            })
+            .collect();
     for (at, req) in &sources {
         // A location the planner shares across several features (one dimension from face 9
         // to holes 37, 51, 53, 54 and 56) is stated only when the file already locates every
@@ -860,12 +871,17 @@ fn part_pmi_added(
                 };
                 whole.insert("faces".into(), faces(to));
                 whole.insert("reference".into(), faces(from));
+                if let Some(direction) = directions.get(&at.1) {
+                    whole.insert("direction".into(), Json::from(direction.to_vec()));
+                }
                 shared = whole;
                 &shared
             }
             _ => req,
         };
-        if at.0 != "datums" && crate::feature_table::requirement_stated(req, &existing, &geometry) {
+        if at.0 != "datums"
+            && crate::feature_table::requirement_stated(req, &existing, &located, &features)
+        {
             restated
                 .entry(at.clone())
                 .or_insert_with(|| format!("{} {}", at.0, at.1));
@@ -2465,47 +2481,38 @@ fn faceless(kind: &str, req: &Map<String, Json>) -> Option<String> {
 }
 
 const NEAR: f64 = crate::dimensioning::DEPTH_NEAR;
-const PARALLEL: f64 = 0.999999;
-
+/// A legacy General plane span's end, or a written depth's end: coplanar planar faces of one
+/// body, compared by haecceity's exact plane (`measure::plane`, `measure::coplanar`).
 #[derive(Clone)]
 struct DepthPlane {
-    at: [f64; 3],
-    normal: [f64; 3],
+    plane: haecceity::measure::Plane,
     body: Option<usize>,
     faces: Vec<usize>,
 }
 
 impl DepthPlane {
     fn of(part: &haecceity::Part, faces: &[usize]) -> Option<Self> {
-        use haecceity::geom::{Surface, dot, sub};
-        let first = part.faces.get(*faces.first()?)?;
-        let Surface::Plane { frame } = &first.surface else {
-            return None;
-        };
-        let plane = Self {
-            at: frame.origin,
-            normal: frame.z,
-            body: first.solid,
+        use haecceity::measure::{coplanar, plane};
+        let first = *faces.first()?;
+        let depth = Self {
+            plane: plane(part, first)?,
+            body: part.faces.get(first)?.solid,
             faces: faces.to_vec(),
         };
         faces
             .iter()
             .all(|&i| {
-                part.faces.get(i).is_some_and(|face| {
-                    matches!(&face.surface, Surface::Plane { frame } if face.solid == plane.body
-                && dot(frame.z, plane.normal).abs() > PARALLEL
-                && dot(sub(frame.origin, plane.at), plane.normal).abs() < 1e-4)
-                })
+                part.faces.get(i).is_some_and(|f| f.solid == depth.body)
+                    && plane(part, i).is_some_and(|p| coplanar(&depth.plane, &p))
             })
-            .then_some(plane)
+            .then_some(depth)
     }
 
+    /// The same physical carrier: one body, a face in common, one plane.
     fn same(&self, other: &Self) -> bool {
-        use haecceity::geom::{dot, sub};
         self.body == other.body
             && self.faces.iter().any(|f| other.faces.contains(f))
-            && dot(self.normal, other.normal).abs() > PARALLEL
-            && dot(sub(self.at, other.at), self.normal).abs() < 1e-4
+            && haecceity::measure::coplanar(&self.plane, &other.plane)
     }
 
     fn feature(part: &haecceity::Part, features: &[Feature], id: FeatureId) -> Option<Self> {
@@ -2557,195 +2564,6 @@ fn legacy_depth_span(
     ))
 }
 
-/// A depth is the straight separation of two stations, not a length along a curve
-/// (CAx-IF PMI RP 4.1 §§5.1.1, 5.1.5, 5.1.9). Prefer the actual adjacent planes;
-/// a drill-point shoulder has no plane, so use its circular rim's centre instead.
-fn depth_edges(part: &haecceity::Part, faces: &[usize]) -> BTreeSet<usize> {
-    faces
-        .iter()
-        .flat_map(|&f| part.faces[f].loops.iter())
-        .flat_map(|l| l.edges.iter().map(|&(e, _)| e))
-        .collect()
-}
-
-fn depth_cylinders(
-    part: &haecceity::Part,
-    hole: &quiddity::dimensioning::Hole,
-    role: &str,
-    diameter: f64,
-    nominal: f64,
-    direction: [f64; 3],
-) -> Result<(Vec<usize>, f64), WriteError> {
-    use haecceity::geom::{Curve, Surface, dot};
-    let cylinders: Vec<_> = hole
-        .support
-        .faces
-        .iter()
-        .copied()
-        .filter(|&i| {
-            matches!(&part.faces[i].surface, Surface::Cylinder{frame,radius}
-            if dot(frame.z,direction).abs() > PARALLEL && (2.*radius-diameter).abs()<NEAR)
-        })
-        .collect();
-    if role == "bore.depth" {
-        return Ok((cylinders, 1.));
-    }
-    // Equal diameters can occur at opposite mouths. Split actual connected
-    // stages before assigning quantities, rather than searching all their rims.
-    let mut remaining = cylinders;
-    let mut stages = Vec::new();
-    while let Some(seed) = remaining.pop() {
-        let mut group = vec![seed];
-        let mut edges = depth_edges(part, &group);
-        loop {
-            let n = group.len();
-            remaining.retain(|&f| {
-                if depth_edges(part, &[f]).iter().any(|e| edges.contains(e)) {
-                    group.push(f);
-                    edges.extend(depth_edges(part, &[f]));
-                    false
-                } else {
-                    true
-                }
-            });
-            if n == group.len() {
-                break;
-            }
-        }
-        let bounds: Vec<_> = group
-            .iter()
-            .filter_map(|&f| part.face_projection_bounds(f, direction))
-            .collect();
-        let mut lo = bounds
-            .iter()
-            .map(|b| b.0)
-            .min_by(f64::total_cmp)
-            .unwrap_or(f64::INFINITY);
-        let mut hi = bounds
-            .iter()
-            .map(|b| b.1)
-            .max_by(f64::total_cmp)
-            .unwrap_or(f64::NEG_INFINITY);
-        let rim_stations: Vec<_> = edges
-            .iter()
-            .filter_map(|&e| match &part.edges[e].curve {
-                Curve::Circle { frame, radius }
-                    if dot(frame.z, direction).abs() > PARALLEL
-                        && (2. * radius - diameter).abs() < NEAR =>
-                {
-                    Some(dot(frame.origin, direction))
-                }
-                _ => None,
-            })
-            .collect();
-        if let (Some(&a), Some(&b)) = (
-            rim_stations.iter().min_by(|a, b| a.total_cmp(b)),
-            rim_stations.iter().max_by(|a, b| a.total_cmp(b)),
-        ) && (b - a - nominal).abs() < NEAR
-        {
-            lo = a;
-            hi = b;
-        }
-        let Surface::Cylinder { frame, radius } = &part.faces[seed].surface else {
-            unreachable!()
-        };
-        let axis_lo =
-            planar_depth_entry(part, &edges, frame.origin, *radius, [0.; 3], direction, lo)
-                .map_or(lo, |(_, s)| s);
-        let axis_hi =
-            planar_depth_entry(part, &edges, frame.origin, *radius, [0.; 3], direction, hi)
-                .map_or(hi, |(_, s)| s);
-        if (hi - lo - nominal).abs() < NEAR || ((axis_hi - axis_lo).abs() - nominal).abs() < NEAR {
-            stages.push((lo, hi, group));
-        }
-    }
-    stages.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let role_nominal = hole
-        .details
-        .iter()
-        .find(|s| s.role == role)
-        .map_or(nominal, |s| s.nominal);
-    let mut roles: Vec<_> = hole
-        .details
-        .iter()
-        .filter_map(|s| {
-            if !crate::dimensioning::is_straight_depth(&quiddity::dimensioning::Kind::Size {
-                feature: hole.support.feature.clone(),
-                role: s.role.clone(),
-                kind: s.kind,
-            }) || (s.nominal - role_nominal).abs() >= NEAR
-            {
-                return None;
-            }
-            let diameter_role = s.role.replace(".depth", ".diameter");
-            hole.details
-                .iter()
-                .any(|d| d.role == diameter_role && (d.nominal - diameter).abs() < NEAR)
-                .then_some(s.role.as_str())
-        })
-        .collect();
-    roles.sort_by_key(|r| match *r {
-        "counterbore.depth" => (0, 0),
-        "spotface.depth" => (1, 0),
-        _ => (
-            2,
-            r.strip_prefix("outer_steps.")
-                .and_then(|r| r.strip_suffix(".depth"))
-                .and_then(|r| r.parse::<usize>().ok())
-                .unwrap_or(usize::MAX),
-        ),
-    });
-    let ordinal = roles.iter().position(|r| *r == role).unwrap_or(0);
-    let (lo, _, faces) = stages.into_iter().nth(ordinal).ok_or_else(|| {
-        WriteError::Invalid(format!("depth {role} has no distinct cylindrical stage"))
-    })?;
-    let bore_end = hole.support.faces.iter().copied().filter(|&f|
-        matches!(&part.faces[f].surface,Surface::Cylinder{radius,..} if (2.*radius-hole.diameter).abs()<NEAR))
-        .filter_map(|f|part.face_projection_bounds(f,direction)).map(|b|b.1).max_by(f64::total_cmp);
-    let inward = if bore_end.is_some_and(|end| lo >= end - NEAR) {
-        -1.
-    } else {
-        1.
-    };
-    Ok((faces, inward))
-}
-
-fn planar_depth_entry(
-    part: &haecceity::Part,
-    edges: &BTreeSet<usize>,
-    axis: [f64; 3],
-    radius: f64,
-    origin: [f64; 3],
-    direction: [f64; 3],
-    extreme: f64,
-) -> Option<([f64; 3], f64)> {
-    use haecceity::geom::{Surface, dot, sub};
-    part.faces
-        .iter()
-        .filter_map(|face| {
-            let Surface::Plane { frame } = &face.surface else {
-                return None;
-            };
-            let cos = dot(frame.z, direction);
-            if cos.abs() < 1e-9
-                || cos.abs() > PARALLEL
-                || !face
-                    .loops
-                    .iter()
-                    .flat_map(|l| &l.edges)
-                    .any(|(e, _)| edges.contains(e))
-            {
-                return None;
-            }
-            let travel = dot(sub(frame.origin, axis), frame.z) / cos;
-            let point = std::array::from_fn(|k| axis[k] + travel * direction[k]);
-            let station = dot(sub(point, origin), direction);
-            let swing = radius * (1. - cos * cos).max(0.).sqrt() / cos.abs();
-            ((station - extreme).abs() <= swing + NEAR).then_some((point, station))
-        })
-        .min_by(|a, b| (a.1 - extreme).abs().total_cmp(&(b.1 - extreme).abs()))
-}
-
 fn planned_depth_kind(
     planned: &crate::dimensioning::Planned,
     input: &quiddity::dimensioning::Input,
@@ -2768,6 +2586,11 @@ fn planned_depth_kind(
     result
 }
 
+/// A depth is the straight separation of two stations, not a length along a curve
+/// (CAx-IF PMI RP 4.1 §§5.1.1, 5.1.5, 5.1.9). quiddity publishes each depth's two ends and what
+/// lies there (`DepthEnd`): the planes bounding the stage, else its circular rims (a drill-point
+/// shoulder), else a point on the axis. The writer lowers each end to a shape aspect, or a point
+/// on the axis to a derived shape aspect with explicit supplemental geometry (RP §5.1.4).
 fn resolve_depth_kind(
     planned: &crate::dimensioning::Planned,
     input: &quiddity::dimensioning::Input,
@@ -2776,9 +2599,8 @@ fn resolve_depth_kind(
     pmi: &mut PartPmi,
     unit: &LengthUnit,
 ) -> Result<DimensionKind, WriteError> {
-    use haecceity::geom::{Curve, Surface, dot, sub};
-    // Recognition publishes these nominal lengths to 0.01 mm. Resolve to the
-    // nearest real rim within that quantisation, never an invented endpoint.
+    use haecceity::geom::Surface;
+    use quiddity::dimensioning::Anchor as End;
     let quiddity::dimensioning::Kind::Size { role, .. } = &planned.required.kind else {
         unreachable!("depth is a planner size");
     };
@@ -2789,8 +2611,6 @@ fn resolve_depth_kind(
         ));
     }
     let mut ends = [Vec::new(), Vec::new()];
-    let mut corrected = false;
-    let mut measured = Vec::new();
     for id in &planned.required.covers {
         let hole = input
             .holes
@@ -2807,318 +2627,111 @@ fn resolve_depth_kind(
                     .find(|h| support.faces.iter().any(|f| h.support.faces.contains(f)))
             })
             .ok_or_else(|| WriteError::Invalid(format!("depth hole {id} is absent")))?;
-        let origin = input.frame.to_world(hole.support.at);
-        let direction = sub(
-            input.frame.to_world(std::array::from_fn(|k| {
-                hole.support.at[k] + hole.direction[k]
-            })),
-            origin,
-        );
-        let diameter = if role == "bore.depth" {
-            hole.diameter
+        let published = if role == "bore.depth" {
+            // A threaded hole's bore depth is its drilling depth (quiddity's `Hole::drill`).
+            input.bore_depth(hole).map_or(&hole.ends[..], |d| d.2)
         } else {
-            let diameter_role = role.replace(".depth", ".diameter");
-            hole.details
+            &hole
+                .details
                 .iter()
-                .find(|s| s.role == diameter_role)
-                .ok_or_else(|| WriteError::Invalid(format!("depth diameter {role} is absent")))?
-                .nominal
+                .find(|s| &s.role == role)
+                .ok_or_else(|| WriteError::Invalid(format!("depth {id}/{role} is absent")))?
+                .ends[..]
         };
-        let (cylinders, inward) = depth_cylinders(
-            part,
-            hole,
-            role,
-            diameter,
-            planned.required.nominal,
-            direction,
-        )?;
-        let edges = depth_edges(
-            part,
-            if role == "bore.depth" {
-                &hole.support.faces
-            } else {
-                &cylinders
-            },
-        );
-        let rings: Vec<_> = edges
-            .iter()
-            .filter_map(|&e| {
-                let Curve::Circle { frame, radius } = &part.edges[e].curve else {
-                    return None;
-                };
-                (dot(frame.z, direction).abs() > PARALLEL).then_some((
-                    e,
-                    dot(sub(frame.origin, origin), direction),
-                    *radius,
-                ))
-            })
-            .collect();
-        let bound_start = cylinders
-            .iter()
-            .filter_map(|&i| part.face_projection_bounds(i, direction))
-            .map(|(lo, hi)| if inward > 0. { lo } else { hi })
-            .min_by(|a, b| (a * inward).total_cmp(&(b * inward)))
-            .map(|s| s - dot(origin, direction))
-            .ok_or_else(|| {
-                WriteError::Invalid(format!("depth {id}/{role} has no entry station"))
-            })?;
-        let mut stations: Vec<_> = hole
-            .support
-            .faces
-            .iter()
-            .copied()
-            .filter(|&i| matches!(&part.faces[i].surface, Surface::Cylinder { .. }))
-            .filter_map(|i| part.face_projection_bounds(i, direction))
-            .flat_map(|(lo, hi)| [lo - dot(origin, direction), hi - dot(origin, direction)])
-            .chain(rings.iter().map(|(_, station, _)| *station))
-            .collect();
-        // Prefer a real circular entry when it and the established end span the
-        // published depth. Conservative trim bounds can extend slightly beyond
-        // that rim (legacy cgb217); sloping mouths instead need their extent.
-        let start = rings
-            .iter()
-            .filter(|(_, _, radius)| (2. * radius - diameter).abs() < NEAR)
-            .map(|(_, station, _)| *station)
-            .min_by(|a, b| (a * inward).total_cmp(&(b * inward)))
-            .filter(|s| {
-                stations
-                    .iter()
-                    .any(|end| (end - s - inward * planned.required.nominal).abs() < NEAR)
-            })
-            .unwrap_or(bound_start);
-        let Surface::Cylinder { frame, radius } = &part.faces[cylinders[0]].surface else {
-            unreachable!()
+        let [from, to] = published else {
+            return invalid(format!("depth {id}/{role} has no published ends"));
         };
-        // quiddity names the faces a depth is measured from: the planar surface the hole
-        // opens on (with its coplanar faces). The depth starts where the hole's axis meets
-        // that plane: on the face itself when square to the axis, else a derived axis point.
-        let given = &planned.required.start;
-        let planar_start = if given.is_empty() {
-            None
-        } else {
-            let mut found: Option<([f64; 3], f64, bool)> = None;
-            for &f in given {
-                let Some(Surface::Plane { frame: plane }) = part.faces.get(f).map(|f| &f.surface)
-                else {
-                    return invalid(format!(
-                        "depth {id}/{role} starts on face {f}, which is not a plane"
-                    ));
-                };
-                let cos = dot(plane.z, direction);
-                if cos.abs() < 1e-9 {
-                    return invalid(format!(
-                        "depth {id}/{role} starts on face {f}, parallel to the hole's axis"
-                    ));
-                }
-                let travel = dot(sub(plane.origin, frame.origin), plane.z) / cos;
-                let point = std::array::from_fn(|k| frame.origin[k] + travel * direction[k]);
-                let station = dot(sub(point, origin), direction);
-                match found {
-                    Some((_, s, _)) if (s - station).abs() >= NEAR => {
-                        return invalid(format!(
-                            "depth {id}/{role} start faces {given:?} are not at one station"
-                        ));
-                    }
-                    Some(_) => {}
-                    None => found = Some((point, station, cos.abs() > PARALLEL)),
-                }
-            }
-            found
-        };
-        let start = planar_start.map_or(start, |(_, s, _)| s);
-        if let Some((_, s, _)) = planar_start {
-            stations.push(s);
+        // A plan that disagrees with the geometry (an older plan's figure) is not written
+        // rather than corrected.
+        let span = (to.station - from.station).abs();
+        if (span - planned.required.nominal).abs() > NEAR {
+            return invalid(format!(
+                "planned depth {} differs from the axis/entry depth {span}",
+                planned.required.nominal
+            ));
         }
-        let axis_start = planar_depth_entry(
-            part,
-            &edges,
-            frame.origin,
-            *radius,
-            origin,
-            direction,
-            start,
-        )
-        .map(|(_, s)| s);
-        for &f in &cylinders {
-            if let Some((lo, hi)) = part.face_projection_bounds(f, direction) {
-                for s in [lo - dot(origin, direction), hi - dot(origin, direction)] {
-                    if let Some((_, s)) = planar_depth_entry(
-                        part,
-                        &edges,
-                        frame.origin,
-                        *radius,
-                        origin,
-                        direction,
-                        s,
-                    ) {
-                        stations.push(s);
-                    }
+        for (end, at) in [from, to].into_iter().enumerate() {
+            let feature = match &at.anchor {
+                End::Faces(faces) => {
+                    Feature::Items(faces.iter().map(|&f| Anchor::Face(FaceIndex(f))).collect())
                 }
-            }
-        }
-        let raw_end = start + inward * planned.required.nominal;
-        let end = if stations.iter().any(|s| (s - raw_end).abs() < NEAR) {
-            raw_end
-        } else {
-            axis_start.map_or(raw_end, |s| s + inward * planned.required.nominal)
-        };
-        let mut resolved = [start, end];
-        for (end, station) in resolved.into_iter().enumerate() {
-            let actual = stations
-                .iter()
-                .copied()
-                .min_by(|a, b| (a - station).abs().total_cmp(&(b - station).abs()))
-                .filter(|s| (s - station).abs() < NEAR)
-                .ok_or_else(|| {
-                    WriteError::Invalid(format!("depth {id}/{role} has no endpoint station (start {start}, nominal {}, stations {stations:?})", planned.required.nominal))
-                })?;
-            resolved[end] = actual;
-            let rims: BTreeSet<_> = rings
-                .iter()
-                .filter(|(_, s, _)| (s - actual).abs() < 1e-7)
-                .map(|(e, _, _)| *e)
-                .collect();
-            let start_end = end == 0 && planar_start.is_some();
-            let planes: Vec<_> = if start_end {
-                match planar_start {
-                    Some((_, _, true)) => {
-                        given.iter().map(|&f| Anchor::Face(FaceIndex(f))).collect()
-                    }
-                    _ => Vec::new(),
-                }
-            } else {
-                part.faces
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, face)| {
-                        let Surface::Plane { frame } = &face.surface else {
-                            return None;
-                        };
-                        (dot(frame.z, direction).abs() > PARALLEL
-                            && (dot(sub(frame.origin, origin), direction) - actual).abs() < 1e-7
-                            && face
-                                .loops
-                                .iter()
-                                .flat_map(|l| &l.edges)
-                                .any(|(e, _)| edges.contains(e)))
-                        .then_some(Anchor::Face(FaceIndex(i)))
-                    })
-                    .collect()
-            };
-            let rims = if start_end { BTreeSet::new() } else { rims };
-            if end == 0 && given.is_empty() && !planes.is_empty() {
-                return invalid(format!(
-                    "depth {id}/{role} would start on a plane, but the plan names no start face"
-                ));
-            }
-            if planes.is_empty() && rims.is_empty() {
-                // RP §5.1.4: a point on the hole axis is a derived shape aspect
-                // with explicit supplemental geometry. Its station comes from
-                // the trimmed cylinder, never from the rounded nominal alone.
-                let mut deriving = cylinders.clone();
-                deriving.sort_unstable();
-                let Surface::Cylinder { frame, radius } = &part.faces[deriving[0]].surface else {
-                    unreachable!()
-                };
-                let at = match planar_start {
-                    Some((point, station, false)) if start_end => Some((point, station)),
-                    _ => planar_depth_entry(
-                        part,
-                        &edges,
-                        frame.origin,
-                        *radius,
-                        origin,
-                        direction,
-                        actual,
-                    ),
-                };
-                let point: [f64; 3] = if let Some((point, station)) = at {
-                    corrected = true;
-                    resolved[end] = station;
-                    point
-                } else {
-                    // A nonplanar entry has no supporting plane whose axis
-                    // intersection establishes one point. Retain the measured
-                    // trim extreme; never invent a nonplanar intersection.
-                    std::array::from_fn(|k| {
-                        frame.origin[k]
-                            + direction[k]
-                                * (dot(origin, direction) + actual - dot(frame.origin, direction))
-                    })
-                };
-                let coords = point
-                    .into_iter()
-                    .map(|v| decimal(crate::rules::round(v, 9) / unit.millimetres() + 0.0))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let g = pmi::GeometryId(pmi.geometry.len());
-                let mut item = pmi::GeometryItem::default();
-                item.leaves = vec![(
-                    "CARTESIAN_POINT".into(),
-                    vec![
-                        pmi::GeometryValue::Text(String::new()),
-                        pmi::GeometryValue::List(
-                            coords.into_iter().map(pmi::GeometryValue::Real).collect(),
-                        ),
-                    ],
-                )];
-                let mut geometry = pmi::Geometry::new(item);
-                geometry.length_unit = Some(unit.clone());
-                pmi.geometry.push(geometry);
-                let base = features.intern(Feature::Items(
-                    deriving
+                End::Edges(edges) => Feature::Items(
+                    edges
                         .iter()
-                        .map(|&i| Anchor::Face(FaceIndex(i)))
+                        .map(|&e| Anchor::Edge(pmi::EdgeIndex(e)))
                         .collect(),
-                ));
-                let dg = pmi::DerivedGeometryId(pmi.derived_geometry.len());
-                let axis = haecceity::geom::unit(frame.z).expect("cylinder axis is nonzero");
-                // This descriptor validates the deriving cylinder axis. The
-                // supplemental CARTESIAN_POINT alone is emitted, not an axis;
-                // the pinned API has no point descriptor variant.
-                let mut deriving_axis = pmi::DerivedGeometry::new(
-                    pmi::DerivedGeometryKind::Axis,
-                    [
-                        read_back_length(frame.origin[0])?,
-                        read_back_length(frame.origin[1])?,
-                        read_back_length(frame.origin[2])?,
-                    ],
-                    pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
-                );
-                deriving_axis.deriving_faces = deriving.iter().copied().map(FaceIndex).collect();
-                deriving_axis.radius = deriving.iter().all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
-                    .then(|| length(*radius)).transpose()?;
-                deriving_axis.supplemental = vec![g];
-                pmi.derived_geometry.push(deriving_axis);
-                ends[end].push(features.intern(Feature::Derived {
-                    kind: pmi::DerivedKind::Derived,
-                    from: vec![base],
-                    geometry: Some(dg),
-                }));
-                continue;
-            }
-            let anchors = if planes.is_empty() {
-                rims.into_iter()
-                    .map(|e| Anchor::Edge(pmi::EdgeIndex(e)))
-                    .collect()
-            } else {
-                planes
+                ),
+                End::AxisPoint { point, faces } => {
+                    // RP §5.1.4: a point on the hole axis is a derived shape aspect
+                    // with explicit supplemental geometry, derived from the stage's cylinders.
+                    let mut deriving = faces.clone();
+                    deriving.sort_unstable();
+                    let Some(Surface::Cylinder { frame, radius }) =
+                        deriving.first().map(|&f| &part.faces[f].surface)
+                    else {
+                        return invalid(format!(
+                            "depth {id}/{role} has an axis point on no cylinder"
+                        ));
+                    };
+                    let coords = input
+                        .frame
+                        .to_world(*point)
+                        .into_iter()
+                        .map(|v| decimal(crate::rules::round(v, 9) / unit.millimetres() + 0.0))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut item = pmi::GeometryItem::default();
+                    item.leaves = vec![(
+                        "CARTESIAN_POINT".into(),
+                        vec![
+                            pmi::GeometryValue::Text(String::new()),
+                            pmi::GeometryValue::List(
+                                coords.into_iter().map(pmi::GeometryValue::Real).collect(),
+                            ),
+                        ],
+                    )];
+                    let mut geometry = pmi::Geometry::new(item);
+                    geometry.length_unit = Some(unit.clone());
+                    let base = features.intern(Feature::Items(
+                        deriving
+                            .iter()
+                            .map(|&i| Anchor::Face(FaceIndex(i)))
+                            .collect(),
+                    ));
+                    let g = pmi::GeometryId(pmi.geometry.len());
+                    pmi.geometry.push(geometry);
+                    let dg = pmi::DerivedGeometryId(pmi.derived_geometry.len());
+                    let axis = haecceity::geom::unit(frame.z).expect("cylinder axis is nonzero");
+                    // This descriptor validates the deriving cylinder axis. The
+                    // supplemental CARTESIAN_POINT alone is emitted, not an axis;
+                    // the pinned API has no point descriptor variant.
+                    let mut deriving_axis = pmi::DerivedGeometry::new(
+                        pmi::DerivedGeometryKind::Axis,
+                        [
+                            read_back_length(frame.origin[0])?,
+                            read_back_length(frame.origin[1])?,
+                            read_back_length(frame.origin[2])?,
+                        ],
+                        pmi::Direction([decimal(axis[0])?, decimal(axis[1])?, decimal(axis[2])?]),
+                    );
+                    deriving_axis.deriving_faces =
+                        deriving.iter().copied().map(FaceIndex).collect();
+                    deriving_axis.radius = deriving
+                        .iter()
+                        .all(|&i| matches!(&part.faces[i].surface, Surface::Cylinder {radius: r,..} if (r-radius).abs() <= 1e-7))
+                        .then(|| length(*radius))
+                        .transpose()?;
+                    deriving_axis.supplemental = vec![g];
+                    pmi.derived_geometry.push(deriving_axis);
+                    Feature::Derived {
+                        kind: pmi::DerivedKind::Derived,
+                        from: vec![base],
+                        geometry: Some(dg),
+                    }
+                }
+                other => return invalid(format!("depth {id}/{role} end {other:?} is unknown")),
             };
-            ends[end].push(features.intern(Feature::Items(anchors)));
+            ends[end].push(features.intern(feature));
         }
-        measured.push((resolved[1] - resolved[0]).abs());
-    }
-    // quiddity 0.5.3 plans a sloping entry's depth from the same axis/entry-plane
-    // intersection (quiddity #284), so the planned nominal is written as is. A plan that
-    // disagrees with the geometry is not written rather than corrected.
-    if corrected
-        && let Some(m) = measured
-            .iter()
-            .find(|m| (*m - planned.required.nominal).abs() > NEAR)
-    {
-        return invalid(format!(
-            "planned depth {} differs from the axis/entry depth {m}",
-            planned.required.nominal
-        ));
     }
     let [from, to] = ends.map(|mut members| {
         members.sort();
@@ -3140,6 +2753,97 @@ fn resolve_depth_kind(
         directed: false,
         angle: None,
     })
+}
+
+/// A plan written before quiddity's `Hole::carriers` names a blind hole's planar floor among
+/// its support faces. Such a hole's sizes and locations are carried on quiddity's carriers for
+/// the same hole id (joint list 1.3); a current plan already names them, and needs no input.
+fn hole_carriers<'a>(
+    planned: &mut crate::dimensioning::Planned,
+    part: &haecceity::Part,
+    input: impl FnOnce() -> Result<&'a quiddity::dimensioning::Input, ()>,
+) {
+    use quiddity::dimensioning::Support;
+    let floored = |s: &Support| {
+        s.feature.starts_with("hole:")
+            && s.faces.iter().any(|&f| {
+                part.faces
+                    .get(f)
+                    .is_some_and(|f| matches!(f.surface, haecceity::geom::Surface::Plane { .. }))
+            })
+    };
+    let witnesses = planned.witnesses.iter().flatten();
+    let located = match &planned.required.kind {
+        quiddity::dimensioning::Kind::Location { from, to, .. } => vec![from, to],
+        _ => vec![],
+    };
+    if !planned
+        .supports
+        .iter()
+        .chain(located)
+        .chain(witnesses)
+        .any(floored)
+    {
+        return;
+    }
+    let Ok(input) = input() else {
+        return;
+    };
+    let carry = |s: &mut Support| {
+        if let Some(h) = input
+            .holes
+            .iter()
+            .find(|h| h.support.feature == s.feature && !h.carriers.is_empty())
+        {
+            s.faces = h.carriers.clone();
+        }
+    };
+    planned.supports.iter_mut().for_each(carry);
+    if let quiddity::dimensioning::Kind::Location { from, to, .. } = &mut planned.required.kind {
+        carry(from);
+        carry(to);
+    }
+    if let Some(pair) = &mut planned.witnesses {
+        pair.iter_mut().for_each(carry);
+    }
+}
+
+/// A step's diameter (a counterbore's, a spotface's, a far step's or a lip's) is carried on
+/// that step's own cylinder, which quiddity publishes as its size's `stage`, not on the whole
+/// hole. The bore's diameter stays on the hole's carriers.
+fn step_stages<'a>(
+    planned: &mut crate::dimensioning::Planned,
+    input: impl FnOnce() -> Option<&'a quiddity::dimensioning::Input>,
+) {
+    let quiddity::dimensioning::Kind::Size {
+        role,
+        kind: quiddity::dimensioning::SizeKind::Diameter,
+        ..
+    } = &planned.required.kind
+    else {
+        return;
+    };
+    if role == "bore.diameter" {
+        return;
+    }
+    let Some(input) = input() else {
+        return;
+    };
+    for s in &mut planned.supports {
+        if !planned.required.covers.contains(&s.feature) {
+            continue;
+        }
+        if let Some(stage) = input
+            .holes
+            .iter()
+            .find(|h| h.support.feature == s.feature)
+            .and_then(|h| h.details.iter().find(|d| &d.role == role))
+            .map(|d| &d.stage)
+            .filter(|stage| !stage.is_empty())
+        {
+            s.faces = stage.clone();
+        }
+    }
 }
 
 fn planned_kind(
@@ -3178,7 +2882,17 @@ fn planned_kind(
                 .iter()
                 .find(|s| s.feature == id)
                 .ok_or_else(|| WriteError::Invalid(format!("planner support {id} is absent")))?;
-            if !support.faces.is_empty() {
+            // A curved end (`end:`) is measured at the point where the part's bound touches
+            // its cylinder: a point-specific aspect, the end's faces with the tangent point on
+            // them. On the faces alone a reader would measure to the cylinder's axis (#314); the
+            // faces stay the support's, so a reopened file states the row it was written for.
+            let tangent = support.tangent.as_deref();
+            if support.feature.starts_with("end:") && tangent.is_none() {
+                return invalid(format!(
+                    "curved end {id} touches the part's bound on no cylinder"
+                ));
+            }
+            if !support.faces.is_empty() && tangent.is_none() {
                 Feature::Items(
                     support
                         .faces
@@ -3189,7 +2903,7 @@ fn planned_kind(
             } else {
                 let point = planned
                     .frame
-                    .to_world(support.at)
+                    .to_world(tangent.map_or(support.at, |t| t.point))
                     .map(|v| v / unit.millimetres());
                 let coords = point
                     .into_iter()
@@ -3205,11 +2919,26 @@ fn planned_kind(
                         ),
                     ],
                 )];
-                let i = geometry.len();
                 let mut item_geometry = pmi::Geometry::new(item);
                 item_geometry.length_unit = Some(unit.clone());
-                geometry.push(item_geometry);
-                Feature::Items(vec![Anchor::Geometry(pmi::GeometryId(i))])
+                // One point, one item: two dimensions from the same tangent share its aspect.
+                let i = geometry
+                    .iter()
+                    .position(|g| *g == item_geometry)
+                    .unwrap_or_else(|| {
+                        geometry.push(item_geometry);
+                        geometry.len() - 1
+                    });
+                let point = Anchor::Geometry(pmi::GeometryId(i));
+                Feature::Items(match tangent {
+                    Some(_) => support
+                        .faces
+                        .iter()
+                        .map(|&i| Anchor::Face(FaceIndex(i)))
+                        .chain([point])
+                        .collect(),
+                    None => vec![point],
+                })
             }
         };
         let at = f.0.iter().position(|x| *x == feature).unwrap_or_else(|| {
@@ -3476,6 +3205,16 @@ fn part_pmi_observed(
     // intent here; a caller's hand-authored dimensions remain authoritative as stated.
     // Rule-produced General rows always carry a feature key (empty for plane levels).
     let original_general = &intent.general;
+    // The process is the questions' own: the answer, else (where the file's PMI stays, in Add
+    // mode) the one the file states. The upgrade's draft limit and the finish follow it.
+    let stated_process = crate::process::read_pmi(before)
+        .filter(|f| f.source != "default" && mode == Mode::Add)
+        .and_then(|f| f.value.as_str().and_then(crate::process::normalised));
+    let current_process = intent
+        .part
+        .get(crate::process::INTENT_KEY)
+        .and_then(Json::as_str)
+        .or(stated_process);
     let mut upgraded;
     let mut lines = Lines::default();
     let intent = if !intent
@@ -3497,7 +3236,17 @@ fn part_pmi_observed(
                 .extend(crate::dimensioning::stated(before));
         }
         match crate::dimensioning::input(&loaded.part) {
-            Ok(input) => {
+            Ok(mut input) => {
+                // The holes the file's thread callouts own are threaded (`apply` marks the
+                // intent's own).
+                crate::dimensioning::mark_threaded(
+                    &mut input,
+                    crate::dimensioning::file_threads(before),
+                );
+                // Draft follows the process: the answer, else the file's, else machined.
+                input.policy.draft_angle_max_deg = crate::process::draft_angle_max_deg(
+                    current_process.unwrap_or(crate::process::MACHINED),
+                );
                 crate::dimensioning::upgrade(input, &mut upgraded, same_general_measurement)
                     .map_err(WriteError::Failed)?;
                 for row in &mut upgraded.general {
@@ -3552,16 +3301,6 @@ fn part_pmi_observed(
         intent
     };
     // A finish on a printed, moulded or cast part is as made: no material is removed for it.
-    // The process is the questions' own: the answer, else (where the file's PMI stays, in Add
-    // mode) the one the file states.
-    let stated_process = crate::process::read_pmi(before)
-        .filter(|f| f.source != "default" && mode == Mode::Add)
-        .and_then(|f| f.value.as_str().and_then(crate::process::normalised));
-    let current_process = intent
-        .part
-        .get(crate::process::INTENT_KEY)
-        .and_then(Json::as_str)
-        .or(stated_process);
     let removal = if current_process.is_some_and(crate::process::removes_no_material) {
         MaterialRemoval::NotAllowed
     } else {
@@ -3575,9 +3314,11 @@ fn part_pmi_observed(
         .filter_map(|p| p.get("supports").and_then(Json::as_array))
         .flatten()
         .any(|s| {
-            s.get("faces")
-                .and_then(Json::as_array)
-                .is_some_and(Vec::is_empty)
+            // A faceless support, or a curved end's tangent point (#314), is a written point.
+            s.get("tangent").is_some_and(|t| !t.is_null())
+                || s.get("faces")
+                    .and_then(Json::as_array)
+                    .is_some_and(Vec::is_empty)
         });
     let has_depths = intent
         .requirements
@@ -3612,6 +3353,18 @@ fn part_pmi_observed(
     let mut p = PartPmi::default();
     let origins = crate::pmi_origin::Planner::new(loaded).map_err(WriteError::Failed)?;
     let mut depth_input = None;
+    // The planner's input with the holes the intent's or the file's threads own marked
+    // threaded, as the plan was made: a threaded blind hole's bore depth is its drilling depth.
+    let threaded_input = || {
+        crate::dimensioning::input(&loaded.part).map(|mut input| {
+            crate::dimensioning::mark_threaded(
+                &mut input,
+                crate::dimensioning::internal_threads(&intent.requirements)
+                    .chain(crate::dimensioning::file_threads(before)),
+            );
+            input
+        })
+    };
     let mut features = Vec::new();
     let mut f = Features(&mut features);
 
@@ -3715,11 +3468,10 @@ fn part_pmi_observed(
         {
             continue;
         }
-        let Ok(input) = depth_input.get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
-        else {
+        let Ok(input) = depth_input.get_or_insert_with(threaded_input) else {
             continue;
         };
-        plan.bore_supports(&loaded.part);
+        hole_carriers(&mut plan, &loaded.part, || Ok(&*input));
         let mut scratch = Vec::new();
         let Ok(kind) = planned_depth_kind(
             &plan,
@@ -3826,7 +3578,11 @@ fn part_pmi_observed(
         // does not mark (docs/pmi-provenance.md), so a resumed write would not keep its bytes.
         // The general tolerance still covers it.
         if under_general
-            && !req.contains_key("planner")
+            && (!req.contains_key("planner")
+                || req
+                    .get("feature")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|f| f.starts_with("turned_steps:")))
             && kind == "size"
             && intent.datums.iter().any(|d| {
                 face_ids(d.get("faces")).is_some()
@@ -3889,15 +3645,37 @@ fn part_pmi_observed(
                 }
                 continue;
             }
+            // A curved end is written at its tangent point (#314); quiddity gives one only where
+            // the bound touches a cylinder. Without it a reader would measure to an axis.
+            if let quiddity::dimensioning::Kind::Location { from, to, .. } = &planned.required.kind
+                && [from, to]
+                    .into_iter()
+                    .chain(planned.witnesses.iter().flatten())
+                    .any(|s| s.feature.starts_with("end:") && s.tangent.is_none())
+            {
+                let reason = format!(
+                    "location {} measures from a curved end with no cylinder tangent; not written",
+                    planned.required.id
+                );
+                if general_row {
+                    skip(&reason);
+                } else {
+                    lines.not_written.push(reason);
+                }
+                continue;
+            }
             if mode == Mode::Add && thread_carries_planned(before, &planned) {
                 skip("the file's thread manufacturing data already states it");
                 continue;
             }
-            planned.bore_supports(&loaded.part);
+            hole_carriers(&mut planned, &loaded.part, || {
+                depth_input
+                    .get_or_insert_with(threaded_input)
+                    .as_ref()
+                    .map_err(|_| ())
+            });
             let dimension_kind = if crate::dimensioning::is_straight_depth(&planned.required.kind) {
-                let result = match depth_input
-                    .get_or_insert_with(|| crate::dimensioning::input(&loaded.part))
-                {
+                let result = match depth_input.get_or_insert_with(threaded_input) {
                     Ok(input) => planned_depth_kind(
                         &planned,
                         input,
@@ -3922,6 +3700,9 @@ fn part_pmi_observed(
                     }
                 }
             } else {
+                step_stages(&mut planned, || {
+                    depth_input.get_or_insert_with(threaded_input).as_ref().ok()
+                });
                 planned_kind(&planned, &mut f, &mut p.geometry, &point_unit)?
             };
             // Keep generated measurements at Specify's established six decimal places in mm;
@@ -4343,7 +4124,7 @@ fn part_pmi_observed(
                 }
                 lines.written.push(format!("general tolerance {new}"));
             }
-        } else if crate::general::plus_minus(&text).is_some() {
+        } else if crate::tolerancing::plus_minus(&text).is_some() {
             // A ± figure is no ISO 2768 class, which the kernel's general tolerance carries:
             // it is written as the part's general tolerance note.
             if stated("general tolerance", old, &text, &mut lines)? {

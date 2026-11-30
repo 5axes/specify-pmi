@@ -133,7 +133,8 @@ fn corpus_selection_covers_recorded_families() {
     let mut all_families = BTreeSet::new();
     let mut selected_families = BTreeSet::new();
     for c in common::all_cases() {
-        if let Some(a) = c.artifact("analysis") {
+        // The families the frozen captures record (re-analysing them is the corpus pass's).
+        if let Some(a) = c.captured("analysis") {
             for f in a["features"].as_array().into_iter().flatten() {
                 let family = f["family"].as_str().unwrap().to_owned();
                 all_families.insert(family.clone());
