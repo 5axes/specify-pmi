@@ -692,22 +692,10 @@ fn place_of<'a>(f: &Feature, placed: &'a BTreeMap<String, Placed>) -> Option<&'a
         .filter(|p| p.part_axis.is_some())
 }
 
-/// The part axis an axial feature runs along: quiddity's (see [`place_of`]), or, for a record
-/// quiddity places on no axis line (a notch or channel has no cylinder), the record's own axis
-/// when it is exactly one of the part's.
+/// The part axis an axial feature runs along: quiddity's placement `part_axis` (see
+/// [`place_of`]), for a notch or channel without a cylinder too.
 fn axis_of(f: &Feature, placed: &BTreeMap<String, Placed>) -> Option<usize> {
-    place_of(f, placed).and_then(|p| p.part_axis).or_else(|| {
-        let axis = f.record.get("axis").and_then(xyz)?;
-        (0..3).find(|&k| {
-            (0..3).all(|i| {
-                if i == k {
-                    (axis[i].abs() - 1.0).abs() < 1e-9
-                } else {
-                    axis[i].abs() < 1e-9
-                }
-            })
-        })
-    })
+    place_of(f, placed).and_then(|p| p.part_axis)
 }
 
 /// A feature's diameter as its record states it (a pattern's: its first hole's).
