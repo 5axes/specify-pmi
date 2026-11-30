@@ -652,10 +652,13 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
         );
         // This is also the 0.4.3 removal contract: native compositions must read to
         // the same leaf faces/role. Shape-aspect ids and wrapper depth are not identity.
+        // The lands are planner sizes now (turned-step diameters): their key carries the
+        // planner's measure, as every planned size's does; the role before `|planner:` is
+        // the same, which is what matching an old history entry compares.
         assert_eq!(
             entry["key"],
             json!({"kind":"dimension", "type":"Size_Diameter",
-            "role":"size", "faces":[face], "reference":[]})
+            "role":"size|planner:measure=diameter", "faces":[face], "reference":[]})
         );
     }
     let first = characteristics::read(&old)

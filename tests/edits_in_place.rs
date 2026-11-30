@@ -2492,9 +2492,10 @@ fn a_general_dimension_reads_back_as_approved_and_approving_it_again_changes_not
     assert_eq!(again.bytes, *after.bytes);
 }
 
-/// A change to the value a stated row already says, in the answer's own form (a hole's function as
-/// `tapped:M5`, a position as its magnitude), changes nothing, as a fill of it does: a host that
-/// re-applies the answers it stored on a file Specify wrote sends changes, and gets no write.
+/// A change to the value a stated row already says, in the answer's own form (a position as its
+/// magnitude), changes nothing, as a fill of it does: a host that re-applies the answers it stored
+/// on a file Specify wrote sends changes, and gets no write. An answer whose plan the file does
+/// not state (a thread whose drill is now measured otherwise) is a change.
 #[test]
 fn a_change_to_what_the_row_states_changes_nothing() {
     let loaded = fixture("spindle.step");
@@ -2504,7 +2505,18 @@ fn a_change_to_what_the_row_states_changes_nothing() {
     }});
     let check = specify_pmi::writer::apply::check(&loaded, &list.to_string());
     assert!(check.applicable, "{}", check.message());
-    assert_eq!(check.unchanged.len(), 2, "{:?}", check.unchanged);
+    // #316: the plan measures the ⌀4.2 drill 10 deep from the face the hole opens on, where
+    // this older file states 9.2 (thread 6.5), so `tapped:M5` now plans a 7.5 thread: no longer
+    // the file's value, it is a change. The position, in its magnitude, is still the file's.
+    assert_eq!(
+        check.unchanged,
+        ["change[\"hole.position:holes:3.5\"]"],
+        "{:?}",
+        check.unchanged
+    );
+    let list = json!({"change": {
+        "hole.position:holes:3.5": {"to": "0.25", "expect": "⌖ ⌀0.25 A B"},
+    }});
     let same = applied(&loaded, list);
     assert!(same.unchanged);
     assert_eq!(same.bytes, *loaded.bytes);
