@@ -338,7 +338,7 @@ fn python_schemas_match_the_pinned_kernel() {
     }
 }
 #[test]
-fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text() {
+fn a_patterned_size_carries_its_count_once_and_its_frame_none() {
     let loaded = plate();
     let analysis = api::analyse(&loaded).unwrap();
     let mut answers = given();
@@ -348,6 +348,8 @@ fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text(
         .find(|q| q.id.starts_with("hole.function:hole_patterns"))
         .unwrap();
     answers.insert(q.id.clone(), json!("fit:H7"));
+    // With the defaults, so the pattern has its position frame too.
+    let answers = specify_pmi::rules::with_all_defaults(&analysis, &answers).unwrap();
     let scene = Scene::new(&loaded)
         .unwrap()
         .scene(&loaded, Some(&analysis), Some(&answers))
@@ -364,22 +366,51 @@ fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text(
     assert!(!ids.is_empty());
     for id in ids {
         if scene["specify"][id].get("notation").is_some() {
-            assert!(
+            assert_eq!(
                 scene["specify"][id]["notation"]
                     .as_str()
                     .unwrap()
-                    .starts_with("6×")
+                    .matches('×')
+                    .count(),
+                1,
+                "{}",
+                scene["specify"][id]["notation"]
             );
         }
         for graphic in scene["presentation"]["items"][id].as_array().unwrap() {
+            // haecceity draws and names the size with its count, once ("6× ⌀6.6 H7"); Specify
+            // does not prefix it again (rc.7: "6× 6×").
+            let name = graphic["name"].as_str().unwrap();
             assert!(
-                graphic["name"].as_str().unwrap().starts_with("6×"),
-                "{}",
-                graphic["name"]
+                name.starts_with("6× ") && name.matches('×').count() == 1,
+                "{name}"
             );
-            // The drawn text is haecceity's, as Save writes it: no count in a frame's first cell (#335).
-            assert!(!graphic["text"][0].as_str().unwrap().contains('×'));
+            let text = graphic["text"][0].as_str().unwrap();
+            assert!(
+                text.starts_with("6× ") && text.matches('×').count() == 1,
+                "{text}"
+            );
         }
+    }
+    // The count is on the size only: the pattern's position frame draws none, in any cell, and
+    // is not named with it (its size shows it).
+    let frame = &scene["presentation"]["items"]
+        [format!("position:{}", q.id.strip_prefix("hole.function:").unwrap())];
+    for graphic in frame.as_array().unwrap() {
+        assert!(
+            !graphic["name"].as_str().unwrap().contains('×'),
+            "{}",
+            graphic["name"]
+        );
+        assert!(
+            graphic["text"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|cell| !cell.as_str().unwrap().contains('×')),
+            "{}",
+            graphic["text"]
+        );
     }
 }
 
@@ -651,7 +682,7 @@ fn supporting_rows_have_no_interview_status_live_or_from_the_file() {
 }
 
 #[test]
-fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
+fn patterned_datums_and_frames_have_no_count_and_sizes_carry_it_once() {
     let loaded = plate();
     let analysis = api::analyse(&loaded).unwrap();
     let pattern = analysis["features"]
@@ -698,7 +729,8 @@ fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
                 .all(|cell| !cell.as_str().unwrap().contains("×"))
         );
     }
-    // The selected datum member leaves the group; both size and FCF cover five holes (#75).
+    // The selected datum member leaves the group; both size and FCF cover five holes (#75), and
+    // the size says so.
     for collection in ["dimensions", "tolerances"] {
         let expected_question = if collection == "dimensions" {
             question.clone()
@@ -720,13 +752,25 @@ fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
             .collect();
         assert!(!graphics.is_empty(), "{collection}");
         for graphic in graphics {
-            assert!(
-                graphic["name"].as_str().unwrap().starts_with("5×"),
-                "{}",
-                graphic["name"]
+            let (name, text) = (
+                graphic["name"].as_str().unwrap(),
+                graphic["text"][0].as_str().unwrap(),
             );
-            // The drawn text is haecceity's, as Save writes it: no count in a frame's first cell (#335).
-            assert!(!graphic["text"][0].as_str().unwrap().contains('×'));
+            if collection == "dimensions" {
+                // The size is drawn and named with its count, once (haecceity, rc.7).
+                assert!(
+                    name.starts_with("5× ") && name.matches('×').count() == 1,
+                    "{name}"
+                );
+                assert!(
+                    text.starts_with("5× ") && text.matches('×').count() == 1,
+                    "{text}"
+                );
+            } else {
+                // The count belongs on the size, not in or on the frame.
+                assert!(!name.contains('×'), "{name}");
+                assert!(!text.contains('×'), "{text}");
+            }
         }
     }
 }
