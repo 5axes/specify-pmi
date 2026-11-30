@@ -390,6 +390,19 @@ fn measured(id: &str) -> Option<Measured> {
     })
 }
 
+/// Whether the row `new` measures between the supports of `old` (both ids in one revision),
+/// either support having gained faces: a reference plane grown by a coplanar face, or a
+/// curved end now also touched by a chamfer. A length's id does not say which side is which.
+pub(crate) fn grows_into(old: &str, new: &str) -> bool {
+    let (Some(old), Some(new)) = (measured(old), measured(new)) else {
+        return false;
+    };
+    old.hole == new.hole
+        && old.axis == new.axis
+        && ((old.from.is_subset(&new.from) && old.to.is_subset(&new.to))
+            || (!old.hole && old.from.is_subset(&new.to) && old.to.is_subset(&new.from)))
+}
+
 /// The same support: the same faces, or one plane grown or shrunk within its coplanar group.
 fn same_support(ctx: &Ctx<'_>, a: &BTreeSet<i64>, b: &BTreeSet<i64>) -> bool {
     if a == b {
