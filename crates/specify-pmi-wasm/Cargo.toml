@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 specify-pmi = { path = "../..", version = "=0.4.0-rc.2", default-features = false }
 # Keep the geometry/PMI kernel on the same release tag as the root crate.
-haecceity = { git = "https://github.com/pzfreo/quiddity", rev = "7be54a6978df3207427c1aee5497afd8ef896900" }
+haecceity = { git = "https://github.com/pzfreo/quiddity", rev = "77a135190e42bc98d9f205a839f16944d66a7022" }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
 
