@@ -353,12 +353,12 @@ fn an_answer_whose_pmi_was_removed_is_a_gap_again() {
     }
 }
 
-/// ADR P11 rule 2: an approval the plan writes nothing for (the pin's ⌀10 left to the general
-/// tolerance: its surface is datum A, and no size is written on a datum's own faces) is stored
-/// as decided. Saved as an edit list (piece 6) on the pin, part 1 of the assembly: reopened,
-/// its row is decided, not a gap, and a second save with every default keeps it.
+/// #339: the pin's ⌀10 left to the general tolerance is on datum A's own faces, and is
+/// written like any other general size. Saved as an edit list (piece 6) on the pin, part 1 of
+/// the assembly: reopened, its row is stated by the file and nothing is stored for it, and a
+/// second save with every default keeps it.
 #[test]
-fn an_approval_that_writes_nothing_stays_decided() {
+fn a_general_size_on_a_datums_faces_is_written_and_reopens_stated() {
     let dir = scratch("writes-nothing");
     let input = dir.join("assembly.step");
     std::fs::copy(
@@ -376,14 +376,77 @@ fn an_approval_that_writes_nothing_stays_decided() {
     let saved = session::save_part_edits(&shared, Some(1), None, &list, "page")
         .unwrap_or_else(|e| panic!("{e}"));
     let report = saved.report.to_string();
-    assert!(
-        report.contains(&format!(
-            "answer {id} ('general'): approved, but nothing of its kind was written on its feature"
-        )),
-        "{report}"
-    );
+    assert!(!report.contains(id), "{report}");
+    assert!(!report.contains("datum feature of size"), "{report}");
+    let stated_row = |analysis: &Value| {
+        let row = analysis["table"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap()
+            .clone();
+        assert_eq!(row["state"], "stated", "{row}");
+        assert!(
+            analysis["resume"]["answers"].get(id).is_none(),
+            "{}",
+            analysis["resume"]
+        );
+        assert!(analysis["resume"]["answers"].get("_specify").is_none());
+    };
     let again = api::analyse_file(Path::new(&saved.path), Some(1)).unwrap();
-    let row = again["table"]["rows"]
+    stated_row(&again);
+    // Saved again with every default the reopened file offers: it stays stated.
+    let shared = session_of(Path::new(&saved.path));
+    let answers = again["resume"]["answers"].as_object().unwrap();
+    let more = offered(&again, answers);
+    let list = specify_pmi::edits::parse_value(json!({ "fill": more })).unwrap();
+    let twice = session::save_part_edits(&shared, Some(1), None, &list, "page")
+        .unwrap_or_else(|e| panic!("{e}"));
+    stated_row(&api::analyse_file(Path::new(&twice.path), Some(1)).unwrap());
+}
+
+/// A pin saved before #339 omitted its datum A ⌀10 and stored the approval under `no_pmi`
+/// as decided. Reopened now, the row is open again (the size is not in the file), and
+/// accepting its suggestion writes the size.
+#[test]
+fn a_datum_size_stored_as_written_nothing_reopens_open_and_is_then_written() {
+    let dir = scratch("legacy-datum-size");
+    let input = dir.join("pin.step");
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(
+            std::fs::File::open(common::fixtures().join("datum-size-no-pmi-legacy.step.gz"))
+                .unwrap(),
+        ),
+        &mut bytes,
+    )
+    .unwrap();
+    std::fs::write(&input, &bytes).unwrap();
+    let id = "diameter.fit:turned_steps:0";
+    assert_eq!(
+        specify_pmi::resume::stored(&bytes)[&0]["no_pmi"],
+        json!([id]),
+        "the fixture stores the omission"
+    );
+    let reopened = api::analyse_file(&input, None).unwrap();
+    let row = reopened["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap();
+    assert_eq!(
+        (&row["state"], &row["suggestion"], &row["open"]),
+        (&json!("gap"), &json!("general"), &json!(true)),
+        "{row}"
+    );
+    assert!(reopened["resume"]["answers"].get(id).is_none());
+    let list = specify_pmi::edits::parse_value(json!({ "accept_suggestions": [id] })).unwrap();
+    let saved = session::save_part_edits(&session_of(&input), None, None, &list, "page")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let after = api::analyse_file(Path::new(&saved.path), None).unwrap();
+    let row = after["table"]["rows"]
         .as_array()
         .unwrap()
         .iter()
@@ -391,30 +454,16 @@ fn an_approval_that_writes_nothing_stays_decided() {
         .unwrap();
     assert_eq!(
         (&row["state"], &row["value"]),
-        (&json!("decided_none"), &json!("general")),
+        (&json!("stated"), &json!("⌀10")),
         "{row}"
     );
-    let answers = again["resume"]["answers"].as_object().unwrap();
-    assert_eq!(
-        answers.get(id),
-        Some(&json!("general")),
-        "{}",
-        again["resume"]
-    );
-    // Saved again with every default the reopened file offers: it stays decided.
-    let shared = session_of(Path::new(&saved.path));
-    let more = offered(&again, answers);
-    let list = specify_pmi::edits::parse_value(json!({ "fill": more })).unwrap();
-    let twice = session::save_part_edits(&shared, Some(1), None, &list, "page")
-        .unwrap_or_else(|e| panic!("{e}"));
-    let third = api::analyse_file(Path::new(&twice.path), Some(1)).unwrap();
-    assert_eq!(third["resume"]["answers"].get(id), Some(&json!("general")));
+    assert!(after["resume"]["answers"].get("_specify").is_none());
 }
 
-/// The CLI approves suggestions by name. `questions --open` omits the saved decision
+/// The CLI approves suggestions by name. `questions --open` omits the datum's written size
 /// and a later write with an empty edit list succeeds.
 #[test]
-fn the_command_line_keeps_an_approval_that_writes_nothing_decided() {
+fn the_command_line_writes_a_datums_general_size() {
     let dir = scratch("writes-nothing-cli");
     let run = |args: &[&std::ffi::OsStr]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_specify-pmi"))
@@ -456,10 +505,7 @@ fn the_command_line_keeps_an_approval_that_writes_nothing_decided() {
         &path("saved.step"),
     ]);
     assert!(ok, "{err}");
-    assert!(
-        out.contains("diameter.fit:turned_steps:0"),
-        "reported: {out}"
-    );
+    assert!(!out.contains("datum feature of size"), "reported: {out}");
     let (ok, _, err) = run(&[
         &os("analyse"),
         &path("saved.step"),
@@ -479,10 +525,13 @@ fn the_command_line_keeps_an_approval_that_writes_nothing_decided() {
     ]);
     assert!(ok, "a plain write of the saved file: {err}");
     let again = api::analyse_file(&dir.join("again.step"), None).unwrap();
-    assert_eq!(
-        again["resume"]["answers"]["diameter.fit:turned_steps:0"],
-        json!("general")
-    );
+    let row = again["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "diameter.fit:turned_steps:0")
+        .unwrap();
+    assert_eq!(row["state"], "stated", "{row}");
 }
 
 /// `bytes` with `added` written by haecceity's own writer (Add): another tool's PMI, without

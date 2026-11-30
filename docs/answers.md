@@ -163,8 +163,10 @@ and settings, and `analyse` adds the **feature table**, `table`:
     It is asked. `open` is false when the suggestion is "none": leaving it and accepting
     "none" give the same file.
   - `decided_none`: an answer that nothing is needed, stored in the file. A general size on
-    a datum's own faces is deliberately omitted and reported in `not_written`. This approval
-    is stored under the payload's `no_pmi`, exposed as `_specify.no_pmi` on reopen.
+    a datum's own faces is written like any other (#339). Files saved before omitted it and
+    stored its approval under the payload's `no_pmi`; on reopen that approval is discarded
+    like the other older markers below, so its row is an open gap again and accepting it
+    writes the size.
     When a PMI-bearing approval cannot be fulfilled, `not_written` gives the reason and its
     row stays open. Older payload markers for skipped PMI are discarded on reopen.
 - `file_pmi`: the file's requirements on no recognised feature and kind. Each has an `id`,

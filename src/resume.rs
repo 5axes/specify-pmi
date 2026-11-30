@@ -97,11 +97,7 @@ fn without_unknown(out: &mut Resumed) {
 
 /// The payload's carry blocks ([`UNRESOLVED`]) as answers' metadata, when well formed. A
 /// 0.2 payload's kept conflicts (`kept`) are ignored: ADR P11 has no conflicts to keep.
-fn restore_blocks(
-    loaded: &LoadedPart,
-    payload: &Map<String, Value>,
-    answers: &mut Map<String, Value>,
-) {
+fn restore_blocks(payload: &Map<String, Value>, answers: &mut Map<String, Value>) {
     restore_unresolved(payload, answers);
     // Older writes could mark a failed PMI approval as decided. Reopen those
     // answers so they cannot satisfy the interview without a write.
@@ -110,17 +106,14 @@ fn restore_blocks(
         && !ids.is_empty()
         && ids.iter().all(Value::is_string)
     {
-        let mut datum_sizes = None;
         let mut ids = ids.clone();
+        // A general size on a datum's own faces was stored here while the writer omitted it;
+        // it is written now (#339), so that approval reopens like any other unwritten one.
         ids.retain(|id| {
             let id = id.as_str().unwrap_or_default();
             if answers
                 .get(id)
-                .is_some_and(|v| crate::feature_table::is_datum_size_approval(id, v))
-                && (id.starts_with("hole.location:")
-                    || datum_sizes
-                        .get_or_insert_with(|| datum_size_features(loaded))
-                        .contains(crate::feature_table::kind_and_feature(id).1.as_str()))
+                .is_some_and(|v| crate::feature_table::is_general_location(id, v))
             {
                 return true;
             }
@@ -137,26 +130,6 @@ fn restore_blocks(
             meta.insert(key.into(), Value::Array(ids));
         }
     }
-}
-
-fn datum_size_features(loaded: &LoadedPart) -> std::collections::BTreeSet<String> {
-    let Ok(reading) = crate::existing::read(loaded) else {
-        return Default::default();
-    };
-    let pmi = reading.model();
-    let datums: std::collections::BTreeSet<Vec<usize>> = pmi
-        .datums
-        .iter()
-        .filter_map(|d| d.feature())
-        .map(|f| crate::existing::faces_of(pmi, &[f]))
-        .filter(|faces| !faces.is_empty())
-        .collect();
-    crate::features::recognise(loaded)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|f| datums.contains(&f.faces))
-        .map(|f| f.id)
-        .collect()
 }
 
 fn restore_unresolved(payload: &Map<String, Value>, answers: &mut Map<String, Value>) {
@@ -639,7 +612,7 @@ fn stored_answers(
                 }
             };
             resumed.retain(|id, _| crate::input::known_id(id));
-            restore_blocks(loaded, &payload, &mut resumed);
+            restore_blocks(&payload, &mut resumed);
             resumed.extend(crate::bom::answered_in(&doc, &loaded.definition));
             return Ok(Some(resumed));
         }
@@ -676,7 +649,7 @@ fn stored_answers(
     };
     if let Some(answers) = &mut answers {
         answers.retain(|id, _| crate::input::known_id(id));
-        restore_blocks(loaded, &payload, answers);
+        restore_blocks(&payload, answers);
         answers.extend(crate::bom::answered_in(&doc, &loaded.definition));
     }
     Ok(answers)
@@ -905,7 +878,7 @@ fn ordinary_report_for_parsed(
     };
     if let Report::Resumed(resumed) = &mut out {
         without_unknown(resumed);
-        restore_blocks(loaded, &payload, &mut resumed.answers);
+        restore_blocks(&payload, &mut resumed.answers);
         for (id, answer) in unreused_in(&payload) {
             resumed.unresolved.push(UnresolvedAnswer {
                 id,
