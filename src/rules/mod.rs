@@ -1558,9 +1558,16 @@ fn intent(
                             .and_then(general_rows::measure_text)
                             == Some(given)
                 });
+                // A call-out: this planned dimension, its supports and nominal as planned, under a
+                // tolerance of its own (`±0.05`), never measured again.
+                if let Some(tolerance) = general_rows::called_out(value) {
+                    general_rows::call_out(&mut s.dimension, tolerance);
+                    accepted.insert(s.question.id, s.dimension);
+                    continue;
+                }
                 if Some(value) != s.question.default.as_ref() && !restated {
                     return invalid(format!(
-                        "{}: choose {} or none",
+                        "{}: choose {} or none, or call it out with a tolerance of its own (±0.05)",
                         s.question.id, s.question.options[0]
                     ));
                 }

@@ -305,6 +305,31 @@ fn suggestion(row: &Dimension, datums: &[Dimension]) -> Option<Suggestion> {
     })
 }
 
+/// A call-out's tolerance: an answer `±t` (t > 0 mm) to a planned dimension's question.
+pub(crate) fn called_out(value: &Value) -> Option<f64> {
+    value
+        .as_str()?
+        .trim()
+        .strip_prefix('±')?
+        .trim()
+        .trim_end_matches("mm")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|t| t.is_finite() && *t > 0.0)
+}
+
+/// The planned dimension called out: its own supports (a curved end's tangent point and face
+/// as the plan gives them) and planned nominal, under `tolerance` rather than the general one.
+pub(super) fn call_out(row: &mut Dimension, tolerance: f64) {
+    row.shift_remove("general");
+    row.insert("upper".into(), Value::from(tolerance));
+    row.insert("lower".into(), Value::from(-tolerance));
+    if let Some(planner) = row.get_mut("planner") {
+        planner["required"]["tolerance"] = serde_json::json!({"explicit": "called out"});
+    }
+}
+
 /// If the note itself was left as a gap, preserve the approved deviation on the dimension.
 pub(super) fn explicit_limits(row: &mut Dimension) {
     if row.get("upper").is_none() {

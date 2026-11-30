@@ -6,6 +6,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Call Out of a planned length writes that dimension, as planned.** It answers the length's own
+  question with the tolerance, so Save writes the planned row with its supports and nominal. The
+  gramil shaft's 7.4 to its curved end was written as 3.4 (measured again, to the axis), and the
+  6.375 from the curved end could not be saved ("measure a distance from flat faces"); both are
+  now written as shown. A distance you pick yourself from a curved face is still refused.
 - **A change to a stated length the plan no longer plans is written.** The spindle's 3 mm from
   face 10 to 8 (since decision 3 the plan locates 8 from 2.6) changed to ±0.05 reported
   "unchanged" and wrote nothing. It now rewrites the file's own dimension with that tolerance,

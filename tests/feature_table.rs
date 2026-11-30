@@ -1675,3 +1675,64 @@ fn a_change_to_a_stated_length_the_plan_no_longer_plans_rewrites_the_files_dimen
     );
     assert!(refused.is_err(), "an id with no stated length is refused");
 }
+
+/// Call Out of a planned length tolerances that dimension in place: the planned row is written
+/// with its own supports (the curved end's tangent point and face, #314) and planned nominal,
+/// under the tolerance called out, never measured again between flat faces. The gramil shaft's
+/// 7.4 to its curved end is written and read back as 7.4, and the 6.375 from the curved end
+/// (face 0) saves. A user-picked distance from the curved face still refuses, with its reason.
+#[test]
+fn a_called_out_planned_length_is_written_as_planned_even_to_a_curved_end() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/gramil_shaft_before.step.gz"),
+    )
+    .unwrap();
+    let mut step = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut step).unwrap();
+    let loaded = load_bytes("shaft.step", step).unwrap();
+    let (before, _) = table(&loaded);
+    assert_eq!(
+        row(&before, "length:planes:0-2.6")["suggestion"],
+        "7.4 ±0.2 from faces 2, 6"
+    );
+    assert_eq!(
+        row(&before, "length:planes:0-12")["suggestion"],
+        "6.375 ±0.2 from A"
+    );
+    let apply = |list: Value| {
+        specify_pmi::writer::apply::apply(
+            &loaded,
+            &specify_pmi::edits::read(&list.to_string()).unwrap(),
+        )
+    };
+    let applied = apply(json!({"fill": {
+        "part.material": "Steel", "part.general_tolerance": "ISO 2768-m",
+        "length:planes:0-2.6": "±0.05", "length:planes:0-12": "±0.05",
+    }}))
+    .unwrap();
+    let reopened = load_bytes("shaft.step", applied.bytes).unwrap();
+    let (after, _) = table(&reopened);
+    assert_eq!(row(&after, "length:planes:0-2.6")["value"], "7.4 ±0.05");
+    assert_eq!(row(&after, "length:planes:0-12")["value"], "6.375 ±0.05");
+    let analysis = api::analyse(&reopened).unwrap();
+    let to_end = analysis["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "Location_LinearDistance" && e["faces2"] == json!([0]))
+        .unwrap();
+    assert_eq!(
+        [&to_end["value"], &to_end["upper"]],
+        [&json!(7.4), &json!(0.05)],
+        "{to_end}"
+    );
+    // A distance the person picks from the curved end is not measurable from it: refused, never
+    // written with another value.
+    let picked = apply(json!({"fill": {"part.material": "Steel", "extra.1":
+        {"faces": [12], "kind": "distance", "reference": [0], "value": "±0.2"}}}));
+    let refused = format!("{:?}", picked.err().expect("refused"));
+    assert!(
+        refused.contains("measure a distance from flat faces"),
+        "{refused}"
+    );
+}

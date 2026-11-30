@@ -143,6 +143,9 @@ export function callOutEdit(d: CalledOut, tolerance: string, key: string, stated
   // tolerance (the engine's change takes the tolerance alone), in place; nothing added beside it.
   if (stated) return { kind: 'change', id: stated.id, name: d.what, value: `±${t}`, // One unit for both, or each its own (an inch file's dimension, a typed mm tolerance).
     text: / in\b/.test(stated.label ?? '') ? `${stated.label}, ±${t} mm` : `${stated.value} ±${t} mm`, expect: stated.value, was: stated.label ?? stated.value };
+  // A planned dimension: its own question answered with the tolerance, so Save writes the planned
+  // row (its supports, a curved end's tangent too, and its nominal), never a distance measured again.
+  if (d.question) return { kind: 'fill', id: key, name: `Call out ${d.what}`, value: `±${t}`, text: `±${t} mm` };
   const value = d.kind === 'size'
     ? { faces: [...d.faces], kind: 'size', value: `±${t}` }
     : { faces: [...d.faces], kind: 'distance', value: `±${t}`, reference: [...d.reference] };

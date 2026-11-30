@@ -190,7 +190,7 @@ export function editingProps(ctx: EditingContext): EditingProps {
         setPending(edit ? pending.with(edit) : pending.without(row.id));
         return true;
       }
-      const key = callOutKeys.get(at) ?? nextExtraKey([...read.table.rows.map((r) => r.id), ...pending.values().map((e) => e.id),
+      const key = dimension.question ?? callOutKeys.get(at) ?? nextExtraKey([...read.table.rows.map((r) => r.id), ...pending.values().map((e) => e.id),
         ...(ctx.answerIds?.() ?? []), ...callOutKeys.values()]);
       callOutKeys.set(at, key);
       const edit = callOutEdit(dimension, tolerance, key);
