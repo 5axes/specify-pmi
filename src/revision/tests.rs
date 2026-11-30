@@ -176,7 +176,7 @@ fn change(f: &Feature, class: &str) -> FeatureChange {
         became: String::new(),
         at,
         place: Place::default(),
-        axis: along(&f.record).map(|(k, _, _)| k),
+        axis: None,
         there: vec![],
         new_faces: vec![],
         old_faces: vec![],
@@ -477,8 +477,27 @@ fn profile_surfaces_are_not_located_as_rounds_on_a_boss() {
         vec![2],
     );
     let size = report().measures.old;
+    // quiddity places the profile on its cylinder's axis, but its record states no axis
+    // direction: it is not located along one, and only a round is "round" a boss.
+    let placed = BTreeMap::from([
+        (
+            "cylindrical_profiles:1".to_string(),
+            Placed {
+                part_axis: Some(0),
+                rounds: vec!["bosses:2".into()],
+                ..Placed::default()
+            },
+        ),
+        (
+            "fillets:1".to_string(),
+            Placed {
+                rounds: vec!["bosses:2".into()],
+                ..Placed::default()
+            },
+        ),
+    ]);
     assert!(
-        locate(&profile, std::slice::from_ref(&boss), &size)
+        locate(&profile, std::slice::from_ref(&boss), &size, &placed)
             .on
             .is_empty()
     );
@@ -488,7 +507,10 @@ fn profile_surfaces_are_not_located_as_rounds_on_a_boss() {
         json!({"radius":1.,"axis":"x","at":[0.,5.,0.],"side":"concave"}),
         vec![1],
     );
-    assert_eq!(locate(&round, &[boss], &size).on, "round the Ø10 boss");
+    assert_eq!(
+        locate(&round, &[boss], &size, &placed).on,
+        "round the Ø10 boss"
+    );
 }
 
 #[test]

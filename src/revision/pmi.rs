@@ -147,6 +147,7 @@ pub(super) fn checks(
     changed: &BTreeMap<String, BTreeMap<String, quiddity::correspondence::Change>>,
     features: &[Feature],
     scene: &Value,
+    placed: &BTreeMap<String, super::Placed>,
 ) -> Vec<super::Check> {
     let mut checks = Vec::new();
     for item in items(scene) {
@@ -174,7 +175,7 @@ pub(super) fn checks(
             requirement: item.text.clone(),
             feature: f.id.clone(),
             changes: changed[&f.id].clone(),
-            axis: super::along(&f.record).map(|(k, _, _)| k),
+            axis: super::axis_of(f, placed),
         });
     }
     checks.sort_by(|a, b| {

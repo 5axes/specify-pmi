@@ -604,88 +604,174 @@ fn position(r: &Map<String, Value>) -> Option<[f64; 3]> {
         })
 }
 
-/// A feature's axis, when it lies along one of the part's (`1` for Y), with its diameter and
-/// its length along it.
-fn along(r: &Map<String, Value>) -> Option<(usize, f64, f64)> {
-    let first = r
+/// Where a feature sits on its part, from quiddity's placement of its record
+/// (`quiddity::placement`), the records it names read as specify-pmi's feature IDs.
+#[derive(Clone, Debug, Default)]
+struct Placed {
+    /// The part axis its axis runs along.
+    part_axis: Option<usize>,
+    /// The ways along that axis, out of the part, it reaches the part's extreme.
+    opens_on: Vec<[f64; 3]>,
+    through: bool,
+    /// The bosses it lies in, smallest first.
+    hosts: Vec<String>,
+    /// The features on its axis line.
+    coaxial_with: Vec<String>,
+    /// For a round: the bosses it rounds, smallest first.
+    rounds: Vec<String>,
+}
+
+/// Each feature's place (see [`Placed`]): the placement of the record that maps to it (of
+/// its own family when several do; *records* maps record IDs to feature IDs).
+fn placed(
+    part: &Part,
+    recognition: &qc::Recognition,
+    features: &[Feature],
+    records: &BTreeMap<String, String>,
+) -> BTreeMap<String, Placed> {
+    let ids = |rs: &[String]| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for id in rs.iter().filter_map(|r| records.get(r)) {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
+        out
+    };
+    let mut out: BTreeMap<String, (bool, Placed)> = BTreeMap::new();
+    for p in quiddity::placement::placements(part, recognition) {
+        let Some(id) = records.get(&p.record) else {
+            continue;
+        };
+        let own = features
+            .iter()
+            .find(|f| &f.id == id)
+            .is_some_and(|f| p.record.split('/').next() == Some(f.family.as_str()));
+        if out.get(id).is_some_and(|(was_own, _)| *was_own || !own) {
+            continue;
+        }
+        out.insert(
+            id.clone(),
+            (
+                own,
+                Placed {
+                    part_axis: p.part_axis,
+                    opens_on: p.opens_on.clone(),
+                    through: p.through,
+                    hosts: ids(&p.hosts),
+                    coaxial_with: ids(&p.coaxial_with),
+                    rounds: ids(&p.rounds),
+                },
+            ),
+        );
+    }
+    out.into_iter().map(|(id, (_, p))| (id, p)).collect()
+}
+
+/// The place of an axial feature (its record states an axis direction, or a pattern's first
+/// hole's does): its own, or a pattern's first member's.
+fn place_of<'a>(f: &Feature, placed: &'a BTreeMap<String, Placed>) -> Option<&'a Placed> {
+    let first = f
+        .record
         .get("holes")
         .and_then(|h| h.get(0))
         .and_then(Value::as_object);
-    let rec = |k: &str| r.get(k).or_else(|| first.and_then(|h| h.get(k)));
-    let axis = xyz(rec("axis")?)?;
-    let k = (0..3).find(|&k| axis[k].abs() > 0.999)?;
-    let n = |key: &str| rec(key).and_then(Value::as_f64);
-    let d = first
-        .and_then(|h| h.get("diameter"))
-        .and_then(Value::as_f64)
-        .or_else(|| n("diameter"))
-        .unwrap_or(0.0);
-    Some((k, d, n("depth").or_else(|| n("height")).unwrap_or(0.0)))
+    let axial = f
+        .record
+        .get("axis")
+        .or_else(|| first.and_then(|h| h.get("axis")))
+        .and_then(xyz)
+        .is_some();
+    if !axial {
+        return None;
+    }
+    placed
+        .get(&f.id)
+        .filter(|p| p.part_axis.is_some())
+        .or_else(|| f.members.first().and_then(|m| placed.get(m)))
+        .filter(|p| p.part_axis.is_some())
 }
 
-/// Where *f* is on its part (*all* its features, *box* its size), as a person finds it.
-fn locate(f: &Feature, all: &[Feature], size: &Size) -> Place {
-    // A round along one of the part's axes: the boss whose edge it rounds.
-    if matches!(f.family.as_str(), "fillets" | "blends")
-        && let (Some(p), Some(k), Some(radius)) = (
-            position(&f.record),
-            f.record
-                .get("axis")
-                .and_then(Value::as_str)
-                .and_then(|a| AXES.iter().position(|x| x.eq_ignore_ascii_case(a))),
-            f.record.get("radius").and_then(Value::as_f64),
-        )
-    {
-        let round = all
-            .iter()
-            .filter(|g| g.family == "bosses")
-            .filter_map(|g| {
-                let (q, (j, db, _)) = (position(&g.record)?, along(&g.record)?);
-                let r = (0..3)
-                    .filter(|&i| i != k)
-                    .map(|i| (q[i] - p[i]).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                (j == k && (r - db / 2.0).abs() <= radius + 0.5).then_some(db)
+/// The part axis an axial feature runs along: quiddity's (see [`place_of`]), or, for a record
+/// quiddity places on no axis line (a notch or channel has no cylinder), the record's own axis
+/// when it is exactly one of the part's.
+fn axis_of(f: &Feature, placed: &BTreeMap<String, Placed>) -> Option<usize> {
+    place_of(f, placed).and_then(|p| p.part_axis).or_else(|| {
+        let axis = f.record.get("axis").and_then(xyz)?;
+        (0..3).find(|&k| {
+            (0..3).all(|i| {
+                if i == k {
+                    (axis[i].abs() - 1.0).abs() < 1e-9
+                } else {
+                    axis[i].abs() < 1e-9
+                }
             })
-            .min_by(f64::total_cmp);
-        return match round {
-            Some(db) => Place {
-                on: format!("round the Ø{} boss", num(db)),
+        })
+    })
+}
+
+/// A feature's diameter as its record states it (a pattern's: its first hole's).
+fn diameter(r: &Map<String, Value>) -> f64 {
+    r.get("holes")
+        .and_then(|h| h.get(0))
+        .and_then(|h| h.get("diameter"))
+        .and_then(Value::as_f64)
+        .or_else(|| r.get("diameter").and_then(Value::as_f64))
+        .unwrap_or(0.0)
+}
+
+fn locate(f: &Feature, all: &[Feature], size: &Size, placed: &BTreeMap<String, Placed>) -> Place {
+    let find = |id: &String| all.iter().find(|g| &g.id == id);
+    // A round: the smallest boss whose edge it rounds.
+    if matches!(f.family.as_str(), "fillets" | "blends") {
+        return match placed
+            .get(&f.id)
+            .and_then(|p| p.rounds.first())
+            .and_then(find)
+        {
+            Some(boss) => Place {
+                on: format!("round the Ø{} boss", num(diameter(&boss.record))),
                 ..Place::default()
             },
             None => Place::default(),
         };
     }
-    let (Some(p), Some((k, d, length))) = (position(&f.record), along(&f.record)) else {
+    let (Some(p), Some(k)) = (position(&f.record), axis_of(f, placed)) else {
         return Place::default();
     };
-    // Its side of the part: an end of it on a face of the part's box, or both.
-    let ends = [p[k], p[k] + length, p[k] - length];
-    let touches = |edge: f64| ends.iter().any(|x| (x - edge).abs() < 1.0);
-    let points = f.record.get("axis").and_then(xyz).map(|a| a[k]);
-    let side = match (touches(size.min[k]), touches(size.max[k])) {
-        _ if f.family == "bosses" => {
-            points.map(|a| format!("on the {}{} side", if a > 0.0 { "+" } else { "−" }, AXES[k]))
-        }
-        (true, true) => Some(format!("through the part along {}", AXES[k])),
-        (true, false) => Some(format!("on the −{} side", AXES[k])),
-        (false, true) => Some(format!("on the +{} side", AXES[k])),
-        _ => None,
+    let unplaced = Placed::default();
+    let at = place_of(f, placed).unwrap_or(&unplaced);
+    let d = diameter(&f.record);
+    // Its side of the part: the ends of the part's box it reaches, or a boss's way out.
+    let sign = |way: [f64; 3]| if way[k] > 0.0 { "+" } else { "−" };
+    let side = if f.family == "bosses" {
+        f.record
+            .get("axis")
+            .and_then(xyz)
+            .map(|a| format!("on the {}{} side", sign(a), AXES[k]))
+    } else if at.through {
+        Some(format!("through the part along {}", AXES[k]))
+    } else {
+        at.opens_on
+            .first()
+            .map(|&way| format!("on the {}{} side", sign(way), AXES[k]))
     };
     let mut on = side.unwrap_or_default();
+    // How far another feature's axis is from this one's, square to it.
+    let across = |q: [f64; 3]| {
+        (0..3)
+            .filter(|&i| i != k)
+            .map(|i| (q[i] - p[i]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
     // Parallel features: their axis's distance from this one's.
     let parallel = |family: &'static str| {
         all.iter()
             .filter(move |g| g.family == family && g.id != f.id)
             .filter_map(move |g| {
-                let (q, (j, dg, _)) = (position(&g.record)?, along(&g.record)?);
-                let r = (0..3)
-                    .filter(|&i| i != k)
-                    .map(|i| (q[i] - p[i]).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                (j == k).then_some((q, dg, r))
+                let q = position(&g.record)?;
+                (axis_of(g, placed) == Some(k)).then(|| (q, diameter(&g.record), across(q)))
             })
     };
     let offset = |from: [f64; 3], sign: bool| {
@@ -710,19 +796,18 @@ fn locate(f: &Feature, all: &[Feature], size: &Size) -> Place {
         on.push_str(&text);
     };
     // The smallest boss it sits in, and the bore through that boss.
-    let boss = parallel("bosses")
-        .filter(|(_, db, r)| *db > d && r + d / 2.0 <= db / 2.0 + 0.01)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((q, db, r)) = boss {
-        let bore = parallel("holes")
-            .filter(|(h, dh, _)| {
-                *dh < db
-                    && (0..3)
-                        .filter(|&i| i != k)
-                        .all(|i| (h[i] - q[i]).abs() < 0.01)
-            })
-            .map(|(_, dh, _)| dh)
-            .filter(|dh| *dh > d)
+    if let Some(boss) = at.hosts.first().and_then(find)
+        && let Some(q) = position(&boss.record)
+    {
+        let (db, r) = (diameter(&boss.record), across(q));
+        let bore = placed
+            .get(&boss.id)
+            .into_iter()
+            .flat_map(|b| &b.coaxial_with)
+            .filter_map(find)
+            .filter(|h| h.family == "holes")
+            .map(|h| diameter(&h.record))
+            .filter(|dh| *dh < db && *dh > d)
             .max_by(f64::total_cmp);
         join(
             &mut on,
@@ -1284,6 +1369,11 @@ pub fn diff_with_options(
         records(&old_features, &old_q.fingerprints),
         records(&new_features, &new_q.fingerprints),
     );
+    // Where each feature sits: quiddity's placements of their records.
+    let (old_placed, new_placed) = (
+        placed(&old.part, old_q, &old_features, &old_records),
+        placed(&new.part, new_q, &new_features, &new_records),
+    );
     let family_of = |fs: &[Feature], id: &str| {
         fs.iter()
             .find(|f| f.id == id)
@@ -1347,7 +1437,7 @@ pub fn diff_with_options(
         let old_feature = old_features.iter().find(|f| &f.id == old_id);
         let (what, at) = old_feature.map_or_else(|| (String::new(), None), describe);
         let place = old_feature
-            .map(|f| locate(f, &old_features, &old_size))
+            .map(|f| locate(f, &old_features, &old_size, &old_placed))
             .unwrap_or_default();
         feature_changes.push(FeatureChange {
             class: class.into(),
@@ -1360,9 +1450,7 @@ pub fn diff_with_options(
             became: String::new(),
             at,
             place,
-            axis: old_feature
-                .and_then(|f| along(&f.record))
-                .map(|(k, _, _)| k),
+            axis: old_feature.and_then(|f| axis_of(f, &old_placed)),
             there: Vec::new(),
             new_faces: Vec::new(),
             old_faces: Vec::new(),
@@ -1375,7 +1463,7 @@ pub fn diff_with_options(
             && !reached.contains(&f.id)
         {
             let (what, at) = describe(f);
-            let place = locate(f, &new_features, &new_size);
+            let place = locate(f, &new_features, &new_size, &new_placed);
             feature_changes.push(FeatureChange {
                 class: "new".into(),
                 family: f.family.clone(),
@@ -1387,7 +1475,7 @@ pub fn diff_with_options(
                 became: String::new(),
                 at,
                 place,
-                axis: along(&f.record).map(|(k, _, _)| k),
+                axis: axis_of(f, &new_placed),
                 there: Vec::new(),
                 new_faces: Vec::new(),
                 old_faces: Vec::new(),
@@ -1439,10 +1527,9 @@ pub fn diff_with_options(
             .iter()
             .filter(|c| {
                 f.place.on.is_empty()
-                    || new_features
-                        .iter()
-                        .find(|g| &&g.id == c)
-                        .is_some_and(|g| locate(g, &new_features, &new_size).on == f.place.on)
+                    || new_features.iter().find(|g| &&g.id == c).is_some_and(|g| {
+                        locate(g, &new_features, &new_size, &new_placed).on == f.place.on
+                    })
             })
             .cloned()
             .collect();
@@ -1563,7 +1650,7 @@ pub fn diff_with_options(
             changed_features.insert(f.id.clone(), changes.clone());
         }
     }
-    let mut check = pmi::checks(&changed_features, &new_features, &new_file);
+    let mut check = pmi::checks(&changed_features, &new_features, &new_file, &new_placed);
     // Information only: new features with neither PMI nor a stored decision on their faces.
     let mut covered = pmi::stated_faces(&new_file);
     if let Some(rows) = new_analysis["table"]["rows"].as_array() {
