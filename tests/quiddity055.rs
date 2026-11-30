@@ -67,7 +67,8 @@ fn mfcad_10127_keeps_the_length_on_published_shallow_levels() {
         .find(|r| r["id"] == "length:planes:20-25")
         .expect("10127: preserve the independent length on faces 20 and 25");
     assert_eq!(row["faces"], json!([25]));
-    assert_eq!(row["suggestion"], "4.23656 ±0.1 from face 20");
+    // The suggestion shows the nominal as the writer writes it (six decimals, 2c51dd94).
+    assert_eq!(row["suggestion"], "4.236564 ±0.1 from face 20");
 }
 
 #[test]

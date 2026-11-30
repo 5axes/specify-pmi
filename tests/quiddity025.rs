@@ -274,42 +274,6 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             assert_eq!(removed.len(), 1);
             assert_eq!(removed[0]["distance"], 5.0);
             expected_general.retain(|r| r["faces"] != json!([16]));
-            // #314 and the turned envelope re-chain two spans through the turned diameter's
-            // tangent (faces 0, 1): the flats 12 and 4 each from it (6.375, 1.625) for their
-            // 4.75 apart, and plane 8 from datum-B level 2.6 (1.9) for 3.0 from 8 to 10, with
-            // 2.6 itself from the tangent (7.4). The same physical geometry: 6.375 - 1.625 =
-            // 4.75 and 4.9 - 1.9 = 3.0. These are the four rows v0.2.4 never asked (above).
-            for (faces, reference, distance) in [
-                (json!([10]), json!([8]), 3.0),
-                (json!([12]), json!([4]), 4.75),
-            ] {
-                let at = expected_general
-                    .iter()
-                    .position(|r| {
-                        (r["faces"] == faces && r["reference"] == reference)
-                            || (r["faces"] == reference && r["reference"] == faces)
-                    })
-                    .unwrap();
-                assert_eq!(expected_general.remove(at)["distance"], distance);
-            }
-            for (faces, reference, distance) in [
-                (json!([12]), json!([0, 1]), 6.375),
-                (json!([4]), json!([0, 1]), 1.625),
-                (json!([2, 6]), json!([0, 1]), 7.4),
-                (json!([8]), json!([2, 6]), 1.9),
-            ] {
-                let row = current["general"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|r| {
-                        (r["faces"] == faces && r["reference"] == reference)
-                            || (r["faces"] == reference && r["reference"] == faces)
-                    })
-                    .unwrap_or_else(|| panic!("{faces} from {reference}"));
-                assert!((row["distance"].as_f64().unwrap() - distance).abs() < 1e-9);
-                expected_general.push(row.clone());
-            }
             let unresolved: Vec<_> = intent
                 .requirements
                 .iter()

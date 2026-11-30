@@ -980,17 +980,18 @@ fn a_positions_basic_dimensions_locate_its_holes_not_the_envelope() {
         .unwrap()
         .clone();
     let intent = rules::apply_with_defaults(&analysis, &answers, true).unwrap();
+    // quiddity plans each answered position as a location contract (`contract:` claims).
     let answered: Vec<Required> = required(&intent)
         .into_iter()
-        .filter(|r| r.id.starts_with("answered:"))
+        .filter(|r| r.id.starts_with("contract:"))
         .collect();
     let ids: Vec<&str> = answered.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         ids,
         [
-            "answered:dim:plane:0/to/hole:20.25/0",
-            "answered:dim:plane:10/to/hole:7/2",
-            "answered:dim:plane:8/to/hole:20.25/1",
+            "contract:dim:plane:0/to/hole:20.25/0",
+            "contract:dim:plane:10/to/hole:7/2",
+            "contract:dim:plane:8/to/hole:20.25/1",
         ]
     );
     assert!(answered.iter().all(|r| r.tolerance == Tolerance::Basic));
