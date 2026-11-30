@@ -168,6 +168,12 @@ pub(super) fn answered_contracts(
             }
         }
         for mut required in claims {
+            // Only what locates the answered holes is theirs: the contracted plan also
+            // states the part's envelope from the datum planes (an overall width, a curved
+            // end), which stays a general dimension, not a basic one of the position.
+            if !required.covers.iter().any(|c| members.contains(c)) {
+                continue;
+            }
             match &required.kind {
                 Kind::Location { from, .. } => {
                     if !matches!(required.pattern, Some(shared::PatternRole::Pitch { .. }))

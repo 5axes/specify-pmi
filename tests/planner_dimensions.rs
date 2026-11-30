@@ -938,3 +938,46 @@ fn ctc04_depths_have_measurable_endpoints_and_do_not_repeat_a_legacy_span() {
         matches!(&spans[0].nominal.as_ref().unwrap().quantity,pmi::Quantity::Length(n) if n.mm()==20.)
     );
 }
+
+/// A position's basic dimensions are those that locate its holes. GRM-01's contracted plans
+/// (each answered position with its datum planes) also state the shank's envelope from those
+/// planes: the width 13.55 from flat A to the curved side, and the thickness 11 between the
+/// flats. Those locate no hole, so they stay general dimensions, not basic ones of the positions.
+#[test]
+fn a_positions_basic_dimensions_locate_its_holes_not_the_envelope() {
+    let shank = part::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parts/GRM-01_shank.step.gz"),
+        None,
+    )
+    .unwrap();
+    let analysis = api::analyse(&shank).unwrap();
+    let answers = json!({"part.material": "steel"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let intent = rules::apply_with_defaults(&analysis, &answers, true).unwrap();
+    let answered: Vec<Required> = required(&intent)
+        .into_iter()
+        .filter(|r| r.id.starts_with("answered:"))
+        .collect();
+    let ids: Vec<&str> = answered.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "answered:dim:plane:0/to/hole:20.25/0",
+            "answered:dim:plane:10/to/hole:7/2",
+            "answered:dim:plane:8/to/hole:20.25/1",
+        ]
+    );
+    assert!(answered.iter().all(|r| r.tolerance == Tolerance::Basic));
+    for envelope in [
+        "dim:plane:0/to/end:6.7.12.13:axis:0:max/0",
+        "dim:plane:8/to/plane:15/1",
+    ] {
+        let r = required(&intent)
+            .into_iter()
+            .find(|r| r.id == envelope)
+            .unwrap_or_else(|| panic!("{envelope} is planned"));
+        assert_eq!(r.tolerance, Tolerance::General, "{envelope}");
+    }
+}
