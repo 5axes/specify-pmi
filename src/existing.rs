@@ -601,6 +601,7 @@ impl Reading {
 
         let mut seen = Vec::new();
         let datum_planes = datum_planes(&loaded.part, pmi, &datum_faces);
+        let left_out = targets_left_out(&loaded.part, pmi);
         for (i, datum) in pmi.datums.iter().enumerate() {
             if selection.skips("datums", i) {
                 continue;
@@ -633,6 +634,18 @@ impl Reading {
                         item.text = format!("datum {}: plane not determined ({why})", key.0);
                     }
                     item.fields.insert("plane".into(), plane.clone());
+                }
+                // Targets whose faces haecceity does not find: said, never guessed. A datum
+                // none of whose targets is found has no faces, so nothing cites it.
+                if !left_out[i].is_empty() {
+                    let why = left_out[i].join("; ");
+                    item.text = if key.1.is_empty() {
+                        format!("datum {}: on no faces found ({why})", key.0)
+                    } else {
+                        format!("{} (left out: {why})", item.text)
+                    };
+                    item.fields
+                        .insert("targets_left_out".into(), Value::from(left_out[i].clone()));
                 }
                 out.push(item);
                 seen.push(key);
@@ -1770,6 +1783,39 @@ pub(crate) fn datum_faces(part: &haecceity::Part, pmi: &PartPmi) -> Vec<Vec<usiz
         }
     }
     out.into_iter().map(|f| f.into_iter().collect()).collect()
+}
+
+/// For each datum (in `pmi.datums` order), its targets whose faces haecceity does not find
+/// ([`pmi::target_faces`]), each with why: "target C1 lies on an edge or vertex (faces 12,
+/// 18)", "target C1 lies on no face of the part", "target C1 has no position to measure from".
+pub(crate) fn targets_left_out(part: &haecceity::Part, pmi: &PartPmi) -> Vec<Vec<String>> {
+    let mut out = vec![Vec::new(); pmi.datums.len()];
+    for t in pmi::target_faces(part, pmi) {
+        let Some(notes) = out.get_mut(t.datum.0) else {
+            continue;
+        };
+        let name = format!("target {}{}", t.label.as_str(), t.number);
+        let why = match &t.faces {
+            pmi::TargetOn::Stated(_) | pmi::TargetOn::Measured(_) => continue,
+            pmi::TargetOn::Ambiguous(faces) => format!(
+                "{name} lies on an edge or vertex (faces {})",
+                faces
+                    .iter()
+                    .map(|f| f.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            pmi::TargetOn::None(pmi::NoTargetFaces::OnNoFace) => {
+                format!("{name} lies on no face of the part")
+            }
+            pmi::TargetOn::None(pmi::NoTargetFaces::NoGeometry) => {
+                format!("{name} names no face and has no position to measure from")
+            }
+            _ => format!("{name}: no face found"),
+        };
+        notes.push(why);
+    }
+    out
 }
 
 /// For each datum (in `pmi.datums` order) that its targets alone set up on several faces

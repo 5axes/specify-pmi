@@ -1632,6 +1632,17 @@ fn set_aside(analysis: &Value, answers: &Map<String, Value>) -> (Value, Map<Stri
         {
             let faces = faces_of(item, "faces");
             let id = format!("datum.{letter}");
+            // A datum the file sets up by targets none of which haecceity finds on a face (one
+            // on a vertex, or off the part) is the file's, on no faces: given as none, so no
+            // default places its letter and no frame cites it. Nothing is guessed.
+            if faces.is_empty()
+                && item["targets_left_out"].is_array()
+                && item["plane"].get("normal").is_none()
+                && !given.contains_key(&id)
+            {
+                given.insert(id, Value::Array(Vec::new()));
+                continue;
+            }
             if !faces.is_empty() && !given.contains_key(&id) {
                 // A file datum the rules cannot take as an answer (faces that form no one
                 // datum feature, NIST FTC-09's E) still names its row; only its controls'

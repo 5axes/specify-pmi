@@ -2378,3 +2378,90 @@ fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
         write(&part, &all, true);
     }
 }
+
+/// NIST CTC-02 with datum C's only target, C1, moved off any one face (#317 review): onto a
+/// vertex of the part, or off the part. haecceity finds no face for it, so C is the file's
+/// datum on no faces, its row says why, no default places C and no frame cites it, and Save
+/// with every suggestion accepted succeeds. Nothing is guessed.
+#[test]
+fn ctc02_a_datum_whose_targets_lie_on_no_face_is_said_never_guessed() {
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(
+            &std::fs::read(common::fixtures().join("nist/nist_ctc_02_asme1_ap242.stp.gz")).unwrap()
+                [..],
+        ),
+        &mut text,
+    )
+    .unwrap();
+    let c1 = "#20111=CARTESIAN_POINT('',(0.,9.777815458,-280.));";
+    assert!(text.contains(c1));
+    for (case, moved, why) in [
+        (
+            "vertex",
+            "#20111=CARTESIAN_POINT('',(-150.,755.,-28.6051637141653));",
+            "target C1 lies on an edge or vertex (faces ",
+        ),
+        (
+            "off the part",
+            "#20111=CARTESIAN_POINT('',(0.,9.777815458,-2800.));",
+            "target C1 lies on no face of the part",
+        ),
+    ] {
+        let part = load_bytes("ctc02.stp", text.replace(c1, moved).into_bytes()).unwrap();
+        let analysis = api::analyse(&part).unwrap();
+        let c = analysis["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["kind"] == "datum" && e["type"] == "C")
+            .unwrap();
+        assert_eq!(c["faces"], json!([]), "{case}");
+        let shown = c["text"].as_str().unwrap();
+        assert!(
+            shown.starts_with("datum C: on no faces found (") && shown.contains(why),
+            "{case}: {shown}"
+        );
+        for r in analysis["table"]["rows"].as_array().unwrap() {
+            let id = r["id"].as_str().unwrap();
+            if id.starts_with("hole.frame:") && r["state"] == "gap" {
+                let suggestion = r["suggestion"].as_str().unwrap();
+                assert!(!suggestion.contains('C'), "{case}: {r}");
+            }
+        }
+        let scratch = scratch(&format!("ctc02-c-{}", case.replace(' ', "-")));
+        let output = scratch.join("saved.step");
+        let answers = map(json!({"part.material":"6061-T6"}));
+        let result = cli_write_result(
+            &part_at(&part, &scratch),
+            &analysis,
+            &answers,
+            &output,
+            true,
+        );
+        assert!(
+            result.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let after = api::analyse(&load(&output, None).unwrap()).unwrap();
+        assert!(
+            !after["existing"].as_array().unwrap().iter().any(|e| {
+                e["type"] == "Position"
+                    && e["datums"]
+                        .as_array()
+                        .is_some_and(|d| d.contains(&json!("C")))
+                    && e["provenance"] == "specify-core:written:v1"
+            }),
+            "{case}: a written position cites C"
+        );
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+}
+
+/// `part`, written to a file in `dir` so the command line can read it.
+fn part_at(part: &LoadedPart, dir: &Path) -> LoadedPart {
+    let path = dir.join("input.stp");
+    std::fs::write(&path, part.bytes.as_slice()).unwrap();
+    load(&path, None).unwrap()
+}
