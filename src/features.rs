@@ -388,18 +388,15 @@ pub(crate) fn recognise_with_accounting(
                 family_ids.push(None);
                 continue;
             }
-            let found = object(family, record)?;
             let mut feature = Feature {
                 id: feature_id(family, &faces),
                 family: family.clone(),
-                record: published_record(family, found.clone())?,
+                record: published_record(family, object(family, record)?),
                 faces,
                 members: Vec::new(),
                 notes: Vec::new(),
             };
-            if !walled_end_planes(&found, &mut feature)? && !found.contains_key("end_lo") {
-                refine_owned_end_planes(loaded, &mut feature)?;
-            }
+            end_planes(&mut feature);
             family_ids.push(Some(feature.id.clone()));
             features.push(feature);
         }
@@ -471,7 +468,7 @@ pub(crate) fn recognise_with_accounting(
                 continue;
             }
             record.insert("kind".into(), Value::String(kind.to_string()));
-            let record = published_record(family, record)?;
+            let record = published_record(family, record);
             features.push(Feature {
                 id: feature_id(&format!("{family}.{kind}"), &faces),
                 family: family.to_string(),
@@ -513,65 +510,7 @@ pub(crate) fn axis_direction(value: &Value) -> Option<V3> {
     }
 }
 
-type EndPlanes = (V3, [V3; 2]);
-
-/// File-coordinate end planes from the published record alone. Also used on saved analysis
-/// JSON, which can predate the derived end_* fields. A bad coordinate is a named refusal.
-pub(crate) fn end_planes(
-    family: &str,
-    record: &Map<String, Value>,
-) -> Result<Option<EndPlanes>, FeatureError> {
-    if !matches!(family, "slots" | "channels") {
-        return Ok(None);
-    }
-    let bad = |field: &str| FeatureError::Records {
-        family: family.into(),
-        reason: format!("invalid or missing published {field} for end planes"),
-    };
-    if record
-        .get("_local")
-        .and_then(Value::as_array)
-        .is_some_and(|fields| fields.iter().any(|field| field == "long_axis"))
-    {
-        return Err(FeatureError::Records {
-            family: family.into(),
-            reason: "legacy frame-local end planes need reanalysis with recognition schema 6"
-                .into(),
-        });
-    }
-    let vector = |field: &str| {
-        record
-            .get(field)
-            .and_then(axis_direction)
-            .ok_or_else(|| bad(field))
-    };
-    let number = |field: &str| {
-        record
-            .get(field)
-            .and_then(Value::as_f64)
-            .filter(|x| x.is_finite())
-            .ok_or_else(|| bad(field))
-    };
-    let direction = vector("long_axis")?;
-    let origin = if record.contains_key("origin") {
-        // Converted records can mix letters and vectors; every scalar shares this origin.
-        vector("origin")?
-    } else if record.get("long_axis").is_some_and(Value::is_string) {
-        [0.0; 3]
-    } else {
-        return Err(bad("origin"));
-    };
-    let levels = [number("lo")?, number("hi")?];
-    Ok(Some((
-        direction,
-        levels.map(|level| std::array::from_fn(|i| origin[i] + level * direction[i])),
-    )))
-}
-
-fn published_record(
-    family: &str,
-    mut record: Map<String, Value>,
-) -> Result<Map<String, Value>, FeatureError> {
+fn published_record(family: &str, mut record: Map<String, Value>) -> Map<String, Value> {
     if family == "plates" {
         // quiddity-rust#134 restores projected edge strips to plate centres. Their
         // integration differs below a nanometre between native and WASM. Publish
@@ -584,101 +523,26 @@ fn published_record(
             }
         }
     }
-    if let Some((direction, [lo, hi])) = end_planes(family, &record)?
-        && (record.contains_key("origin") || !record.get("long_axis").is_some_and(Value::is_string))
+    record
+}
+
+/// A slot's or channel's end planes: square to the long axis (published as `end_direction`)
+/// through quiddity's exact centre-line end points (`end_lo`, `end_hi`, already in the
+/// record; the scalar `lo`/`hi` are on a 0.01-mm grid). An end need not be one wall.
+fn end_planes(feature: &mut Feature) {
+    if !matches!(feature.family.as_str(), "slots" | "channels") {
+        return;
+    }
+    let ends = ["end_lo", "end_hi"]
+        .iter()
+        .all(|key| feature.record.get(*key).and_then(axis_direction).is_some());
+    if let Some(direction) = feature.record.get("long_axis").and_then(axis_direction)
+        && ends
     {
-        // Keep ordinary file-axis payloads unchanged; the datum rule decodes them directly.
-        record.insert("end_direction".into(), serde_json::json!(direction));
-        record.insert("end_lo".into(), serde_json::json!(lo));
-        record.insert("end_hi".into(), serde_json::json!(hi));
+        feature
+            .record
+            .insert("end_direction".into(), serde_json::json!(direction));
     }
-    Ok(record)
-}
-
-/// Published slot and channel coordinates are on a 0.01-mm grid. Where quiddity found a
-/// planar wall closing each end (`end_walls`), the end planes pass through its exact
-/// centre-line end points (`end_lo`, `end_hi`), square to the long axis. Whether it did is
-/// returned; without both walls the published-record fallback above stays.
-fn walled_end_planes(
-    found: &Map<String, Value>,
-    feature: &mut Feature,
-) -> Result<bool, FeatureError> {
-    let walled = found
-        .get("end_walls")
-        .and_then(Value::as_array)
-        .is_some_and(|walls| walls.len() == 2 && walls.iter().all(Value::is_u64));
-    let (Some(lo), Some(hi)) = (found.get("end_lo"), found.get("end_hi")) else {
-        return Ok(false);
-    };
-    if !walled {
-        return Ok(false);
-    }
-    let Some((direction, _)) = end_planes(&feature.family, found)? else {
-        return Ok(false);
-    };
-    feature
-        .record
-        .insert("end_direction".into(), serde_json::json!(direction));
-    feature.record.insert("end_lo".into(), lo.clone());
-    feature.record.insert("end_hi".into(), hi.clone());
-    Ok(true)
-}
-
-/// Oriented slots carry no `end_walls` or end points from quiddity yet: for them only, use
-/// the planes of the end walls the slot itself claims (quiddity #100 and #91). Slots without
-/// planar end walls retain the published-record fallback above; no search can borrow another
-/// feature's wall.
-fn refine_owned_end_planes(loaded: &LoadedPart, feature: &mut Feature) -> Result<(), FeatureError> {
-    let Some((direction, ends)) = end_planes(&feature.family, &feature.record)? else {
-        return Ok(());
-    };
-    let mut walls = Vec::new();
-    for end in ends {
-        let planes: Vec<_> = feature
-            .faces
-            .iter()
-            .filter_map(|&id| {
-                let Surface::Plane { frame } = &loaded.part.faces[id].surface else {
-                    return None;
-                };
-                if haecceity::geom::dot(frame.z, direction).abs() < 0.999999 {
-                    return None;
-                }
-                let offset = haecceity::geom::dot(
-                    std::array::from_fn(|i| frame.origin[i] - end[i]),
-                    direction,
-                );
-                // Half a publication grid step, plus the existing geometry floor.
-                (offset.abs() <= 0.005001).then_some(frame)
-            })
-            .collect();
-        let [wall] = planes.as_slice() else {
-            // Unproved/ambiguous ownership: keep the published end plane.
-            return Ok(());
-        };
-        walls.push(*wall);
-    }
-    if haecceity::geom::dot(walls[0].z, walls[1].z).abs() < 1.0 - 1e-9 {
-        return Ok(());
-    }
-    // A converted prismatic section's sampled direction can differ slightly from the
-    // native wall normal. Publish the native plane, not a point projected on that sample.
-    let sign = if haecceity::geom::dot(walls[0].z, direction) < 0.0 {
-        -1.0
-    } else {
-        1.0
-    };
-    let direction = walls[0].z.map(|x| sign * x);
-    feature
-        .record
-        .insert("end_direction".into(), serde_json::json!(direction));
-    feature
-        .record
-        .insert("end_lo".into(), serde_json::json!(walls[0].origin));
-    feature
-        .record
-        .insert("end_hi".into(), serde_json::json!(walls[1].origin));
-    Ok(())
 }
 
 /// A record as a JSON object, or a refusal naming the family.
@@ -786,54 +650,14 @@ mod tests {
             .unwrap()
             .clone()
         });
-        let published = records
-            .clone()
-            .map(|r| published_record("plates", r).unwrap());
+        let published = records.clone().map(|r| published_record("plates", r));
         assert_eq!(published[0], published[1]);
         assert_eq!(published[0]["u"], 0.0);
         assert_eq!(published[0]["v"], 0.190839);
         for key in ["lo", "hi", "body_key"] {
             assert_eq!(published[0][key], records[0][key]);
         }
-        assert_eq!(
-            published_record("bosses", records[0].clone()).unwrap(),
-            records[0]
-        );
-    }
-
-    #[test]
-    fn published_end_planes_decode_letters_vectors_and_refuse_missing_origins() {
-        let aligned = json!({"long_axis":"y", "lo":2.0, "hi":8.0});
-        assert_eq!(
-            end_planes("slots", aligned.as_object().unwrap()).unwrap(),
-            Some(([0.0, 1.0, 0.0], [[0.0, 2.0, 0.0], [0.0, 8.0, 0.0]]))
-        );
-        let mut converted =
-            json!({"long_axis":[0.6,0.8,0.0], "origin":[10.0,20.0,30.0], "lo":-5.0, "hi":5.0});
-        assert_eq!(
-            end_planes("channels", converted.as_object().unwrap()).unwrap(),
-            Some(([0.6, 0.8, 0.0], [[7.0, 16.0, 30.0], [13.0, 24.0, 30.0]]))
-        );
-        converted["long_axis"] = json!("z");
-        assert_eq!(
-            end_planes("slots", converted.as_object().unwrap()).unwrap(),
-            Some(([0.0, 0.0, 1.0], [[10.0, 20.0, 25.0], [10.0, 20.0, 35.0]]))
-        );
-        converted["long_axis"] = json!([0.6, 0.8, 0.0]);
-        converted.as_object_mut().unwrap().remove("origin");
-        assert!(
-            end_planes("slots", converted.as_object().unwrap())
-                .unwrap_err()
-                .to_string()
-                .contains("origin")
-        );
-        converted["long_axis"] = json!("a");
-        assert!(
-            end_planes("slots", converted.as_object().unwrap())
-                .unwrap_err()
-                .to_string()
-                .contains("long_axis")
-        );
+        assert_eq!(published_record("bosses", records[0].clone()), records[0]);
     }
 
     fn hole(id: &str, diameter: f64, axis: [f64; 3]) -> Feature {
