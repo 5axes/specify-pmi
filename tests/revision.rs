@@ -691,11 +691,12 @@ fn a_face_pushed_5_mm_that_no_feature_holds_is_a_face_change_with_its_offset() {
         ("moved", "plane", Some([0.0, 0.0, 1.0]))
     );
     assert_eq!(top.offset, Some(5.0), "outward along +Z: {top:?}");
-    // The four sides grow 20 → 25 high, in the same plane: the surface is unchanged.
+    // The four sides grow 20 → 25 high, in the same plane: the surface is unchanged, so
+    // quiddity reports no offset (an offset within its tolerance is absent, not 0).
     let sides: Vec<_> = r
         .other_faces
         .iter()
-        .filter(|f| f.area.is_some() && f.offset == Some(0.0))
+        .filter(|f| f.area.is_some() && f.offset.is_none())
         .collect();
     assert_eq!(sides.len(), 4, "{:#?}", r.other_faces);
     assert!(sides.iter().all(|f| f.class == "adapted"));
@@ -738,7 +739,7 @@ fn a_side_pushed_on_a_part_the_holes_anchor_is_found_after_the_alignment() {
     // The other four planes only trimmed (top, bottom, front, back: 60 → 65 long); the holes and
     // the −X side are unchanged.
     assert_eq!(r.other_faces.len(), 5, "{:#?}", r.other_faces);
-    assert!(r.other_faces[1..].iter().all(|f| f.offset == Some(0.0)));
+    assert!(r.other_faces[1..].iter().all(|f| f.offset.is_none()));
     assert_eq!(r.unchanged_faces, 5);
     assert_eq!(r.context_faces, 0);
     assert_eq!(r.faces.get(&5), Some(&"changed"));

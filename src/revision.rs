@@ -166,6 +166,10 @@ pub struct FaceChange {
     pub axis_move: Option<[f64; 3]>,
     /// The face's area centroid (the new one's; the old one's for a removed face).
     pub at: [f64; 3],
+    /// The same surface in the same place, only its boundary changed (quiddity's
+    /// `Entry::trimmed`).
+    #[serde(skip)]
+    trimmed: bool,
 }
 
 /// A requirement the new file states on a feature that moved or changed size: it still
@@ -1303,14 +1307,10 @@ pub fn diff_with_options(
         // A feature's centroid moves when material is cut from it or its holes are resized; it
         // has moved only when its faces have (see `in_place`).
         let mut changes = e.changes.clone();
-        let moved = old_features
-            .iter()
-            .find(|f| &f.id == old_id)
-            .and_then(|f| faces_moved(&f.faces, &corr));
         if e.class == Class::Adapted
             && changes.contains_key("position")
             && corr.alignment.found
-            && moved == Some(false)
+            && e.moved == Some(false)
         {
             changes.remove("position");
         }
@@ -1320,17 +1320,9 @@ pub fn diff_with_options(
         let mut class = e.class;
         if !corr.alignment.found
             && e.class == Class::Carried
-            && moved == Some(true)
-            && let Some(n) = &e.new
-            && let (Some(was), Some(now)) = (
-                old_q.fingerprints.features.iter().find(|f| f.id == e.old),
-                new_q.fingerprints.features.iter().find(|f| &f.id == n),
-            )
-            && let (Some(p0), Some(p1)) = (was.position, now.position)
-            && let Ok(change) =
-                serde_json::from_value::<qc::Change>(serde_json::json!({"old": p0, "new": p1}))
+            && let Some(change) = &e.unaligned_position
         {
-            changes.insert("position".into(), change);
+            changes.insert("position".into(), change.clone());
             class = Class::Adapted;
         }
         let class = match class {
@@ -1529,7 +1521,7 @@ pub fn diff_with_options(
     // A face only trimmed by its neighbours' moves stays plain, so the moved face stands out.
     for c in &other_faces {
         match (c.class.as_str(), c.old, c.new) {
-            ("adapted" | "moved", Some(o), Some(n)) if !c.trimmed() => {
+            ("adapted" | "moved", Some(o), Some(n)) if !c.trimmed => {
                 face_class.entry(n).or_insert("changed");
                 gone.push(o);
             }
@@ -1756,7 +1748,6 @@ fn other_faces(
         area: f64,
         centroid: [f64; 3],
         direction: Option<[f64; 3]>,
-        origin: Option<[f64; 3]>,
         radius: Option<f64>,
     }
     let described = |a: &Value| -> Result<Vec<Option<Face>>> {
@@ -1771,7 +1762,6 @@ fn other_faces(
                     area,
                     centroid,
                     direction: f.direction,
-                    origin: f.origin,
                     radius: f.radius,
                 })
             })
@@ -1807,8 +1797,6 @@ fn other_faces(
         [0, 1, 2]
             .map(|i| a.rotation[i][0] * d[0] + a.rotation[i][1] * d[1] + a.rotation[i][2] * d[2])
     };
-    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    let sub = |u: [f64; 3], v: [f64; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
     let round = |x: f64| {
         let r = (x * 1e6).round() / 1e6;
         if r == 0.0 { 0.0 } else { r }
@@ -1846,6 +1834,7 @@ fn other_faces(
             } else {
                 f.centroid
             }),
+            trimmed: false,
         }
     };
     // Whether a feature holds a face's neighbour (any of them, or every one) on that side.
@@ -1925,26 +1914,12 @@ fn other_faces(
                     .zip(now.radius)
                     .map(|(x, y)| [round(x), round(y)]);
                 c.was_kind = (was.kind != now.kind).then(|| was.kind.clone());
-                if was.kind == now.kind
-                    && let (Some(d0), Some(d1)) = (was.direction, now.direction)
-                {
-                    let (d0, c0) = (turned(d0), moved(was.centroid));
-                    let tilt = dot(d0, d1).clamp(-1.0, 1.0).acos().to_degrees();
-                    if now.kind == "plane" {
-                        c.offset = Some(round(dot(d1, sub(now.centroid, c0))));
-                        c.tilt = (tilt > 0.01).then(|| round(tilt));
-                    } else if let (Some(o0), Some(o1)) = (was.origin, now.origin) {
-                        // The sideways move of the axis: the new origin's offset from the old
-                        // axis line, perpendicular to it.
-                        let d = sub(o1, moved(o0));
-                        let along = dot(d, d1);
-                        let side = [0, 1, 2].map(|i| d[i] - along * d1[i]);
-                        c.axis_move = Some(round3(side));
-                        let tilt = tilt.min(180.0 - tilt);
-                        c.tilt = (tilt > 0.01).then(|| round(tilt));
-                    }
-                }
-                let trimmed = c.trimmed();
+                // How the surface moved, and whether it only trimmed, are quiddity's.
+                c.offset = e.offset.map(round);
+                c.tilt = e.tilt.map(round);
+                c.axis_move = e.axis_move.map(round3);
+                c.trimmed = e.trimmed;
+                let trimmed = c.trimmed;
                 if carried {
                     unchanged += usize::from(trimmed);
                     if trimmed {
@@ -1979,7 +1954,7 @@ fn other_faces(
         }
     }
     // What moved or changed shape first, then faces only trimmed by their neighbours' changes.
-    out.sort_by_key(FaceChange::trimmed);
+    out.sort_by_key(|c| c.trimmed);
     Ok((out, unchanged, context))
 }
 
@@ -2060,33 +2035,7 @@ fn turn(r: &[[f64; 3]; 3]) -> Option<(f64, String)> {
     Some((degrees, about))
 }
 
-/// Whether any matched old face of a feature has moved, after the parts' alignment (in the
-/// parts' own frames when none was found), as quiddity tells it from exact surface data
-/// (`Entry::moved`); `None` when none of them is matched or none tells.
-fn faces_moved(faces: &[usize], corr: &Correspondence) -> Option<bool> {
-    let told: Vec<bool> = corr
-        .faces
-        .iter()
-        .filter(|e| faces.contains(&e.old) && matches!(e.class, Class::Carried | Class::Adapted))
-        .filter_map(|e| e.moved)
-        .collect();
-    (!told.is_empty()).then(|| told.contains(&true))
-}
-
 impl FaceChange {
-    /// Whether the face is the same surface in the same place and only its area differs.
-    fn trimmed(&self) -> bool {
-        // Only kinds whose placement was compared can be said to have kept it.
-        matches!(self.class.as_str(), "adapted" | "moved")
-            && self.kind != "other"
-            && self.was_kind.is_none()
-            && self.offset.is_none_or(|d| d.abs() < 0.005)
-            && self.tilt.is_none()
-            && self.radius.is_none_or(|[a, b]| (a - b).abs() < 0.005)
-            && self
-                .axis_move
-                .is_none_or(|m| m.iter().all(|x| x.abs() < 0.005))
-    }
     /// The change in a line: `face 7 → 7 (plane, normal (0, 0, 1)): moved 5 mm outward`.
     pub fn line(&self) -> String {
         let name = |i: Option<usize>| i.map_or("—".to_string(), |i| i.to_string());
