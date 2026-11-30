@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Test: the writer's upgrade of an old intent takes the process the file states** (#319). Fixed
+  in rc.2 (the draft limit is the answer's process, else the file's, else machined); now pinned on
+  NIST FTC-07 stating cast: an old intent that located its draft faces is upgraded with the 5°
+  limit, so none is written along its normal, as the review shows.
 - **A change to a stated length reads its tolerance as Call Out does.** "±0.05 mm", with its unit,
   was accepted by Call Out but refused by a change to a stated length ("give a positive ±
   tolerance in millimetres, such as ±0.2"); both now use one reader, so the change writes ±0.05.
