@@ -19,7 +19,7 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   says so, rather than "not used", for any letter). In ± mode the shoulder is
   still proposed, as the face lengths are measured from. Without B the thumbwheel's lengths are
   planned from its end face. With no datum on an axis, quiddity's planner (TEMPORARILY pinned to
-  its origin-flat-end head, 0e770e59) measures from the flat end of the axis, so a part whose
+  its v0.7.0-rc.7 candidate, 821ea972) measures from the flat end of the axis, so a part whose
   min end is curved (cgb203) keeps its lengths without B. Re-based, none lost: GRM-05's lengths
   run from its end face 3 (14, 19, 32) instead of the shoulder 2 (14, 5) and 3 (32); the pin's
   plane 2 is 12 from end face 6, not 20 from the shoulder 1; LM10UU's four groove lengths are
