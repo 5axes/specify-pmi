@@ -1201,8 +1201,17 @@ impl Lines {
                 "the plan supplied no writable PMI on this feature",
                 String::as_str,
             );
-            self.not_written
-                .push(format!("answer {id} ({value}): {reason}; remains open"));
+            // A row held because it is measured from a datum's simulated plane: the answer is
+            // neither written nor stored (ADR P11 keeps no answer that writes PMI), so say so.
+            if reason.contains("simulated plane") {
+                self.not_written.push(format!(
+                    "answer {id} ({value}): NOT kept, neither written nor stored: {reason}; \
+                     the row reopens open, with its suggestion"
+                ));
+            } else {
+                self.not_written
+                    .push(format!("answer {id} ({value}): {reason}; remains open"));
+            }
         }
         deliberate
     }

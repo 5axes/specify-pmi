@@ -113,6 +113,7 @@ const KNOWN: &[(&str, &str)] = &[
     // faces) are held, each said in the Save's report, until haecceity can relate a location to
     // the file's datum (quiddity 0.7.0-rc.7), so they reopen open (#317). The feature table's
     // CTC-02 tests check that the rows left open are exactly those the report says it held.
+    // Until quiddity rc.7: remove with the PR that lifts the hold.
     ("nist/nist_ctc_02_asme1_ap242#0", "rows left open"),
 ];
 

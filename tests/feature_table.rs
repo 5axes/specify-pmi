@@ -1598,7 +1598,7 @@ fn ctc04_a_length_from_datum_e_keeps_its_id_across_save() {
 
 /// The rows a Save held, unwritten, because they locate from a datum's simulated plane (NIST
 /// CTC-02's B), as its report says each: an answer (`answer <id> (...): ... written once the
-/// writer can locate from a datum ...; remains open`), or a general row by its planner id
+/// writer can locate from a datum ...; the row reopens open ...`), or a general row by its planner id
 /// (`... location dim:datum:B/to/hole:117.431.589.590/0 is measured from ...`).
 fn held_from_datum_planes(report: &Value, accepted: &BTreeSet<String>) -> BTreeSet<String> {
     let lines: Vec<&str> = report["not_written"]
@@ -2368,4 +2368,53 @@ fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
         );
         write(&part, &all, true);
     }
+}
+
+/// An explicit answer on a row held because it locates from a datum's simulated plane (CTC-02's
+/// B) is neither written nor stored, and the report says so in so many words: NOT kept, and why.
+#[test]
+fn an_answer_on_a_row_held_from_a_datum_plane_is_reported_not_kept() {
+    let part = fixture("nist/nist_ctc_02_asme1_ap242.stp.gz");
+    let analysis = api::analyse(&part).unwrap();
+    let held = analysis["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("location:holes:4.6.13.19-"))
+                && r["suggestion"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("from B"))
+        })
+        .expect("a row located from B");
+    let id = held["id"].as_str().unwrap();
+    // The person's own tolerance on it (called out), not the suggestion.
+    let answers = map(json!({"part.material": "6061-T6", id: "±0.05"}));
+    let scratch = scratch("ctc02-held-answer");
+    let report = cli_write(
+        &part,
+        &analysis,
+        &answers,
+        &scratch.join("ctc02.step"),
+        false,
+    );
+    let line = report["not_written"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|l| l.starts_with(&format!("answer {id} (")))
+        .unwrap_or_else(|| panic!("{id} is reported: {report}"));
+    assert!(line.contains("NOT kept"), "{line}");
+    assert!(line.contains("datum B's simulated plane"), "{line}");
+    let saved = load(&scratch.join("ctc02.step"), None).unwrap();
+    let reopened = api::analyse(&saved).unwrap();
+    assert!(
+        reopened["resume"]["answers"].get(id).is_none(),
+        "not stored: {}",
+        reopened["resume"]
+    );
+    std::fs::remove_dir_all(scratch).unwrap();
 }
