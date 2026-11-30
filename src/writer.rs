@@ -3175,6 +3175,16 @@ fn part_pmi_observed(
     // intent here; a caller's hand-authored dimensions remain authoritative as stated.
     // Rule-produced General rows always carry a feature key (empty for plane levels).
     let original_general = &intent.general;
+    // The process is the questions' own: the answer, else (where the file's PMI stays, in Add
+    // mode) the one the file states. The upgrade's draft limit and the finish follow it.
+    let stated_process = crate::process::read_pmi(before)
+        .filter(|f| f.source != "default" && mode == Mode::Add)
+        .and_then(|f| f.value.as_str().and_then(crate::process::normalised));
+    let current_process = intent
+        .part
+        .get(crate::process::INTENT_KEY)
+        .and_then(Json::as_str)
+        .or(stated_process);
     let mut upgraded;
     let mut lines = Lines::default();
     let intent = if !intent
@@ -3197,13 +3207,9 @@ fn part_pmi_observed(
         }
         match crate::dimensioning::input(&loaded.part) {
             Ok(mut input) => {
-                // Draft follows the intent's process (the answer), else machined.
+                // Draft follows the process: the answer, else the file's, else machined.
                 input.policy.draft_angle_max_deg = crate::process::draft_angle_max_deg(
-                    intent
-                        .part
-                        .get(crate::process::INTENT_KEY)
-                        .and_then(Json::as_str)
-                        .unwrap_or(crate::process::MACHINED),
+                    current_process.unwrap_or(crate::process::MACHINED),
                 );
                 crate::dimensioning::upgrade(input, &mut upgraded, same_general_measurement)
                     .map_err(WriteError::Failed)?;
@@ -3259,16 +3265,6 @@ fn part_pmi_observed(
         intent
     };
     // A finish on a printed, moulded or cast part is as made: no material is removed for it.
-    // The process is the questions' own: the answer, else (where the file's PMI stays, in Add
-    // mode) the one the file states.
-    let stated_process = crate::process::read_pmi(before)
-        .filter(|f| f.source != "default" && mode == Mode::Add)
-        .and_then(|f| f.value.as_str().and_then(crate::process::normalised));
-    let current_process = intent
-        .part
-        .get(crate::process::INTENT_KEY)
-        .and_then(Json::as_str)
-        .or(stated_process);
     let removal = if current_process.is_some_and(crate::process::removes_no_material) {
         MaterialRemoval::NotAllowed
     } else {
