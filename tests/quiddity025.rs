@@ -37,13 +37,13 @@ const PLAN_DIFFERENCES: &[(&str, &str, &str, &str)] = &[
     (
         "chamfer",
         "added",
-        r#"{"kind":"location","faces":[2,6],"distance":7.400000000000004,"reference":[0,1],"general":true,"upper":0.2,"lower":-0.2}"#,
+        r#"{"kind":"location","faces":[2,6],"distance":7.4,"reference":[0,1],"general":true,"upper":0.2,"lower":-0.2}"#,
         TANGENT_END,
     ),
     (
         "chamfer",
         "added",
-        r#"{"kind":"location","faces":[4],"distance":1.6249999999999996,"reference":[0,1],"general":true,"upper":0.1,"lower":-0.1}"#,
+        r#"{"kind":"location","faces":[4],"distance":1.625,"reference":[0,1],"general":true,"upper":0.1,"lower":-0.1}"#,
         TANGENT_END,
     ),
     (
@@ -221,6 +221,12 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                         // Anonymous plane rows can acquire the shared support's name;
                         // physical endpoints, nominal and tolerance remain authoritative.
                         map.shift_remove("feature");
+                        // A planned span's last digits differ by platform libm (CI Linux gave
+                        // 4.8999999999999995 and 1.625 where macOS gives 4.9 and
+                        // 1.6249999999999996); compare spans to 1e-9 mm.
+                        if let Some(d) = map.get("distance").and_then(Value::as_f64) {
+                            map.insert("distance".into(), json!((d * 1e9).round() / 1e9));
+                        }
                         if r["kind"] == "location"
                             && r["faces"]
                                 .as_array()
