@@ -2157,6 +2157,22 @@ fn verify(
                     .filter(|k| !shared.contains(k))
                     .filter(|k| !on_targets.iter().any(|t| k.starts_with(t.as_str())))
                     .collect();
+                // Its planned datum feature is written only when something else names it.
+                let unwritten: BTreeSet<String> = new
+                    .datums
+                    .iter()
+                    .filter(|d| {
+                        old.datums
+                            .iter()
+                            .any(|o| o.label() == d.label() && !o.targets().is_empty())
+                    })
+                    .filter_map(|d| new.features.get(d.feature()?.0))
+                    .flat_map(|f| {
+                        let mut alone = PartPmi::default();
+                        alone.features.push(f.clone());
+                        keys(&alone)
+                    })
+                    .collect();
                 for d in differences_as_stated(old, read) {
                     if !d.contains(" only in the second: ") {
                         problems.push(format!("part {i}: lost: {d}"));
@@ -2169,6 +2185,7 @@ fn verify(
                 problems.extend(
                     expected
                         .into_iter()
+                        .filter(|k| !unwritten.contains(k))
                         .map(|k| format!("part {i}: written but not read back: {k}")),
                 );
             }
