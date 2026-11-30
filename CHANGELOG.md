@@ -14,7 +14,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   planner as specified, so it retires its General size there; an external thread or knurl tells
   it the diameter it sits on the same way. The answer, thread or knurl is still written as before
   and is the only statement of that diameter. An unanswered turned diameter keeps its General
-  size. Pinned on GRM-03 before Save, in the file read back and saved again.
+  size. Pinned on GRM-03 before Save, in the file read back and saved again. A file already saved
+  by 0.4.0-rc.2 or rc.3 keeps the extra General sizes it states (they are the file's own
+  dimensions); remove them in the review to clear them. A knurl the writer cannot state (a
+  pattern other than straight or diamond, or a non-standard pitch without its teeth, depth and
+  fillet) leaves its step's General size in place.
 - **Test renamed** (#319): `location_axes_follow_the_reference_face_after_the_unmeasured_one` is
   `written_dimension_origins_agree_whichever_face_comes_first`; with no planner frame it checks no
   location axis, only that both face orders write the same origins.

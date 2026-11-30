@@ -204,7 +204,10 @@ pub(super) fn specified_rows(
 /// A row of another size kind (a length on the same faces) states none.
 fn feature_size<'i>(input: &'i Input, r: &Map<String, Value>) -> Option<&'i FeatureSize> {
     let faces = ids(r, "faces");
+    let kind = r.get("kind").and_then(Value::as_str);
+    // A size row, or a thread or knurl callout on the diameter; never a location (review of #343).
     if faces.is_empty()
+        || matches!(kind, Some("location"))
         || on_holes(input, &faces)
         || r.get("size_kind")
             .and_then(Value::as_str)
@@ -223,6 +226,26 @@ fn feature_size<'i>(input: &'i Input, r: &Map<String, Value>) -> Option<&'i Feat
 /// so specified-wins retires the General size it would add under the callout. The callout
 /// itself carries the diameter, so these rows are not written: their ids join `told`, which
 /// `apply` leaves out of the plan.
+/// Whether the writer can state a knurl row (`writer::knurl`): straight or diamond, and either a
+/// pitch the knurling standard derives its teeth, depth and fillet from or those stated. A knurl
+/// it cannot write states no diameter, so its step keeps its General size (review of #343).
+fn knurl_writable(r: &Map<String, Value>) -> bool {
+    let num = |k: &str| r.get(k).and_then(Value::as_f64);
+    let Some(pattern) = r.get("pattern").and_then(Value::as_str) else {
+        return false;
+    };
+    if !matches!(pattern, "straight" | "diamond") {
+        return false;
+    }
+    let (Some(pitch), Some(diameter)) = (num("pitch"), num("diameter")) else {
+        return false;
+    };
+    crate::standards::knurl_parameters(pattern, pitch, diameter).is_ok()
+        || ["teeth", "tooth_depth", "root_fillet"]
+            .iter()
+            .all(|k| r.get(*k).is_some_and(|v| !v.is_null()))
+}
+
 pub(super) fn carried_sizes(input: &mut Input, intent: &Intent, told: &mut BTreeSet<String>) {
     for r in &intent.requirements {
         let text = |k| r.get(k).and_then(Value::as_str);
@@ -230,7 +253,7 @@ pub(super) fn carried_sizes(input: &mut Input, intent: &Intent, told: &mut BTree
             || text("kind") == Some("knurl")
             || (text("kind") == Some("note")
                 && matches!(text("type"), Some("external thread" | "knurl")));
-        if !callout {
+        if !callout || (text("kind") == Some("knurl") && !knurl_writable(r)) {
             continue;
         }
         let Some(s) = feature_size(input, r) else {
