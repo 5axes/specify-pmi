@@ -207,6 +207,7 @@ pub(super) fn keep_untouched(
     before: &PartPmi,
     replaced: &BTreeMap<String, Vec<(String, usize)>>,
     nominals: &BTreeMap<String, f64>,
+    written_unit: &haecceity::pmi::LengthUnit,
 ) -> Result<(), crate::writer::WriteError> {
     use haecceity::pmi::DimTolerance;
     let faces = |p: &PartPmi, f: haecceity::pmi::FeatureId| crate::existing::faces_of(p, &[f]);
@@ -254,7 +255,7 @@ pub(super) fn keep_untouched(
                     };
                     if let Some(value) = nominals.get(id) {
                         let new = &mut pmi.dimensions[j];
-                        new.nominal = Some(crate::writer::mm(*value)?);
+                        new.nominal = Some(crate::writer::mm(*value, written_unit)?);
                         if let Some(class) = class {
                             // The class alone, as the file had it: no deviations in its place.
                             new.tolerance = DimTolerance::Fit {
