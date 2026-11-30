@@ -94,6 +94,24 @@ pub fn is_error(value: &Value) -> bool {
         && value.get("message").is_some_and(Value::is_string)
 }
 
+/// Backfills each captured hole's bore faces (`HoleRecord.bore_faces`, which analyses from
+/// before quiddity 0.7.0-rc.4 lack) from live holes (`{id, bore_faces}`): the live hole of
+/// the same id, else the one whose bore lies among the captured hole's faces.
+pub fn with_bore_faces(features: &mut [Value], holes: &[Value]) {
+    for f in features.iter_mut().filter(|f| f["family"] == "holes") {
+        let faces = f["faces"].as_array().cloned().unwrap_or_default();
+        let found = holes.iter().find(|h| h["id"] == f["id"]).or_else(|| {
+            holes.iter().find(|h| {
+                let bores = h["bore_faces"].as_array().unwrap();
+                !bores.is_empty() && bores.iter().all(|b| faces.contains(b))
+            })
+        });
+        if let Some(h) = found {
+            f["record"]["bore_faces"] = h["bore_faces"].clone();
+        }
+    }
+}
+
 /// One captured case: an input file of one part, a file of several parts (its file-level
 /// artifacts: `parts`, the refused `analysis`, `write`, `readback`), or one part of such a
 /// file (`name` ending `#k`).
@@ -300,21 +318,7 @@ impl Case {
                 .any(|f| f["family"] == "holes" && f["record"].get("bore_faces").is_none())
             && let Some(live) = self.live_facts()
         {
-            // Each hole's bore faces (`HoleRecord.bore_faces`): the live hole of the same id,
-            // else the one whose bore lies among the captured hole's faces.
-            let holes = live["holes"].as_array().unwrap();
-            for f in features.iter_mut().filter(|f| f["family"] == "holes") {
-                let faces = f["faces"].as_array().cloned().unwrap_or_default();
-                let found = holes.iter().find(|h| h["id"] == f["id"]).or_else(|| {
-                    holes.iter().find(|h| {
-                        let bores = h["bore_faces"].as_array().unwrap();
-                        !bores.is_empty() && bores.iter().all(|b| faces.contains(b))
-                    })
-                });
-                if let Some(h) = found {
-                    f["record"]["bore_faces"] = h["bore_faces"].clone();
-                }
-            }
+            with_bore_faces(features, live["holes"].as_array().unwrap());
         }
         Some(value)
     }

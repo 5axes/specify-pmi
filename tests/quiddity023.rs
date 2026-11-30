@@ -105,6 +105,15 @@ fn suppressed_od_boss_answers_are_visible_in_stored_and_shared_recovery() {
     legacy["features"] =
         serde_json::from_slice(&std::fs::read(fixture("turned_body_disc.v022.json")).unwrap())
             .unwrap();
+    // The 0.2.2 records predate quiddity's hole bore faces: backfilled from the live holes.
+    let live_holes: Vec<_> = a["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["family"] == "holes")
+        .map(|f| json!({"id": f["id"], "bore_faces": f["record"]["bore_faces"]}))
+        .collect();
+    common::with_bore_faces(legacy["features"].as_array_mut().unwrap(), &live_holes);
     let defaults = rules::with_all_defaults(&a, &seed()).unwrap();
     assert_eq!(
         defaults,
