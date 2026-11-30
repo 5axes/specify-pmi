@@ -173,11 +173,6 @@ fn support(input: &Input, faces: &[usize], groups: &[Support]) -> Option<Support
         })
 }
 
-/// A point's station along `direction`.
-pub(crate) fn station(at: shared::Point, direction: shared::Point) -> f64 {
-    at[0] * direction[0] + at[1] * direction[1] + at[2] * direction[2]
-}
-
 /// The direction a stated location from `from` to `to` measures along: the normal of the plane
 /// it measures from (or to, for an inclined plane), else the principal axis of the larger
 /// offset.

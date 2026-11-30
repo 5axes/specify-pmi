@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::rules::Intent;
 
-use super::{Planned, ids, station};
+use super::{Planned, ids};
 
 pub(super) fn supports_and_groups(
     input: &Input,
@@ -43,46 +43,10 @@ pub(super) fn supports_and_groups(
     for p in &input.patterns {
         groups.insert(p.id(), p.members.clone());
     }
-    // The helper maps IDs into the feature arena; the consumer must populate
-    // groups for all coincident claims in covers, including pattern origins.
-    for r in required {
-        let Kind::Location { to, direction, .. } = &r.kind else {
-            continue;
-        };
-        let level = |s: &Support| station(s.at, *direction);
-        if matches!(r.pattern, Some(shared::PatternRole::Pitch { .. })) {
-            continue;
-        }
-        let mut members = BTreeSet::from([to.feature.clone()]);
-        let mut consumed = BTreeSet::new();
-        for p in &input.patterns {
-            if p.members.iter().all(|id| r.covers.contains(id))
-                && let Some(s) = group_supports.iter().find(|s| s.feature == p.id())
-                && s.body == to.body
-                && (level(s) - level(to)).abs() < 1e-4
-            {
-                members.insert(p.id());
-                consumed.extend(p.members.iter().cloned());
-            }
-        }
-        if consumed.contains(&to.feature) {
-            members.remove(&to.feature);
-        }
-        for s in &supports {
-            if r.covers.contains(&s.feature)
-                && !consumed.contains(&s.feature)
-                && s.body == to.body
-                && (level(s) - level(to)).abs() < 1e-4
-            {
-                members.insert(s.feature.clone());
-            }
-        }
-        if !members.is_empty() && (members.len() > 1 || !members.contains(&to.feature)) {
-            groups.insert(
-                format!("coincident:{}", r.id),
-                members.into_iter().collect(),
-            );
-        }
+    // Every coincident claim's members, pattern origins in place of their members: quiddity's
+    // (`dimensioning::coincident`), keyed here as `coincident:<id>`.
+    for (id, members) in shared::coincident(input, required) {
+        groups.insert(format!("coincident:{id}"), members);
     }
     (supports, groups)
 }
