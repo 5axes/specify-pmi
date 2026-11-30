@@ -2118,9 +2118,34 @@ fn verify(
                             || k.starts_with("datum only in the second: ")
                     })
                     .collect();
+                // A planned datum whose letter the file sets up by targets resolves to the
+                // file's datum (haecceity's add, on the faces its targets lie on): nothing new.
+                let on_targets: Vec<String> = old
+                    .datums
+                    .iter()
+                    .filter(|d| !d.targets().is_empty())
+                    .map(|d| format!("datum only in the second: {} ", d.label().as_str()))
+                    .collect();
                 let mut expected: Vec<String> = keys(new)
                     .into_iter()
                     .filter(|k| !shared.contains(k))
+                    .filter(|k| !on_targets.iter().any(|t| k.starts_with(t.as_str())))
+                    .collect();
+                // Its planned datum feature is written only when something else names it.
+                let unwritten: BTreeSet<String> = new
+                    .datums
+                    .iter()
+                    .filter(|d| {
+                        old.datums
+                            .iter()
+                            .any(|o| o.label() == d.label() && !o.targets().is_empty())
+                    })
+                    .filter_map(|d| new.features.get(d.feature()?.0))
+                    .flat_map(|f| {
+                        let mut alone = PartPmi::default();
+                        alone.features.push(f.clone());
+                        keys(&alone)
+                    })
                     .collect();
                 for d in differences_as_stated(old, read) {
                     if !d.contains(" only in the second: ") {
@@ -2134,6 +2159,7 @@ fn verify(
                 problems.extend(
                     expected
                         .into_iter()
+                        .filter(|k| !unwritten.contains(k))
                         .map(|k| format!("part {i}: written but not read back: {k}")),
                 );
             }
@@ -2982,6 +3008,7 @@ fn planned_kind(
     features: &mut Features<'_>,
     geometry: &mut Vec<pmi::Geometry>,
     unit: &LengthUnit,
+    letters: &[String],
 ) -> Result<DimensionKind, WriteError> {
     fn resolve(
         id: &str,
@@ -2990,14 +3017,25 @@ fn planned_kind(
         geometry: &mut Vec<pmi::Geometry>,
         cache: &mut std::collections::BTreeMap<String, FeatureId>,
         unit: &LengthUnit,
+        letters: &[String],
     ) -> Result<FeatureId, WriteError> {
         if let Some(id) = cache.get(id) {
             return Ok(*id);
         }
-        let feature = if let Some(members) = planned.groups.get(id) {
+        let feature = if let Some(label) = id.strip_prefix("datum:") {
+            // A location from a datum given by its plane (one its targets set up: NIST CTC-02's
+            // B) is measured from the datum itself, not from the faces its targets lie on: its
+            // end is the datum (`Feature::Datum`), which haecceity's add resolves to the file's.
+            let at = letters.iter().position(|x| x == label).ok_or_else(|| {
+                WriteError::Invalid(format!(
+                    "planner support {id} names datum {label}, which the intent does not define"
+                ))
+            })?;
+            Feature::Datum(pmi::DatumId(at))
+        } else if let Some(members) = planned.groups.get(id) {
             let members = members
                 .iter()
-                .map(|id| resolve(id, planned, f, geometry, cache, unit))
+                .map(|id| resolve(id, planned, f, geometry, cache, unit, letters))
                 .collect::<Result<Vec<_>, _>>()?;
             Feature::Group {
                 members,
@@ -3084,14 +3122,36 @@ fn planned_kind(
     let mut ids = std::collections::BTreeMap::new();
     match &planned.required.kind {
         quiddity::dimensioning::Kind::Size { feature, .. } => {
-            resolve(feature, planned, features, geometry, &mut ids, unit)?;
+            resolve(
+                feature, planned, features, geometry, &mut ids, unit, letters,
+            )?;
         }
         quiddity::dimensioning::Kind::Location { from, to, .. } => {
-            resolve(&from.feature, planned, features, geometry, &mut ids, unit)?;
-            resolve(&to.feature, planned, features, geometry, &mut ids, unit)?;
+            resolve(
+                &from.feature,
+                planned,
+                features,
+                geometry,
+                &mut ids,
+                unit,
+                letters,
+            )?;
+            resolve(
+                &to.feature,
+                planned,
+                features,
+                geometry,
+                &mut ids,
+                unit,
+                letters,
+            )?;
             if let Some([a, b]) = &planned.witnesses {
-                let af = resolve(&a.feature, planned, features, geometry, &mut ids, unit)?;
-                let bf = resolve(&b.feature, planned, features, geometry, &mut ids, unit)?;
+                let af = resolve(
+                    &a.feature, planned, features, geometry, &mut ids, unit, letters,
+                )?;
+                let bf = resolve(
+                    &b.feature, planned, features, geometry, &mut ids, unit, letters,
+                )?;
                 ids.insert(from.feature.clone(), af);
                 ids.insert(to.feature.clone(), bf);
             }
@@ -3102,7 +3162,7 @@ fn planned_kind(
                 } else {
                     &alias
                 };
-                let group = resolve(target, planned, features, geometry, &mut ids, unit)?;
+                let group = resolve(target, planned, features, geometry, &mut ids, unit, letters)?;
                 ids.insert(to.feature.clone(), group);
             }
         }
@@ -3823,7 +3883,7 @@ fn part_pmi_observed(
                 step_stages(&mut planned, || {
                     depth_input.get_or_insert_with(threaded_input).as_ref().ok()
                 });
-                planned_kind(&planned, &mut f, &mut p.geometry, &point_unit)?
+                planned_kind(&planned, &mut f, &mut p.geometry, &point_unit, &letters)?
             };
             // Keep generated measurements at Specify's established six decimal places in mm;
             // sub-nanometre frame-inference noise must not create inspection revisions.

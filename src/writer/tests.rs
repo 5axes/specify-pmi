@@ -474,6 +474,7 @@ fn drill_point_depth_ends_at_the_cylindrical_shoulder_not_the_cone_length() {
         &mut Features(&mut features),
         &mut Vec::new(),
         &LengthUnit::Millimetre,
+        &[],
     )
     .unwrap();
     assert!(matches!(

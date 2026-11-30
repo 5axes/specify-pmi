@@ -75,6 +75,10 @@ const NOTHING: [&str; 5] = [
 /// Datums beyond A, B and C, asked only once the user adds them.
 pub const EXTRA_DATUMS: &str = "DEFGH";
 
+/// The analysis key under which the feature table's plan (the part with its PMI set aside)
+/// keeps the file's datums stated by a plane (`existing::datum_planes`), as `existing` items.
+pub const DATUM_PLANES: &str = "datum_planes";
+
 /// How much each question needs a person, so a part can be reviewed rather than
 /// interrogated: `required` has no default and must be answered; `check` has a default the
 /// rules doubt, with a `reason`; `routine` has a suggested default from a standard or the
@@ -1726,6 +1730,10 @@ fn raw_intent(
                 ("letter", Value::from(x.to_string())),
                 ("faces", Value::from(d.faces.clone())),
             ]);
+            // A datum the file states by its plane: the planner measures from that plane.
+            if let Some(plane) = ctx.file_plane(*x, &d.faces) {
+                item.insert("plane".into(), plane.clone());
+            }
             if d.existing {
                 item.insert("existing".into(), Value::from(true));
             } else {

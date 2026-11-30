@@ -1605,8 +1605,18 @@ pub(crate) fn name_file_pmi(table: &mut FeatureTable, located: &[crate::characte
 /// datums standing for their questions, so the controls are on the faces the file gives them.
 fn set_aside(analysis: &Value, answers: &Map<String, Value>) -> (Value, Map<String, Value>) {
     let mut bare = analysis.clone();
+    // A file datum stated by its plane (one set up by targets on several faces, NIST CTC-02's
+    // B) keeps its plane, so the rules take its faces as that datum.
+    let planes: Vec<Value> = analysis["existing"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["kind"] == "datum" && item["plane"].get("normal").is_some())
+        .cloned()
+        .collect();
     if let Some(object) = bare.as_object_mut() {
         object.insert("existing".into(), Value::Array(Vec::new()));
+        object.insert(crate::rules::DATUM_PLANES.into(), Value::Array(planes));
         object.insert("part".into(), Value::Object(Map::new()));
         object.remove("resume");
         object.remove("table");
@@ -1624,6 +1634,17 @@ fn set_aside(analysis: &Value, answers: &Map<String, Value>) -> (Value, Map<Stri
         {
             let faces = faces_of(item, "faces");
             let id = format!("datum.{letter}");
+            // A datum the file sets up by targets none of which haecceity finds on a face (one
+            // on a vertex, or off the part) is the file's, on no faces: given as none, so no
+            // default places its letter and no frame cites it. Nothing is guessed.
+            if faces.is_empty()
+                && item["targets_left_out"].is_array()
+                && item["plane"].get("normal").is_none()
+                && !given.contains_key(&id)
+            {
+                given.insert(id, Value::Array(Vec::new()));
+                continue;
+            }
             if !faces.is_empty() && !given.contains_key(&id) {
                 // A file datum the rules cannot take as an answer (faces that form no one
                 // datum feature, NIST FTC-09's E) still names its row; only its controls'
