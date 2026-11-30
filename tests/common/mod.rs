@@ -1,5 +1,5 @@
 //! Shared test support: the captured cases (`tests/fixtures/oracle/`), the corpus, and a
-//! JSON comparison.
+//! JSON comparison (`compare`, and `assert_near` for computed numbers).
 //!
 //! Each integration test that uses it says `mod common;`. The captured cases are frozen inputs:
 //! each case names its input file (committed, or in the corpus) and its sha256, and some carry
@@ -743,6 +743,81 @@ fn by_key<'a>(items: &'a [Value], key: &str) -> Option<BTreeMap<String, &'a Valu
         }
     }
     Some(out)
+}
+
+/// How near a computed number must be to the number a test expects (#320): within
+/// `1e-9` absolute (mm, degrees or whatever the number measures) or `1e-9` relative to the
+/// larger magnitude, whichever is wider. Computed values differ in their last digits between
+/// platforms (CI Linux planned `4.8999999999999995` where macOS planned `4.9`), so a test never
+/// compares a computed number exactly or as text; ids, names, kinds and counts still compare
+/// exactly.
+pub const NEAR: f64 = 1e-9;
+
+/// The `NEAR` tolerances: numbers within `NEAR` absolute or relative, everything else exactly.
+pub fn near_tolerances() -> Tolerances {
+    Tolerances {
+        relative: NEAR,
+        absolute: NEAR,
+        ..Tolerances::default()
+    }
+}
+
+/// Whether two computed numbers are equal within `NEAR`.
+pub fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= (NEAR * a.abs().max(b.abs())).max(NEAR)
+}
+
+/// Whether `actual` matches `expected` structurally (as JSON): numbers within `NEAR`,
+/// everything else (strings, booleans, keys, array lengths) exactly.
+pub fn near_json(actual: impl serde::Serialize, expected: impl serde::Serialize) -> bool {
+    let (actual, expected) = (to_json(actual), to_json(expected));
+    compare("", &expected, &actual, &near_tolerances()).is_empty()
+}
+
+/// Asserts `actual` matches `expected` structurally (as JSON: a number, an `Option`, an array,
+/// a tuple or a `Value`): numbers within `NEAR`, everything else exactly. A failure lists each
+/// difference by its path (e.g. `[1].distance`).
+#[track_caller]
+pub fn assert_near(actual: impl serde::Serialize, expected: impl serde::Serialize) {
+    assert_near_msg(actual, expected, "")
+}
+
+/// `assert_near` with a note in the failure message.
+#[track_caller]
+pub fn assert_near_msg(
+    actual: impl serde::Serialize,
+    expected: impl serde::Serialize,
+    note: impl fmt::Display,
+) {
+    let (actual, expected) = (to_json(actual), to_json(expected));
+    let differences = compare("", &expected, &actual, &near_tolerances());
+    if !differences.is_empty() {
+        let listed: Vec<String> = differences
+            .iter()
+            .map(|d| {
+                let show =
+                    |v: &Option<Value>| v.as_ref().map_or("(missing)".into(), Value::to_string);
+                let at = if d.path.is_empty() {
+                    "(the value)"
+                } else {
+                    &d.path
+                };
+                format!(
+                    "  {at}: expected {} actual {}",
+                    show(&d.expected),
+                    show(&d.actual)
+                )
+            })
+            .collect();
+        panic!(
+            "not equal within {NEAR}: {note}\n{}\n  expected: {expected}\n  actual: {actual}",
+            listed.join("\n")
+        );
+    }
+}
+
+fn to_json(value: impl serde::Serialize) -> Value {
+    serde_json::to_value(value).expect("a test value serialises to JSON")
 }
 
 /// Whether `text` matches `glob`, where `*` matches any run of characters (including none,

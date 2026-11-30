@@ -65,11 +65,14 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
         let fs = features::recognise(&loaded).unwrap();
         let boss = fs.iter().find(|f| f.family == "bosses").unwrap();
         assert_eq!(base["boss"]["record"]["height"], old_height);
-        assert_eq!(boss.record["height"], height);
+        common::assert_near(&boss.record["height"], height);
         assert_eq!(json!(boss.id), base["boss"]["id"]);
         assert_eq!(json!(boss.faces), base["boss"]["faces"]);
-        assert_eq!(boss.record["diameter"], base["boss"]["record"]["diameter"]);
-        assert_eq!(boss.record["axis"], base["boss"]["record"]["axis"]);
+        common::assert_near(
+            &boss.record["diameter"],
+            &base["boss"]["record"]["diameter"],
+        );
+        common::assert_near(&boss.record["axis"], &base["boss"]["record"]["axis"]);
         if name == "round" {
             assert!((boss.record["location"][2].as_f64().unwrap() - 24.).abs() < 1e-8);
             assert!((base["boss"]["record"]["location"][2].as_f64().unwrap() - 22.5).abs() < 1e-8);
@@ -221,12 +224,6 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                         // Anonymous plane rows can acquire the shared support's name;
                         // physical endpoints, nominal and tolerance remain authoritative.
                         map.shift_remove("feature");
-                        // A planned span's last digits differ by platform libm (CI Linux gave
-                        // 4.8999999999999995 and 1.625 where macOS gives 4.9 and
-                        // 1.6249999999999996); compare spans to 1e-9 mm.
-                        if let Some(d) = map.get("distance").and_then(Value::as_f64) {
-                            map.insert("distance".into(), json!((d * 1e9).round() / 1e9));
-                        }
                         if r["kind"] == "location"
                             && r["faces"]
                                 .as_array()
@@ -261,10 +258,10 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             rows
         };
         let current = intent.to_dict();
-        assert_eq!(
+        common::assert_near_msg(
             rows(current["requirements"].as_array().unwrap(), false),
             rows(prior["requirements"].as_array().unwrap(), false),
-            "{name}: all answered contracts"
+            format!("{name}: all answered contracts"),
         );
         let mut expected_general = prior["general"].as_array().unwrap().clone();
         if name == "chamfer" {
@@ -275,7 +272,7 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
                 .filter(|r| r["faces"] == json!([16]))
                 .collect();
             assert_eq!(removed.len(), 1);
-            assert_eq!(removed[0]["distance"], 5.0);
+            common::assert_near(&removed[0]["distance"], 5.0);
             expected_general.retain(|r| r["faces"] != json!([16]));
             let unresolved: Vec<_> = intent
                 .requirements
@@ -320,21 +317,28 @@ fn v024_boss_answers_and_pmi_resume_after_chamfer_and_round_height_corrections()
             .collect();
         // The general rows are quiddity's plan now (joint list 2.1-2.4), not 0.2.4's baseline
         // set: every span it does not state, and every one it adds, is listed with its reason.
+        // A planned span's last digits differ by platform libm (CI Linux gave
+        // 4.8999999999999995 and 1.625 where macOS gives 4.9 and 1.6249999999999996), so
+        // rows match with their numbers within common::NEAR.
         let (now, then) = (rows(&written_general, true), rows(&expected_general, true));
-        let text = |r: &Value| r.to_string();
-        let lost: Vec<String> = then.iter().filter(|r| !now.contains(r)).map(text).collect();
-        let added: Vec<String> = now.iter().filter(|r| !then.contains(r)).map(text).collect();
-        let listed = |change: &str| -> Vec<String> {
+        let outside = |a: &[Value], b: &[Value]| -> Vec<Value> {
+            a.iter()
+                .filter(|r| !b.iter().any(|o| common::near_json(o, r)))
+                .cloned()
+                .collect()
+        };
+        let (lost, added) = (outside(&then, &now), outside(&now, &then));
+        let listed = |change: &str| -> Vec<Value> {
             PLAN_DIFFERENCES
                 .iter()
                 .filter(|(n, c, _, _)| *n == name && *c == change)
-                .map(|(_, _, row, _)| row.to_string())
+                .map(|(_, _, row, _)| serde_json::from_str(row).unwrap())
                 .collect()
         };
-        assert_eq!(
+        common::assert_near_msg(
             (lost, added),
             (listed("lost"), listed("added")),
-            "{name}: physical spans the plan changes"
+            format!("{name}: physical spans the plan changes"),
         );
         // A save of the file from its stored answers (ADR P11): the intent made on the file as
         // it is. The file's PMI stands, with its numbers, and only storable answers are stored.
@@ -415,8 +419,8 @@ fn saved_boss_dimensions_on_a_really_shortened_revision_keep_their_targets() {
     .unwrap();
     let r = revision::diff(&old, &new).unwrap();
     let boss = r.features.iter().find(|f| f.family == "bosses").unwrap();
-    assert_eq!(boss.changes["sizes.height"].old, 37.6);
-    assert_eq!(boss.changes["sizes.height"].new, 35.6);
+    common::assert_near(&boss.changes["sizes.height"].old, 37.6);
+    common::assert_near(&boss.changes["sizes.height"].new, 35.6);
     assert!(r.markdown("Shaft", None).contains("height 37.6 → 35.6"));
     // The new file states no requirement, so the old file's are listed removed; carrying them
     // to the new revision is not diff's (ADR P11).
@@ -447,7 +451,7 @@ fn turned_inside_fillets_use_the_existing_concave_description_path() {
                 .unwrap();
             assert_eq!(f["record"]["turned"], true);
             assert_eq!(f["record"]["side"], "concave");
-            assert_eq!(f["record"]["radius"], radius);
+            common::assert_near(&f["record"]["radius"], radius);
             assert_eq!(f["description"], format!("R{radius} concave fillet"));
         }
         // Fillets have no dedicated interview operation. Their side must not change
