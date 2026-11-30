@@ -2,14 +2,16 @@
 //! 3.1, 3.2): answers win over General.
 use std::collections::{BTreeMap, BTreeSet};
 
-use quiddity::dimensioning::{self as shared, Input, Kind, Required, Support};
+use quiddity::dimensioning::{
+    self as shared, FeatureSize, Input, Kind, Required, Support, Tolerance,
+};
 use serde_json::{Map, Value, json};
 
 use crate::rules::Intent;
 
 use super::contracts::answered_location;
 use super::deferred::deferred;
-use super::{contract, ids, location, overlaps, sides, support};
+use super::{contract, ids, location, on_holes, overlaps, sides, support};
 
 pub(super) fn specified_rows(
     input: &mut Input,
@@ -18,6 +20,7 @@ pub(super) fn specified_rows(
     hole_requirements: &[Required],
     group_supports: &[Support],
     authorities: &mut BTreeMap<String, Map<String, Value>>,
+    told: &mut BTreeSet<String>,
 ) -> Vec<Map<String, Value>> {
     // Stated locations the planner gives no direction (two holes off one principal axis).
     let mut undirected = Vec::new();
@@ -34,12 +37,30 @@ pub(super) fn specified_rows(
         // Answered hole locations are contracts (`Input::contracts`), not specified rows.
         if answered_location(r)
             || !matches!(kind, "size" | "location")
-            || (deferred(without_levels, r) && !file_location)
+            || (deferred(without_levels, r) && !file_location && feature_size(input, r).is_none())
         {
             continue;
         }
         let faces = ids(r, "faces");
-        let required: Vec<Required> = if kind == "size" {
+        let required: Vec<Required> = if kind == "size"
+            && let Some(s) = feature_size(input, r)
+        {
+            // A recognised feature size (a turned diameter): the planner's own identity, so
+            // specified-wins retires its General size there.
+            let mut required = Required::new(
+                format!("dim:{}/{}", s.support.feature, s.size.role),
+                Kind::Size {
+                    feature: s.support.feature.clone(),
+                    role: s.size.role.clone(),
+                    kind: s.size.kind,
+                },
+                s.size.nominal,
+                1,
+                contract(r),
+            );
+            required.covers = vec![s.support.feature.clone()];
+            vec![required]
+        } else if kind == "size" {
             let selected: BTreeSet<_> = input
                 .holes
                 .iter()
@@ -164,11 +185,73 @@ pub(super) fn specified_rows(
                 .and_then(Value::as_f64)
                 .unwrap_or(s.nominal);
             s.tolerance = contract(r);
-            authorities.insert(s.id.clone(), r.clone());
+            // A size on a recognised feature size stays the row it is (deferred, written as
+            // stated); the planner is told of it only so specified-wins retires its General
+            // size there, and its plan row is left out (`told`).
+            if feature_size(input, r).is_some() {
+                told.insert(s.id.clone());
+            } else {
+                authorities.insert(s.id.clone(), r.clone());
+            }
             input.specified.push(s.clone());
         }
     }
     undirected
+}
+
+/// The recognised feature size (a turned or envelope diameter) a diameter row `r` states: the
+/// one whose faces its faces overlap, where no hole's do (a hole's size is the hole grammar's).
+/// A row of another size kind (a length on the same faces) states none.
+fn feature_size<'i>(input: &'i Input, r: &Map<String, Value>) -> Option<&'i FeatureSize> {
+    let faces = ids(r, "faces");
+    if faces.is_empty()
+        || on_holes(input, &faces)
+        || r.get("size_kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k != "diameter")
+    {
+        return None;
+    }
+    input
+        .sizes
+        .iter()
+        .find(|s| s.size.kind == shared::SizeKind::Diameter && overlaps(&faces, &s.support.faces))
+}
+
+/// The turned diameters an external thread or a knurl states (an answer's `thread` or `knurl`
+/// row, or the file's callout as a stated `note`): each is stated to the planner as specified,
+/// so specified-wins retires the General size it would add under the callout. The callout
+/// itself carries the diameter, so these rows are not written: their ids join `told`, which
+/// `apply` leaves out of the plan.
+pub(super) fn carried_sizes(input: &mut Input, intent: &Intent, told: &mut BTreeSet<String>) {
+    for r in &intent.requirements {
+        let text = |k| r.get(k).and_then(Value::as_str);
+        let callout = (text("kind") == Some("thread") && text("side") == Some("external"))
+            || text("kind") == Some("knurl")
+            || (text("kind") == Some("note")
+                && matches!(text("type"), Some("external thread" | "knurl")));
+        if !callout {
+            continue;
+        }
+        let Some(s) = feature_size(input, r) else {
+            continue;
+        };
+        let mut required = Required::new(
+            format!("carried:dim:{}/{}", s.support.feature, s.size.role),
+            Kind::Size {
+                feature: s.support.feature.clone(),
+                role: s.size.role.clone(),
+                kind: s.size.kind,
+            },
+            s.size.nominal,
+            1,
+            Tolerance::Explicit(json!([text("kind"), text("type")]).to_string()),
+        );
+        required.covers = vec![s.support.feature.clone()];
+        if told.insert(required.id.clone()) {
+            input.specified.push(required);
+        }
+    }
 }
 
 pub(super) fn retained_rows(
