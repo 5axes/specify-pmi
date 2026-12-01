@@ -288,8 +288,8 @@ dependencies = [
 
 [[package]]
 name = "haecceity"
-version = "0.7.0-rc.7"
-source = "git+https://github.com/pzfreo/quiddity?tag=v0.7.0-rc.7#a7f14c51f06c51a5d8ecbe91078b7b74e35ee47d"
+version = "0.7.0-rc.8"
+source = "git+https://github.com/pzfreo/quiddity?rev=78e69249f569222aa4213688d0929b3deaace956#78e69249f569222aa4213688d0929b3deaace956"
 dependencies = [
  "flate2",
  "i_overlay",
@@ -592,8 +592,8 @@ dependencies = [
 
 [[package]]
 name = "quiddity"
-version = "0.7.0-rc.7"
-source = "git+https://github.com/pzfreo/quiddity?tag=v0.7.0-rc.7#a7f14c51f06c51a5d8ecbe91078b7b74e35ee47d"
+version = "0.7.0-rc.8"
+source = "git+https://github.com/pzfreo/quiddity?rev=78e69249f569222aa4213688d0929b3deaace956#78e69249f569222aa4213688d0929b3deaace956"
 dependencies = [
  "flate2",
  "haecceity",
