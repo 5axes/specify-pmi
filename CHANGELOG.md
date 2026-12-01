@@ -6,6 +6,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **CI: a release bump runs in minutes.** A change that only moves Specify's own version fields,
+  plus any documentation (the changelog and the docs no suite reads), skips the Rust, UI and
+  browser suites on its pull request and on the push to main. It still builds the WASM package
+  and runs what a release needs: the lockstep and tools checks, the WASM API snapshot and
+  changelog acknowledgement, the size budget, the npm pack and the kernel-tag guard.
+  `tools/version_only.py` decides it, and fails closed: any other changed line means the full
+  suite.
+
 - **`NOTES_BLOCK` is exported from `@draftwright/specify-ui/helpers` again** (removed in 0.4.0-rc.5 without notice; the editor's tests imported it). It is the general-notes block's graphic id, `generated:general-notes`, which quiddity rc.8 keeps stable. New beside it: `isNotesBlock(graphic)`, true for that id or for a generated graphic named "General notes". A test now fails if any `./helpers` export disappears without being declared (`ui/test/helpers-exports.json`).
 
 - **An inspection balloon takes the clear spot nearest its callout** (the 3D view). The placer tried
