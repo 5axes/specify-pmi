@@ -6,6 +6,19 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Built on quiddity and haecceity 0.7.0-rc.9**: saving again keeps the part's one "PMI
+  callouts" view (quiddity#418: a save that changed something added another numbered view and
+  left the old ones empty); the saved view's camera looks at the part from the front, so the
+  general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
+  that do not converge, the meshes unchanged.
+
+- **CI: a release bump runs in minutes.** A change that only moves Specify's own version fields,
+  plus any documentation (the changelog and the docs no suite reads), skips the Rust, UI and
+  browser suites on its pull request and on the push to main. It still builds the WASM package
+  and runs what a release needs: the lockstep and tools checks, the WASM API snapshot and
+  changelog acknowledgement, the size budget, the npm pack and the kernel-tag guard.
+  `tools/version_only.py` decides it, and fails closed: any other changed line means the full
+  suite.
 - **A counterbored hole's bore size is written on the bore alone** (#372). The writer put the
   bore's diameter on every cylinder of the hole, so on the editor's sample plate the ⌀22 H11 also
   named the ⌀32 counterbore's face. A reader that checks each size against its faces (Draftwright)

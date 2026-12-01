@@ -589,7 +589,18 @@ fn untouched_entities_of_the_new_revision_keep_their_bytes() {
     let bytes = outcome.bytes.clone().unwrap();
     assert_ne!(bytes, theirs);
     let (before, after) = (records(&theirs), records(&bytes));
+    let (before_text, after_text) = (
+        String::from_utf8_lossy(&theirs).to_string(),
+        String::from_utf8_lossy(&bytes).to_string(),
+    );
     for (id, text) in &before {
+        // quiddity 0.7.0-rc.9 (#418): the "PMI callouts" view is extended in place.
+        if after
+            .get(id)
+            .is_some_and(|now| common::callouts_rewrite(&before_text, &after_text, text, now))
+        {
+            continue;
+        }
         assert_eq!(after.get(id), Some(text), "#{id} of the new file changed");
     }
 }

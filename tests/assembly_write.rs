@@ -323,6 +323,8 @@ fn an_assembly_with_pmi_of_its_own_is_added_to() {
         std::fs::read_to_string(&foreign).unwrap(),
         std::fs::read_to_string(&x).unwrap(),
     );
+    // quiddity 0.7.0-rc.9 (#418): the part's "PMI callouts" view is extended in place.
+    let before = common::with_callouts_from(&before, &after);
     let end = before.rfind("ENDSEC;").unwrap();
     assert!(after.starts_with(&before[..end]) && after.ends_with(&before[end..]));
     let reopened = load(&x, Some(PIN)).unwrap();

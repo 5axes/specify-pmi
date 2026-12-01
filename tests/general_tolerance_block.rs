@@ -709,6 +709,17 @@ fn a_change_replaces_only_the_table_and_its_note() {
             });
         }
     }
+    // A relationship or association that ties a drawn view to the part is presentation too:
+    // quiddity 0.7.0-rc.9 removes a view a change empties, with what refers to it (#418).
+    let tied: Vec<u64> = doc
+        .ids()
+        .filter(|&id| {
+            matches!(doc.get(id), Some(haecceity::p21::RawEntity::Simple { name, attributes, .. })
+                if (name == "MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP" || name == "DRAUGHTING_MODEL_ITEM_ASSOCIATION")
+                    && attributes.iter().any(|a| matches!(a, haecceity::p21::Attribute::EntityRef(r) if drawn.contains(r))))
+        })
+        .collect();
+    drawn.extend(tied);
     let mut intent = specify_pmi::rules::Intent::new(serde_json::to_value(&part.binding).unwrap());
     intent
         .part
