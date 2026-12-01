@@ -6,6 +6,17 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Removing a row and answering it again in one Save writes the answer** (#350). The review's
+  Remove sends every characteristic number on a stated row; answering the row again and saving
+  once sent the fill in the same edit list. The fill was judged against the file before the
+  removals: where it planned what the file stated ("h6" on GRM-03's ⌀4 h6) it was taken as
+  unchanged and dropped, named in neither `written` nor `not_written`, so the save removed the
+  requirements and wrote nothing back. A fill on a row the list takes out whole (every number, or
+  the row by id) is now a fill of the gap the removals leave: it is written after them, once,
+  under a new number. Removing only part of a row and filling it is still refused, and an answer
+  that would be named unchanged on a row the list takes out whole is refused with a reason rather
+  than dropped.
+
 - **The panel shows what Save did not write, and why** (#344). The write report's `not_written`
   lines were exposed to hosts as `lastReport` but never shown, so a refusal was silent in the app.
   After Save each line is shown, in the report's own words, as "Not written: …" on the row it
