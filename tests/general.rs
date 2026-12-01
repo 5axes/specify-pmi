@@ -54,23 +54,22 @@ fn iso_2768_linear() {
     }
 }
 
-// test_general.py::test_pin_lengths_are_baseline_from_datum_a, now the plan's: the shoulder
-// (datum B) is the axial origin, and the overall length runs between the end faces.
+// test_general.py::test_pin_lengths_are_baseline_from_datum_a, now the plan's: the shoulder,
+// given as datum B, is the axial origin, and the overall length runs between the end faces.
 #[test]
 fn pin_lengths_are_baseline_from_the_shoulder_datum_b() {
-    let (analysis, intent) = general("parts/pin");
+    let analysis = analysis("parts/pin");
+    // Nothing on the pin cites a shoulder datum, so B is not proposed (the norm): it is given.
+    let shoulder = json!([1]);
+    let given = json!({"part.material": "Aluminium 6082-T6", "datum.B": shoulder});
+    let intent = apply_with_defaults(&analysis, given.as_object().unwrap(), true).unwrap();
     let faces = analysis["faces"].as_array().unwrap();
     let a = intent.datums.iter().find(|d| d["letter"] == "A").unwrap();
     // Axial lengths use the same locating plane, now the secondary shoulder B.
     let b = intent.datums.iter().find(|d| d["letter"] == "B").unwrap();
+    assert_eq!(b["faces"], shoulder);
     assert_eq!(faces[ids(&a["faces"])[0] as usize]["kind"], "cylinder");
-    let lengths: Vec<&Map<String, Value>> = intent
-        .general
-        .iter()
-        .filter(|g| g["kind"] == "location" && g["feature"] == "")
-        .collect();
-    assert!(!lengths.is_empty(), "{:?}", intent.general);
-    // The tap drill's floor is the hole's, not a length of the part: its depth measures it.
+    let lengths = pin_lengths(faces, &intent);
     let mut distances: Vec<(f64, &Value)> = lengths
         .iter()
         .map(|g| (g["distance"].as_f64().unwrap(), &g["reference"]))
@@ -86,7 +85,41 @@ fn pin_lengths_are_baseline_from_the_shoulder_datum_b() {
             .iter()
             .any(|g| g["faces"] == b["faces"] && common::near_json(&g["distance"], 32.0))
     );
-    for g in lengths {
+}
+
+// Without B (nothing cites it) the axis has no datum plane: quiddity measures from its flat
+// minimum end, face 6, and the same two planes are placed from there.
+#[test]
+fn pin_lengths_without_a_shoulder_datum_are_from_the_flat_end() {
+    let (analysis, intent) = general("parts/pin");
+    let faces = analysis["faces"].as_array().unwrap();
+    assert!(intent.datums.iter().all(|d| d["letter"] != "B"));
+    let lengths = pin_lengths(faces, &intent);
+    let mut placed: Vec<(f64, i64, &Value)> = lengths
+        .iter()
+        .map(|g| {
+            (
+                g["distance"].as_f64().unwrap(),
+                ids(&g["faces"])[0],
+                &g["reference"],
+            )
+        })
+        .collect();
+    placed.sort_by(|x, y| x.0.total_cmp(&y.0));
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    common::assert_near(placed[0], (12.0, 2, [6]));
+    common::assert_near(placed[1], (32.0, 1, [6]));
+}
+
+/// The pin's general lengths, each General under ISO 2768-m between plane faces.
+fn pin_lengths<'i>(faces: &[Value], intent: &'i Intent) -> Vec<&'i Map<String, Value>> {
+    let lengths: Vec<&Map<String, Value>> = intent
+        .general
+        .iter()
+        .filter(|g| g["kind"] == "location" && g["feature"] == "")
+        .collect();
+    assert!(!lengths.is_empty(), "{:?}", intent.general);
+    for g in &lengths {
         let upper = g["upper"].as_f64().unwrap();
         assert_eq!(g["general"], json!(true));
         assert_eq!(upper, -g["lower"].as_f64().unwrap());
@@ -99,6 +132,7 @@ fn pin_lengths_are_baseline_from_the_shoulder_datum_b() {
             assert_eq!(face["kind"], "plane");
         }
     }
+    lengths
 }
 
 // test_general.py::test_a_diameter_sized_otherwise_is_not_listed_again

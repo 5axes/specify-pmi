@@ -25,24 +25,22 @@ fn check_suggestions(analysis: &Value, given: &Map<String, Value>) {
                 )
             })
     );
-    // ADR P11: a gap whose suggestion is "none" is not open; datum.C's suggestion is none.
-    let c = review["questions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|q| q["id"] == "datum.C")
-        .unwrap();
-    assert!(
-        specify_pmi::feature_table::is_none_value(&c["default"]),
-        "{c}"
-    );
-    assert!(
-        !review["open"]
+    // ADR P11: a gap whose suggestion is "none" is not open; datum.C's suggestion is none, and
+    // so is datum.B's on these turned parts, whose shoulder no tolerance cites (the norm).
+    for id in ["datum.B", "datum.C"] {
+        let q = review["questions"]
             .as_array()
             .unwrap()
-            .contains(&json!("datum.C"))
-    );
-    for id in ["datum.A", "datum.B", "part.general_tolerance"] {
+            .iter()
+            .find(|q| q["id"] == id)
+            .unwrap();
+        assert!(
+            specify_pmi::feature_table::is_none_value(&q["default"]),
+            "{q}"
+        );
+        assert!(!review["open"].as_array().unwrap().contains(&json!(id)));
+    }
+    for id in ["datum.A", "part.general_tolerance"] {
         assert!(
             review["open"].as_array().unwrap().contains(&json!(id)),
             "{id}"

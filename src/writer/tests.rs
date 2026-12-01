@@ -164,6 +164,16 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         !from_11 && !on_hole
     });
     assert_eq!(before - dimensions.len(), 7, "the baseline rows replaced");
+    // Nothing cites the bearing's end face 11, so it is not datum B (Paul, 30 Nov: the norm)
+    // and the four groove lengths run from the axis's flat end, face 9, not from 11.
+    let regrooved = dimensions.len();
+    dimensions.retain(|d| {
+        d["kind"]["location"]["from"] != json!([{"face": 11}])
+            || ![1, 3, 5, 7]
+                .iter()
+                .any(|&f| d["kind"]["location"]["to"] == json!([{"face": f}]))
+    });
+    assert_eq!(regrooved - dimensions.len(), 4, "the lengths from face 11");
     dimensions.extend([
         location(19, 17, "1.4"),
         location(19, 15, "0.7"),
@@ -175,12 +185,39 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         diameter(&[16], "11.2"),
         diameter(&[12], "11.2"),
     ]);
-    // Two more diameters than the baseline (21 characteristics).
-    expected["characteristic_count"] = json!(23);
+    expected["datums"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|d| d["label"] != "B");
+    // Two more diameters than the baseline (21 characteristics), and no datum B.
+    expected["characteristic_count"] = json!(22);
     expected["dimensions"]
         .as_array_mut()
         .unwrap()
         .sort_by_key(Json::to_string);
+    // The four groove lengths from face 9 are computed: compared as numbers (#320), then
+    // left out of the row-for-row comparison.
+    let from_9 = |d: &Json, to: usize| {
+        d["kind"]["location"]["from"] == json!([{"face": 9}])
+            && d["kind"]["location"]["to"] == json!([{"face": to}])
+    };
+    let rows = actual["dimensions"].as_array_mut().unwrap();
+    for (to, length) in [(1, 25.5), (3, 24.2), (5, 4.8), (7, 3.5)] {
+        let found: Vec<f64> = rows
+            .iter()
+            .filter(|d| from_9(d, to))
+            .map(|d| {
+                d["nominal"]["quantity"]["length"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "one length from face 9 to {to}: {found:?}");
+        assert!((found[0] - length).abs() < 1e-6, "9 to {to}: {found:?}");
+        rows.retain(|d| !from_9(d, to));
+    }
     assert_eq!(
         actual, expected,
         "semantic content must survive workaround removal"

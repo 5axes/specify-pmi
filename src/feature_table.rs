@@ -1187,6 +1187,41 @@ pub(crate) fn build_with_depths(
             questions.push(s.question);
         }
     }
+    // A file with datums proposes no letter it lacks (the questions' rule): the bare plan, which
+    // takes the file's datums as given, would suggest one anyway (B on the face the file's A
+    // is on). Such a letter's row suggests what the questions on the file ask: a turned part's
+    // shoulder once cited when the file's A is its seat axis, else none; and a lacking letter's
+    // control is not offered unless the questions ask it.
+    if !file_datums.is_empty()
+        && let Ok(asked) = crate::rules::ordinary_questions_in(&ctx, answers)
+    {
+        let in_file = |letter: &str| file_datums.iter().any(|d| d["letter"] == letter);
+        questions.retain_mut(|q| {
+            let Some(rest) = q.id.strip_prefix("datum.") else {
+                return true;
+            };
+            let letter = rest.split('.').next().unwrap_or_default();
+            if in_file(letter) {
+                return true;
+            }
+            match asked.iter().find(|a| a.id == q.id) {
+                Some(a) => {
+                    q.default.clone_from(&a.default);
+                    q.basis.clone_from(&a.basis);
+                    q.faces.clone_from(&a.faces);
+                    true
+                }
+                // The letter itself keeps its row, suggesting none (and on no face); its
+                // controls go.
+                None if !rest.contains('.') => {
+                    q.default = Some(Value::Array(Vec::new()));
+                    q.faces.clear();
+                    true
+                }
+                None => false,
+            }
+        });
+    }
     let mut claimed = vec![false; existing.len()];
     let mut claimed_settings = BTreeSet::new();
     let mut rows = Vec::new();

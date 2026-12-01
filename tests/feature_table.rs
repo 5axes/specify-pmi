@@ -1590,7 +1590,20 @@ fn accepted_rows_keep_their_ids_across_save() {
         let part = fixture(name);
         let analysis = api::analyse(&part).unwrap();
         let answers = map(json!({"part.material":"6061-T6"}));
-        let ids = accepted(&analysis, &answers);
+        let mut ids = accepted(&analysis, &answers);
+        // An uncited shoulder's empty B is a suggestion, not a decision: accepting it stores
+        // nothing, so B stays free to return (GRM-02).
+        let uncited_b = specify_pmi::rules::questions(&analysis, &answers)
+            .unwrap()
+            .iter()
+            .any(|q| {
+                q.id == "datum.B"
+                    && q.basis
+                        .starts_with("No tolerance refers to a shoulder datum")
+            });
+        if uncited_b {
+            ids.remove("datum.B");
+        }
         let scratch = scratch(&format!("ids-{}", name.replace('/', "-")));
         let output = scratch.join("saved.step");
         cli_write(&part, &analysis, &answers, &output, true);
@@ -1605,6 +1618,10 @@ fn accepted_rows_keep_their_ids_across_save() {
                 None if positioned(&rows, id) => {}
                 None => lost.push(format!("{name}: {id} has no row after Save")),
             }
+        }
+        if uncited_b {
+            let b = rows.iter().find(|r| r["id"] == "datum.B").unwrap();
+            assert_eq!(b["state"], "gap", "{name}: {b}");
         }
         std::fs::remove_dir_all(scratch).unwrap();
     }
@@ -2330,11 +2347,17 @@ fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
             .requirements
             .len()
     };
-    let (seat, shoulder) = (base["datum.A"].clone(), base["datum.B"].clone());
+    // Nothing on GRM-02 cites its shoulder, so B is not proposed (the norm); the shoulder is
+    // still the candidate B, and the swap is of the seat and that candidate.
+    let ctx = specify_pmi::rules::records::Ctx::new(&analysis).unwrap();
+    let (_, candidate, _) = ctx.default_datums_with(&material).unwrap();
+    let (seat, shoulder) = (base["datum.A"].clone(), json!(candidate));
+    // Its empty suggestion is not stored: B comes back once something cites the shoulder.
+    assert!(!base.contains_key("datum.B"), "{base:?}");
     assert!(
         seat.as_array().is_some_and(|f| !f.is_empty())
             && shoulder.as_array().is_some_and(|f| !f.is_empty()),
-        "GRM-02 defaults a seat and a shoulder: {base:?}"
+        "GRM-02 has a seat and a candidate shoulder: {base:?}"
     );
     for (given, a, b) in [
         ("datum.B", shoulder.clone(), seat.clone()),

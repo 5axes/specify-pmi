@@ -734,10 +734,25 @@ fn all_questions(
     Ok(out)
 }
 
+/// The questions, with a turned part's shoulder B proposed only while something cites it
+/// (`datums::shoulder_uncited`): asked with B, then again without it when nothing does.
 fn every_question(
     ctx: &Ctx<'_>,
     answers: &Map<String, Value>,
     propose: &str,
+) -> Result<Vec<Question>> {
+    let out = asked_questions(ctx, answers, propose, false)?;
+    if !datums::shoulder_uncited(ctx, answers, &out)? {
+        return Ok(out);
+    }
+    asked_questions(ctx, answers, propose, true)
+}
+
+fn asked_questions(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    propose: &str,
+    uncited_shoulder: bool,
 ) -> Result<Vec<Question>> {
     // Every front end reaches the rules here: an ID no question can have is refused, never
     // ignored (#126).
@@ -815,7 +830,7 @@ fn every_question(
     for (key, extra) in extras::given(answers) {
         extras::check(key, extra, &ctx.faces)?;
     }
-    let asked_datums = datums::datum_questions(ctx, answers, propose)?;
+    let asked_datums = datums::datum_questions(ctx, answers, propose, uncited_shoulder)?;
     let datums = datums::chosen_datums(ctx, answers, &asked_datums)?;
     let mut controls = Vec::new();
     for letter in datums.letters() {
@@ -1295,6 +1310,9 @@ pub fn with_defaults(qs: &[Question], answers: &Map<String, Value>) -> Map<Strin
         }
         if let Some(default) = &q.default
             && !q.id.starts_with("bom.")
+            // An uncited shoulder's empty B is a suggestion, not a choice: stored, it would
+            // keep B away once something cites the shoulder.
+            && !datums::unstored_suggestion(q)
             && given(q, &merged).is_none()
             && !crate::answer_file::blocked(answers, &q.id)
         {

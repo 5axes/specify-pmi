@@ -288,12 +288,13 @@ fn grm05_keeps_its_questions_and_three_lengths() {
         ("diameter.fit:turned_steps:6", json!("general")),
         ("diameter.runout:turned_steps:6", json!("none")),
         ("datum.A", json!([0])),
-        ("datum.B", json!([2])),
+        // Nothing cites the shoulder (2): it is not proposed as B (the norm), and the three
+        // lengths run from the flat end face 3, quiddity's origin with no datum on the axis.
+        ("datum.B", json!([])),
         ("datum.C", json!([])),
-        ("datum.B.control", json!("none")),
         ("part.process", json!("machined")),
-        ("length:planes:2-3", json!("14 ±0.2 from B")),
-        ("length:planes:2-5", json!("5 ±0.1 from B")),
+        ("length:planes:2-3", json!("14 ±0.2 from face 3")),
+        ("length:planes:3-5", json!("19 ±0.2 from face 3")),
         ("length:planes:3-8", json!("32 ±0.3 from face 3")),
     ];
     assert_eq!(
@@ -303,7 +304,7 @@ fn grm05_keeps_its_questions_and_three_lengths() {
             .collect::<Vec<_>>(),
         expected
     );
-    for ((id, suggestion), face) in expected[17..].iter().zip([3, 5, 8]) {
+    for ((id, suggestion), face) in expected[16..].iter().zip([2, 5, 8]) {
         let row = rows(&analysis).iter().find(|r| r["id"] == *id).unwrap();
         assert_eq!(row["state"], "gap");
         assert_eq!(&row["suggestion"], suggestion);

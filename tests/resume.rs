@@ -1431,12 +1431,14 @@ fn mixed_names_and_geometry_that_collide_hold_the_answer_back_not_drop_it() {
     .unwrap();
     let named_bytes = name_face(&fg.bytes, &fg, 2, "f:fg.land;M:fg.body");
     let named = specify_pmi::part::load_bytes("fg-named.step", named_bytes).unwrap();
-    let applied = common::apply_edits(&named, json!({"none": ["length:planes:2-8"]}));
+    // Plane 8's length, from the end faces 0 and 4 (nothing cites the shoulder 2, so it is not
+    // datum B and the axis origin is the flat end).
+    let applied = common::apply_edits(&named, json!({"none": ["length:planes:0.4-8"]}));
     let saved = specify_pmi::part::load_bytes("fg-saved.step", applied.bytes.clone()).unwrap();
     let payload = stored(&applied.bytes).remove(&0).unwrap();
     assert!(payload.contains_key("face_names") && payload.contains_key("geometry"));
     assert_eq!(
-        specify_pmi::api::analyse(&saved).unwrap()["resume"]["answers"]["length:planes:2-8"],
+        specify_pmi::api::analyse(&saved).unwrap()["resume"]["answers"]["length:planes:0.4-8"],
         json!("none")
     );
 
@@ -1448,19 +1450,19 @@ fn mixed_names_and_geometry_that_collide_hold_the_answer_back_not_drop_it() {
     let (analysis, warnings) = specify_pmi::api::analyse_reporting(&flipped).unwrap();
     let answers = analysis["resume"]["answers"].as_object().unwrap();
     assert!(
-        !answers.contains_key("length:planes:2-2") && !answers.contains_key("length:planes:2-8"),
+        !answers.contains_key("length:planes:2-2") && !answers.contains_key("length:planes:0.4-8"),
         "{answers:?}"
     );
     let unresolved = analysis["resume"]["unresolved"].as_array().unwrap();
     let held = unresolved
         .iter()
-        .find(|u| u["id"] == "length:planes:2-8")
+        .find(|u| u["id"] == "length:planes:0.4-8")
         .unwrap_or_else(|| panic!("the answer must be reported: {unresolved:?}"));
     assert_eq!(held["answer"], json!("none"));
     assert!(
         warnings
             .iter()
-            .any(|w| w.contains("length:planes:2-8") && w.contains("not reused")),
+            .any(|w| w.contains("length:planes:0.4-8") && w.contains("not reused")),
         "{warnings:?}"
     );
 }

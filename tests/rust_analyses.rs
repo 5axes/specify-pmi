@@ -275,10 +275,11 @@ fn modelled_thread_parts_still_analyse_interview_and_write() {
             "cadgenbench/threaded_connector_109.step",
             1,
             4,
-            19,
+            // No datum.B.control: nothing cites the shoulder, so it is not proposed as B.
+            18,
             0,
             16, // 0.5.5 makes the connector's cap supporting evidence.
-            2,
+            1,  // A alone: the uncited shoulder is not B; its 16 general rows are unchanged.
         ),
     ] {
         let path = corpus.join(file);

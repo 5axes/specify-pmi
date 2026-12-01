@@ -360,6 +360,175 @@ pub(super) fn dependent_questions(
     dependent
 }
 
+/// The answers the list and the file's stored choices give together.
+pub(super) fn list_answers(
+    list: &EditList,
+    table: &FeatureTable,
+    analysis: &Json,
+) -> Map<String, Json> {
+    let mut answers = remaining_choices(analysis, &list.clear);
+    answers.extend(list.fill.iter().map(|(id, v)| (id.clone(), v.clone())));
+    answers.extend(list.change.iter().map(|(id, c)| (id.clone(), c.to.clone())));
+    for id in &list.none {
+        answers.insert(id.clone(), none_answer(table, id));
+    }
+    answers
+}
+
+/// An added requirement that cites a datum the file does not state, and the list does not
+/// give, takes that datum's default with it (a turned part's shoulder as B, the library's
+/// rule): the default is filled in the list, so it is written with the requirement. One with no
+/// default is refused, saying which datum to fill: never written without the datum it is
+/// measured from, nor named unchanged.
+fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> Vec<Failure> {
+    let extras: Map<String, Json> = list
+        .fill
+        .iter()
+        .filter(|(id, _)| is_extra(id))
+        .map(|(id, v)| (id.clone(), v.clone()))
+        .collect();
+    let Ok(letters) = crate::extras::cited(&extras) else {
+        // A malformed requirement is refused with its reason by the rules.
+        return Vec::new();
+    };
+    let in_file = |letter: &str| {
+        table
+            .row(&format!("datum.{letter}"))
+            .is_some_and(|row| row.state == State::Stated)
+    };
+    let missing: Vec<&String> = letters
+        .iter()
+        .filter(|l| {
+            let id = format!("datum.{l}");
+            !in_file(l) && !list.fill.get(&id).is_some_and(crate::rules::truthy)
+        })
+        .collect();
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let answers = list_answers(list, table, analysis);
+    let questions = crate::rules::questions(&bare(analysis), &answers).unwrap_or_default();
+    let mut failures = Vec::new();
+    for letter in missing {
+        let id = format!("datum.{letter}");
+        // Given empty, in this list or decided in the file: the person removed it.
+        let removed = answers.contains_key(&id)
+            || table
+                .row(&id)
+                .is_some_and(|row| row.state == State::DecidedNone);
+        let question = questions.iter().find(|q| q.id == id);
+        let default = question
+            .and_then(|q| q.default.clone())
+            .filter(crate::rules::truthy);
+        let letter_char = letter.chars().next().unwrap_or('B');
+        // Its default is the face being toleranced (asked empty for that reason, or landing on
+        // a citing requirement's faces): a datum cannot be the face toleranced from it.
+        let on_toleranced = question
+            .is_some_and(|q| q.basis.contains(crate::rules::datums::TOLERANCED_FACE))
+            // A too: Save never writes a requirement measured from itself (the plan only warns,
+            // keeping A, as every frame depends on it).
+            || default
+                .as_ref()
+                .and_then(Json::as_array)
+                .is_some_and(|faces| {
+                    let faces: Vec<i64> = faces.iter().filter_map(Json::as_i64).collect();
+                    crate::rules::datums::toleranced_by(&extras, letter_char, &faces).is_some()
+                });
+        let citing: Vec<String> = extras
+            .iter()
+            .filter(|(_, extra)| {
+                extra["datums"]
+                    .as_array()
+                    .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let reason = match default {
+            // Not where the person gave it empty: a B they removed stays removed.
+            Some(faces) if !removed && !on_toleranced => {
+                // The datum re-plans the lengths measured from it: one this list accepts or fills
+                // as the table offered it (from another face) would no longer be planned.
+                let mut with_it = answers.clone();
+                with_it.insert(id.clone(), faces.clone());
+                let planned: BTreeMap<String, Option<Json>> =
+                    crate::rules::questions(&bare(analysis), &with_it)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|q| (q.id, q.default))
+                        .collect();
+                // Where a length is measured from ("5.7 ±0.1 from face 13": face 13).
+                let origin = |value: &Json| {
+                    value
+                        .as_str()
+                        .and_then(|t| t.split_once(" from "))
+                        .map(|(_, from)| from.trim().to_string())
+                };
+                // The value the list gives a row: its fill, or the suggestion it accepts.
+                let given = |row: &String| {
+                    list.fill.get(row).cloned().or_else(|| {
+                        list.accept_suggestions
+                            .contains(row)
+                            .then(|| table.row(row).and_then(|r| r.suggestion.clone()))
+                            .flatten()
+                    })
+                };
+                // Re-based: no longer planned once the datum is there, or planned from another
+                // origin than the one the list gives (an accepted id written from the datum).
+                let rebased: Vec<&String> = list
+                    .accept_suggestions
+                    .iter()
+                    .chain(list.fill.keys())
+                    .filter(|row| {
+                        crate::rules::general_rows::is_id(row)
+                            && match planned.get(row.as_str()) {
+                                None => true,
+                                Some(default) => {
+                                    let now = default.as_ref().and_then(origin);
+                                    let was = given(row).as_ref().and_then(origin);
+                                    now.is_some() && was.is_some() && now != was
+                                }
+                            }
+                    })
+                    .collect();
+                if rebased.is_empty() {
+                    // Accepted in the same list: its suggestion, given the list, is this default.
+                    list.accept_suggestions.remove(&id);
+                    list.fill.insert(id, faces);
+                    continue;
+                }
+                let on = faces
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| f.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let rows = rebased
+                    .iter()
+                    .map(|r| r.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "it cites datum {letter}, which the file does not state; its default (face(s) \
+                     {on}) would measure {rows} from {letter}, not as this list accepts them: fill \
+                     {id} in the same list with the lengths it offers"
+                )
+            }
+            _ if on_toleranced && !removed => {
+                format!("datum {letter}'s default face is the face being toleranced; choose {id}")
+            }
+            _ => format!(
+                "it cites datum {letter}, which the file does not state; fill {id} in the same \
+                 list"
+            ),
+        };
+        for key in citing {
+            failures.push(entry_failure(edits::key("fill", &key), reason.clone()));
+        }
+    }
+    failures
+}
+
 pub(super) fn validated(
     loaded: &LoadedPart,
     list: &EditList,
@@ -369,6 +538,7 @@ pub(super) fn validated(
     fielded: &BTreeSet<String>,
 ) -> (EditList, Outcome) {
     let mut list = edits::normalise(list, table);
+    let cited = cited_datums(&mut list, table, analysis);
     let same = same_as_stated(loaded, &mut list, table, analysis, fielded);
     let state = WithChoices {
         table,
@@ -381,6 +551,7 @@ pub(super) fn validated(
     };
     let done = already_removed(loaded, &mut list, &state);
     let mut outcome = edits::validate(&list, &state);
+    outcome.failures.extend(cited);
     outcome.entries += same.len() + done.len();
     outcome.unchanged.extend(same);
     outcome.unchanged.extend(done);
