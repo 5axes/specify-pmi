@@ -20,11 +20,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   amber or purple note included. Each Characteristics row's number is ringed in its state's
   colour. A balloon in the 3D view takes its callout's colour. "Suggested by Specify" still hides
   the suggestions. A fallback label that Save will add is amber even when its question is the
-  current one; it was teal. Suggested fallback labels are no longer dashed, italic or faded.
+  current one; it was teal. Suggested fallback labels are no longer dashed, italic or faded. The
+  key's words change: "In file" and "Unsaved" become "In the file" and "Accepted, not saved",
+  with "Suggested, not accepted" between them.
 
   A suggestion is told by its question's state in the panel, not by the scene's own status: the
   live scene marks a suggestion "stated", as the file Save would write states it. A question
-  answered, held, or accepted counts as accepted.
+  answered, held (a refused edit is not: Save does not send it), or accepted counts as accepted.
 
   New for hosts: `SpecifyReview`'s `keepsDefaults` prop, set by `useSpecifyHost`'s `reviewProps`
   when the host's Save writes Specify's defaults (`acceptDefaults`). With it, every suggestion is

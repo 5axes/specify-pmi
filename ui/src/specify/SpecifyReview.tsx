@@ -263,12 +263,14 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   // Kept: given, held, accepted, or every default where the host's Save writes Specify's defaults.
   const keptQuestion = (id: string | undefined) => Boolean(keepsDefaults || (id && keptSet.has(id)));
   // Accepted: kept, held, or answered (an empty list is a decision too).
-  const accepted = (id: string | undefined) => Boolean(id && (onePending.has(id) || keptQuestion(id) || (() => {
+  // Held: a pending edit Save will send (a refused one is not sent, so it is still a suggestion).
+  const held = (id: string) => { const edit = onePending.get(id); return Boolean(edit && edit.kind !== 'refused'); };
+  const accepted = (id: string | undefined) => Boolean(id && (held(id) || keptQuestion(id) || (() => {
     const value = answers[id];
     return Array.isArray(value) || (typeof value === 'string' ? value.trim() !== '' : value != null);
   })()));
   // Each note in one of three inks (#371): in the file; accepted, not saved (amber); suggested, not
-  // accepted (grey). Read only lists what is set, in the file's ink.
+  // accepted (purple). Read only lists what is set, in the file's ink.
   const partNotes = [
     // Worded as Save writes them: the engine's notes block wording, as the scene carries it.
     ...notesAsWritten(
@@ -283,7 +285,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     const key = n.key.startsWith('part:') ? n.key.slice('part:'.length) : null;
     const inFile = key === null || key in (session.analysis.part ?? {});
     const ink: 'file' | 'unsaved' | 'suggested' = readOnly ? 'file'
-      : onePending.has(n.question) ? 'unsaved'
+      : held(n.question) ? 'unsaved'
         : inFile ? 'file' : partSet(key!) || keptQuestion(n.question) ? 'unsaved' : 'suggested';
     return { ...n, ink };
   });
@@ -471,7 +473,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     () => scenePendingState(oneFile, onePending, savedNumbers),
     [oneFile, onePending, savedNumbers],
   );
-  // Three inks (#371): dark blue, in the file; amber, accepted but not saved; grey, suggested but not
+  // Three inks (#371): dark blue, in the file; amber, accepted but not saved; purple, suggested but not
   // accepted. A suggestion is marked 'decided_none' (group 'default': the suggested ink, under
   // "Suggested by Specify").
   const { visibleDrawn, amberItems, suggestedItems } = useMemo(() => {
@@ -505,12 +507,15 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     if (readOnly || r.source.startsWith('existing:') || r.source.startsWith('general:existing:')) return 'file';
     if (r.source.startsWith('part:')) {
       const key = r.source.slice('part:'.length);
-      if (onePending.has(`part.${key}`)) return 'unsaved';
+      if (held(`part.${key}`)) return 'unsaved';
       if (key in (session.analysis.part ?? {})) return 'file';
       return partSet(key) || keptQuestion(`part.${key}`) ? 'unsaved' : 'suggested';
     }
     if (r.source.startsWith('general:')) {
-      // What the general tolerance covers: accepted with it.
+      // A planned dimension with a question of its own is accepted by its answer (its value is its
+      // approval); one without, with the general tolerance that covers it.
+      const own = plannedQuestion(preview?.general?.[Number(r.source.slice('general:'.length))]);
+      if (own) return accepted(own) ? 'unsaved' : 'suggested';
       return 'general_tolerance' in (session.analysis.part ?? {}) || accepted('part.general_tolerance') ? 'unsaved' : 'suggested';
     }
     const items = r.question ? [...(visibleDrawn ? Object.entries(visibleDrawn.links) : [])]
@@ -519,7 +524,7 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
     if (items.some((item) => suggestedItems.has(item))) return 'suggested';
     if (items.length) return 'file';
     return r.question && accepted(r.question) ? 'unsaved' : 'suggested';
-  }, [readOnly, onePending, keptSet, keepsDefaults, answers, session.analysis, visibleDrawn, oneFile, unsavedItems, amberItems, suggestedItems]);
+  }, [readOnly, onePending, keptSet, keepsDefaults, answers, session.analysis, preview, visibleDrawn, oneFile, unsavedItems, amberItems, suggestedItems]);
   const drawnBalloonNumbers = useMemo(
     () => (seen.balloons ? drawnBalloons(oneFile.drawn) : new Map<string, number[]>()),
     [seen.balloons, oneFile],
@@ -539,13 +544,16 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   // Only items not represented on 3D annotation planes (unpresented file requirements, pending
   // changes to stated rows, real unpreviewed gaps, or hosts without a 3D scene) use fallback labels.
   const fallbackLabels = useMemo(() => {
-    if (!visibleDrawn) return oneLabels.labels;
+    // A suggestion's label whose question is accepted (kept, or a default the host's Save writes)
+    // is amber, as its drawn callout is (#371).
+    const inked = (l: PmiLabel) => (l.group === 'default' && !l.unsaved && accepted(l.question) ? { ...l, unsaved: true as const } : l);
+    if (!visibleDrawn) return oneLabels.labels.map(inked);
     return oneLabels.labels.filter((l) =>
       l.id.startsWith('gap:')
       || (l.id.startsWith('pending:') && (!l.question || !coveredQuestions.has(l.question)))
       || (l.group === 'existing' && (!l.question || !coveredQuestions.has(l.question))),
-    );
-  }, [visibleDrawn, oneLabels, coveredQuestions]);
+    ).map(inked);
+  }, [visibleDrawn, oneLabels, coveredQuestions, keptSet, keepsDefaults, onePending, answers]);
   // Labels that stand for a question (a pending call-out) carry its characteristics' numbers.
   const balloons = useMemo(() => {
     const out = new Map<string, number[]>();
