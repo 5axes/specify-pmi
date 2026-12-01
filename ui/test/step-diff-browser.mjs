@@ -234,8 +234,9 @@ try {
   await check.poll(async () => (await items(was)).get('position:holes:15.16')).toBe('#0b62c4');
   await check(before).toHaveAttribute('data-drawn-items', '');
   await check(now).toHaveAttribute('data-camera', squareTo('old', 'position:holes:15.16'));
-  // #17's plane reads with -Z up: an orbit control, holding +Z up, would turn it over (#143).
-  assert.match(squareTo('new', '17'), / [-0.]+,[-0.]+,-1\.000$/);
+  // #17's plane reads with its up across Z (+X since quiddity 0.7.0-rc.8's layout, -Z before): an
+  // orbit control, holding +Z up, would turn it (#143).
+  assert.ok(Math.abs(Number(squareTo('new', '17').split(/[ ,]/)[5])) < 0.1, squareTo('new', '17'));
   await rows.filter({ hasText: '#17' }).click();
   await check(now).toHaveAttribute('data-camera', squareTo('new', '17'));
   await rows.filter({ hasText: '#12' }).click();

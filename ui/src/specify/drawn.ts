@@ -998,8 +998,11 @@ export const hasGraphics = (pmi: DrawnPmi): boolean =>
 export const hasFileGraphics = (pmi: DrawnPmi): boolean =>
   [...pmi.presentation.unlinked, ...Object.values(pmi.presentation.items).flat()].some((g) => g.source === 'file');
 
-/** Specify's general-notes block: in the 3D view a fixed panel shows the part's notes instead. */
-export const NOTES_BLOCK = 'generated:general-notes';
+/**
+ * Specify's general-notes block: in the 3D view a fixed panel shows the part's notes instead. The
+ * engine names it, not its id (since quiddity 0.7.0-rc.8 the id is its first requirement's).
+ */
+const isNotesBlock = (g: DrawnGraphic): boolean => g.source === 'generated' && /^general notes$/i.test(g.name);
 
 /**
  * Whether a semantic item is one of the part's notes that the notes panel already says: a `part.*`
@@ -1026,9 +1029,9 @@ export function withoutNotesBlock(pmi: DrawnPmi): DrawnPmi {
     const note = isPartNote(item, pmi.links);
     for (const g of graphics) if (g.id !== undefined) draws.set(g.id, (draws.get(g.id) ?? true) && note);
   }
-  const block = (g: DrawnGraphic) => g.id === NOTES_BLOCK
+  const block = (g: DrawnGraphic) => isNotesBlock(g)
     || (g.source === 'file' && /^general notes$/i.test(g.name) && g.id !== undefined && draws.get(g.id) === true);
-  const blocks = new Set([NOTES_BLOCK, ...Object.values(presentation.items).flat().filter(block).map((g) => g.id)]);
+  const blocks = new Set([...Object.values(presentation.items).flat(), ...presentation.unlinked].filter(block).map((g) => g.id));
   const keep = (g: DrawnGraphic) => !blocks.has(g.id);
   return {
     ...pmi,

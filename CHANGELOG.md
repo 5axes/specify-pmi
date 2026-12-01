@@ -107,6 +107,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   every graphic of a patterned item, so a position frame's first cell read "4× ⌖"; the drawn text
   is now haecceity's, as Save writes it (the saved file's frame and size callout carry no count
   either; the graphic's name still does).
+- **A patterned size carries its count once, on the size** (quiddity and haecceity
+  v0.7.0-rc.7). haecceity now draws and writes a patterned size with its
+  count ("6× ⌀6.6 H11", ISO 129-1, ASME Y14.5 §1.9.5), so Specify no longer prefixes the name
+  again ("6× 6×"), and a position frame on a pattern whose size shows the count is no longer
+  named with it. With the same release an external thread states its length in words
+  ("M3×0.5-6g; 20 THREAD LENGTH", not "↧ 20", a hole's depth symbol) and a knurl is drawn
+  ("⌀10 AFTER KNURL; STRAIGHT KNURL P1"); revision reports read these texts.
 - **A balloon on a file's callout is never smaller than a fiftieth of the part's diagonal** (a
   written datum symbol's balloon was a dot).
 

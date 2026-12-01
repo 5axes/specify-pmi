@@ -338,7 +338,7 @@ fn python_schemas_match_the_pinned_kernel() {
     }
 }
 #[test]
-fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text() {
+fn a_patterned_size_carries_its_count_once_and_its_frame_none() {
     let loaded = plate();
     let analysis = api::analyse(&loaded).unwrap();
     let mut answers = given();
@@ -348,6 +348,8 @@ fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text(
         .find(|q| q.id.starts_with("hole.function:hole_patterns"))
         .unwrap();
     answers.insert(q.id.clone(), json!("fit:H7"));
+    // With the defaults, so the pattern has its position frame too.
+    let answers = specify_pmi::rules::with_all_defaults(&analysis, &answers).unwrap();
     let scene = Scene::new(&loaded)
         .unwrap()
         .scene(&loaded, Some(&analysis), Some(&answers))
@@ -364,22 +366,51 @@ fn patterned_requirements_put_the_count_in_notation_and_name_not_the_drawn_text(
     assert!(!ids.is_empty());
     for id in ids {
         if scene["specify"][id].get("notation").is_some() {
-            assert!(
+            assert_eq!(
                 scene["specify"][id]["notation"]
                     .as_str()
                     .unwrap()
-                    .starts_with("6×")
+                    .matches('×')
+                    .count(),
+                1,
+                "{}",
+                scene["specify"][id]["notation"]
             );
         }
         for graphic in scene["presentation"]["items"][id].as_array().unwrap() {
+            // haecceity draws and names the size with its count, once ("6× ⌀6.6 H7"); Specify
+            // does not prefix it again (rc.7: "6× 6×").
+            let name = graphic["name"].as_str().unwrap();
             assert!(
-                graphic["name"].as_str().unwrap().starts_with("6×"),
-                "{}",
-                graphic["name"]
+                name.starts_with("6× ") && name.matches('×').count() == 1,
+                "{name}"
             );
-            // The drawn text is haecceity's, as Save writes it: no count in a frame's first cell (#335).
-            assert!(!graphic["text"][0].as_str().unwrap().contains('×'));
+            let text = graphic["text"][0].as_str().unwrap();
+            assert!(
+                text.starts_with("6× ") && text.matches('×').count() == 1,
+                "{text}"
+            );
         }
+    }
+    // The count is on the size only: the pattern's position frame draws none, in any cell, and
+    // is not named with it (its size shows it).
+    let frame = &scene["presentation"]["items"]
+        [format!("position:{}", q.id.strip_prefix("hole.function:").unwrap())];
+    for graphic in frame.as_array().unwrap() {
+        assert!(
+            !graphic["name"].as_str().unwrap().contains('×'),
+            "{}",
+            graphic["name"]
+        );
+        assert!(
+            graphic["text"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|cell| !cell.as_str().unwrap().contains('×')),
+            "{}",
+            graphic["text"]
+        );
     }
 }
 
@@ -651,7 +682,7 @@ fn supporting_rows_have_no_interview_status_live_or_from_the_file() {
 }
 
 #[test]
-fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
+fn patterned_datums_and_frames_have_no_count_and_sizes_carry_it_once() {
     let loaded = plate();
     let analysis = api::analyse(&loaded).unwrap();
     let pattern = analysis["features"]
@@ -698,7 +729,8 @@ fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
                 .all(|cell| !cell.as_str().unwrap().contains("×"))
         );
     }
-    // The selected datum member leaves the group; both size and FCF cover five holes (#75).
+    // The selected datum member leaves the group; both size and FCF cover five holes (#75), and
+    // the size says so.
     for collection in ["dimensions", "tolerances"] {
         let expected_question = if collection == "dimensions" {
             question.clone()
@@ -720,13 +752,25 @@ fn patterned_datums_have_no_count_but_sizes_and_tolerances_are_named_with_it() {
             .collect();
         assert!(!graphics.is_empty(), "{collection}");
         for graphic in graphics {
-            assert!(
-                graphic["name"].as_str().unwrap().starts_with("5×"),
-                "{}",
-                graphic["name"]
+            let (name, text) = (
+                graphic["name"].as_str().unwrap(),
+                graphic["text"][0].as_str().unwrap(),
             );
-            // The drawn text is haecceity's, as Save writes it: no count in a frame's first cell (#335).
-            assert!(!graphic["text"][0].as_str().unwrap().contains('×'));
+            if collection == "dimensions" {
+                // The size is drawn and named with its count, once (haecceity, rc.7).
+                assert!(
+                    name.starts_with("5× ") && name.matches('×').count() == 1,
+                    "{name}"
+                );
+                assert!(
+                    text.starts_with("5× ") && text.matches('×').count() == 1,
+                    "{text}"
+                );
+            } else {
+                // The count belongs on the size, not in or on the frame.
+                assert!(!name.contains('×'), "{name}");
+                assert!(!text.contains('×'), "{text}");
+            }
         }
     }
 }
@@ -1107,7 +1151,10 @@ fn xcaf_plate_combines_imported_and_accepted_notes_without_another_edge_requirem
         let blocks = notes_blocks(&scene);
         assert_eq!(blocks.len(), 1, "{blocks:?}");
         let block = blocks.values().next().unwrap();
-        assert_eq!(block["id"], "generated:general-notes");
+        // quiddity 0.7.0-rc.8 (one layout, #348): the generated block's id is its first
+        // requirement's ("generated:general:<id>"), as for every other generated graphic.
+        assert_eq!(block["source"], "generated");
+        assert!(block["id"].as_str().unwrap().starts_with("generated:"));
         let text = block["text"]
             .as_array()
             .unwrap()
@@ -1315,7 +1362,9 @@ fn spindle_ctc_and_both_plates_have_one_live_notes_block() {
 }
 
 // #171's ink-box check projects into the callout plane, rather than model Z.
-fn assert_notes_clear(scene: &Value) -> f64 {
+// quiddity 0.7.0-rc.8 places a feature note's callout at its feature, in its own plane; then
+// there is nothing for it to overlap in the block's plane, and the check returns `None`.
+fn assert_notes_clear(scene: &Value) -> Option<f64> {
     use haecceity::geom;
     let blocks = notes_blocks(scene);
     assert_eq!(blocks.len(), 1);
@@ -1341,7 +1390,10 @@ fn assert_notes_clear(scene: &Value) -> f64 {
     let up = geom::cross(normal, along);
     // The regression deliberately uses a Y-normal notes plane, not a Z-normal one.
     assert!(geom::dot(normal, [0., 0., 1.]).abs() < 1e-9);
-    assert!(geom::dot(normal, vector(&plane(feature)["normal"])).abs() > 1. - 1e-8);
+    if geom::dot(normal, vector(&plane(feature)["normal"])).abs() <= 1. - 1e-8 {
+        println!("notes plane {normal:?}: the feature note is in its own plane");
+        return None;
+    }
     let bounds = |g: &Value| {
         let mut b = geom::Bounds::empty();
         for point in g["polylines"]
@@ -1365,13 +1417,11 @@ fn assert_notes_clear(scene: &Value) -> f64 {
         "#171: notes ink overlaps in its plane: {a:?} / {b:?}"
     );
     let required = 2. * feature["text_placements"][0]["height"].as_f64().unwrap();
-    let vertical_gap = a.min[1] - b.max[1];
-    assert!(
-        vertical_gap >= required - 2e-6,
-        "notes gap {vertical_gap} < {required}"
-    );
-    println!("notes plane {normal:?}: clearance={vertical_gap:.6} mm, required={required:.6} mm");
-    vertical_gap / required
+    // quiddity 0.7.0-rc.8 places the feature note beside its feature, not under the block: it
+    // is clear of the block by two capital heights in some direction, not necessarily below.
+    assert!(gap >= required - 2e-6, "notes gap {gap} < {required}");
+    println!("notes plane {normal:?}: clearance={gap:.6} mm, required={required:.6} mm");
+    Some(gap / required)
 }
 
 #[test]
@@ -1415,10 +1465,9 @@ fn rotated_xcaf_plate_notes_are_placed_together_in_their_plane() {
         validate(&scene);
         margins.push(assert_notes_clear(&scene));
     }
-    assert!(
-        margins[1] >= margins[0] - 1e-6,
-        "rotated margin {margins:?}"
-    );
+    if let [Some(original), Some(rotated)] = margins[..] {
+        assert!(rotated >= original - 1e-6, "rotated margin {margins:?}");
+    }
 }
 
 #[test]

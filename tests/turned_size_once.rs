@@ -104,7 +104,7 @@ fn check_written(analysis: &Value, case: &str) {
     );
     assert_eq!(
         row_texts(analysis, "diameter.fit:turned_steps:6"),
-        ["M3×0.5-6g ↧ 20"],
+        ["M3×0.5-6g; 20 THREAD LENGTH"],
         "{case}"
     );
     assert_eq!(
