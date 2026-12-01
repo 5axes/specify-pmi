@@ -82,7 +82,7 @@ test('unsaved part answers: no bare pending notes; the notes block before Save i
     const before = panel(preview.intent, analysis, planned);
     // The notes block Save writes, as the engine draws it: "N  TEXT" under its heading.
     const block = drawnFromScene(planned).value.presentation.items['part.coating']
-      .find((g) => g.id === 'generated:general-notes').text.slice(1).map((line) => line.replace(/^\d+\s+/, ''));
+      .find((g) => g.source === 'generated' && g.name === 'General notes').text.slice(1).map((line) => line.replace(/^\d+\s+/, ''));
     for (const text of before.filter((t) => !t.startsWith('MATERIAL'))) assert.ok(block.includes(text), `${text} is in ${block.join(' | ')}`);
     assert.ok(before.includes('SURFACE FINISH Ra 3.2 UNLESS OTHERWISE STATED'), before.join(' | '));
     assert.ok(!before.some((t) => /machined|position tolerances/i.test(t)), 'process and locating are no notes');
