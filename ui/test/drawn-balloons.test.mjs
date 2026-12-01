@@ -8,6 +8,9 @@ import { pathToFileURL } from 'node:url';
 import { requireEngine } from './engine-path.mjs';
 import { drawnBalloons, oneViewFile, oneViewLabels, reviewDrawnFromScene, scenePendingState } from '../src/specify/one-view.ts';
 import { assertNear } from './near.mjs';
+import { bundleSpecifyRuntime, fakeDom } from './fake-dom.mjs';
+import { drawnViews, EDGE_ON, partCentre } from '../src/specify/drawn.ts';
+import { ranges } from '../src/specify/characteristics.ts';
 
 const { modulePath, wasmPath } = requireEngine();
 const wasm = await import(pathToFileURL(modulePath).href);
@@ -60,10 +63,11 @@ const flow = (kept) => {
   return { suggested, fill: Object.fromEntries(Object.entries(answers).filter(([id]) => !suggested.includes(id))) };
 };
 
-// Before Save the engine lays out what Save writes apart from the suggestions shown (#348), with its live layout;
-// Save places them with the writer's. Those are one engine from quiddity 0.7.0-rc.8, and the two then match for
-// millimetre files with no PMI presentation of their own (this bracket); until then they differ. After Save the view
-// is the file's placement, checked below.
+// Before Save the engine draws what Save writes as Save's own plan, laid out apart from the suggestions shown when
+// they are clear of it (the scene's `layout: 'as_saved'`, as on this bracket, #348), with its live layout; Save places
+// them with the writer's. Those are one engine from quiddity 0.7.0-rc.8, and the two then match for millimetre files
+// with no PMI presentation of their own (this bracket); until then they differ. After Save the view is the file's
+// placement, checked below.
 const LIVE_PLACEMENT = 'the live layout and the writer\'s are one engine only from quiddity 0.7.0-rc.8 (#348)';
 for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]) {
   test(`every callout is drawn identically before and after Save, where the engine places it (suggestions ${name})`, { todo: LIVE_PLACEMENT }, () => {
@@ -191,3 +195,133 @@ test('a called-out dimension drawn before Save covers its fallback label (no sec
     }
   } finally { eng.free?.(); }
 });
+
+// A part's scene with ``given`` answered and Specify's suggestions all kept (the editor's "Keep all"), and the
+// balloons the 3D view's drawn layer places on it, each with its item and ring (world points, in its plane).
+async function placedBalloons(file, bytes, given) {
+  const { THREE, createDrawnLayer } = await bundleSpecifyRuntime();
+  const eng = new wasm.IntentEngine(file, bytes);
+  let drawn;
+  let mesh;
+  try {
+    const snap = JSON.parse(eng.snapshot());
+    const { analysis } = snap;
+    mesh = snap.mesh;
+    const all = JSON.parse(wasm.acceptDefaults(JSON.stringify(analysis), JSON.stringify(given)));
+    const read = reviewDrawnFromScene(JSON.parse(eng.pmiScene(JSON.stringify({ answers: all, auto: [] }))), analysis);
+    assert.ok(read.ok, read.reason);
+    drawn = read.value;
+  } finally { eng.free?.(); }
+  const numbered = drawnBalloons(drawn);
+  const itemOf = new Map([...numbered].map(([item, n]) => [ranges(n), item]));
+  const prevDocument = globalThis.document;
+  globalThis.document = fakeDom();
+  const scene = new THREE.Scene();
+  let balloons;
+  try {
+    const camera = new THREE.OrthographicCamera();
+    const [lo, hi] = mesh.bbox;
+    const nav = { scene, camera, diagonal: Math.hypot(...[0, 1, 2].map((k) => hi[k] - lo[k])), size: () => [800, 600], onFrame() {} };
+    const layer = createDrawnLayer(nav, globalThis.document.createElement('div'), { onClick() {}, centre: partCentre(mesh.positions) });
+    layer.setBalloons(numbered);
+    layer.set(drawn);
+    // Each balloon: its number (a tag no pointer reaches) and the ring drawn just before it.
+    balloons = scene.children.flatMap((o, i) => {
+      const inner = o.isCSS2DObject ? o.element.firstElementChild : null;
+      if (inner?.style.pointerEvents !== 'none') return [];
+      const a = scene.children[i - 1].geometry.attributes.instanceStart;
+      const ring = Array.from({ length: a.count }, (_, k) => [a.getX(k), a.getY(k), a.getZ(k)]);
+      return [{ label: inner.textContent, item: itemOf.get(inner.textContent), ring, normal: unitv(crossp(sub(ring[5], ring[0]), sub(ring[15], ring[0]))) }];
+    });
+    layer.dispose();
+  } finally { globalThis.document = prevDocument; }
+  return { drawn, mesh, numbered, balloons };
+}
+const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+const dotp = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const crossp = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const unitv = (p) => { const l = Math.hypot(...p); return p.map((x) => x / l); };
+// A graphic's text cells, each as its four corners.
+const textCells = (g) => (g.textPlacements ?? []).filter((t) => t.cellBox && g.text[t.textIndex ?? 0]?.trim()).map((t) => {
+  const x = unitv(t.xAxis);
+  const y = unitv(crossp(t.normal, x));
+  const [[u0, v0], [u1, v1]] = t.cellBox;
+  const at = (u, v) => [0, 1, 2].map((k) => t.origin[k] + x[k] * u + y[k] * v);
+  return { text: g.text[t.textIndex ?? 0], normal: unitv(t.normal), ring: [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)] };
+});
+// Points' box seen along ``right`` and ``up``.
+const rectOf = (points, right, up) => {
+  const u = points.map((p) => dotp(p, right));
+  const v = points.map((p) => dotp(p, up));
+  return { x0: Math.min(...u), x1: Math.max(...u), y0: Math.min(...v), y1: Math.max(...v) };
+};
+
+// text-to-cad's mounting plate, as #346's pictures drew it: on its Bottom view the 76's balloon and datum B's
+// sat on each other, the two callouts on parallel planes 4 mm apart (z 4 and z 8), each placed clear only of
+// what was in its own plane. Checked in the axis views (the view tabs); an oblique view is not.
+test('mounting plate: no balloon overlaps another balloon or any callout text in the axis views that show both', async () => {
+  const { drawn, mesh, numbered, balloons } = await placedBalloons('mounting_plate.step',
+    gunzipSync(readFileSync('test/fixtures/mounting_plate.step.gz')), { 'part.locating': 'position tolerances' });
+  assert.ok(numbered.size >= 8, `the plate's callouts are numbered (${numbered.size})`);
+  // One a numbered callout drawn (a note's number is in the notes block, not drawn here).
+  assert.ok(balloons.length >= 8, `the callouts are ballooned (${balloons.length})`);
+  const texts = [...Object.entries(drawn.presentation.items), ['', drawn.presentation.unlinked]]
+    .flatMap(([item, gs]) => gs.flatMap((g) => textCells(g).map((c) => ({ ...c, label: `${item} "${c.text}"` }))));
+  assert.ok(texts.length > 0);
+
+  const views = drawnViews(drawn, () => true, partCentre(mesh.positions));
+  assert.ok(views.length >= 2, 'the plate has view tabs');
+  const problems = [];
+  for (const view of views) {
+    const look = unitv(view.eye.map((x) => -x));
+    const up = view.up ? unitv(view.up) : unitv(Math.abs(look[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1]);
+    const right = unitv(crossp(look, up));
+    const upright = crossp(right, look);
+    // Seen in this view (not edge-on), facing it or not: "Hide callouts facing away" is off by default.
+    const seen = (s) => Math.abs(dotp(s.normal, look)) >= EDGE_ON;
+    const rect = (s) => rectOf(s.ring, right, upright);
+    const overlap = (r, q) => Math.min(r.x1, q.x1) - Math.max(r.x0, q.x0) > 1e-3 && Math.min(r.y1, q.y1) - Math.max(r.y0, q.y0) > 1e-3;
+    const shown = balloons.filter(seen);
+    for (const [i, b] of shown.entries()) {
+      const r = rect(b);
+      for (const c of shown.slice(i + 1)) if (overlap(r, rect(c))) problems.push(`${view.name}: balloon ${b.label} overlaps balloon ${c.label}`);
+      for (const t of texts.filter(seen)) if (overlap(r, rect(t))) problems.push(`${view.name}: balloon ${b.label} overlaps ${t.label}`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+// A balloon moves out from its callout only so far: within three balloon heights of its callout's text (of
+// its strokes, for a callout with no text), measured in the balloon's plane.
+for (const [name, file, bytes, given] of [
+  ['mounting plate', 'mounting_plate.step', () => gunzipSync(readFileSync('test/fixtures/mounting_plate.step.gz')), { 'part.locating': 'position tolerances' }],
+  ['GRM-01', 'GRM-01_shank.step', () => gunzipSync(readFileSync('../tests/fixtures/parts/GRM-01_shank.step.gz')), {}],
+  ['GRM-03 thumbwheel', 'GRM-03_thumbwheel_drive_screw.step', () => readFileSync('../tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step'), {
+    'datum.A': [2], 'datum.B': [0], 'hole.function:holes:14.15': 'tapped:M2', 'hole.full_thread:holes:14.15': '6.5',
+    'hole.position:holes:14.15': '0.1', 'diameter.fit:turned_steps:12': 'h6', 'diameter.fit:turned_steps:6': 'thread:M3',
+    'diameter.fit:turned_steps:3': 'knurl:straight',
+  }],
+]) {
+  test(`${name}: every balloon sits beside its callout, within three balloon heights of it`, async () => {
+    const { drawn, balloons } = await placedBalloons(file, bytes(), given);
+    assert.ok(balloons.length >= 3, `the callouts are ballooned (${balloons.length})`);
+    const far = [];
+    for (const b of balloons) {
+      assert.ok(b.item, `balloon ${b.label} belongs to a numbered item`);
+      // The balloon's own axes: its height across the ring (its 0th and 10th points face each other).
+      const height = Math.hypot(...sub(b.ring[10], b.ring[0]));
+      const up = unitv(sub(b.ring[10], b.ring[0]));
+      const right = crossp(up, b.normal);
+      const r = rectOf(b.ring, right, up);
+      const gs = drawn.presentation.items[b.item] ?? [];
+      const cells = gs.flatMap(textCells).map((c) => c.ring);
+      const targets = cells.length ? cells : gs.flatMap((g) => g.polylines.flat().map((p) => [p]));
+      const gap = Math.min(...targets.map((pts) => {
+        const q = rectOf(pts, right, up);
+        return Math.hypot(Math.max(0, q.x0 - r.x1, r.x0 - q.x1), Math.max(0, q.y0 - r.y1, r.y0 - q.y1));
+      }));
+      if (!(gap <= 3 * height)) far.push(`balloon ${b.label} (${b.item}) is ${(gap / height).toFixed(2)} balloon heights from its callout`);
+    }
+    assert.deepEqual(far, []);
+  });
+}
