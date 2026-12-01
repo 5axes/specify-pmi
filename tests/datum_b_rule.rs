@@ -1,0 +1,430 @@
+//! The rule for datum B on a turned part, one test per cell of the table in #349's description:
+//! rows are the bare plan, the table's suggestions, the edit-list Save and a file saved before;
+//! columns are when B is suggested, defaulted, kept and refused, and where its face comes from.
+//! The GRM-03 thumbwheel: seat axis A on face 2, shoulder face 0 (its candidate B), end face 13.
+//! The plate (prismatic) carries the toleranced-face cell, which holds for every datum letter.
+mod common;
+
+use serde_json::{Map, Value, json};
+use specify_pmi::api;
+use specify_pmi::edits::{self, Failure};
+use specify_pmi::part::{LoadedPart, load, load_bytes};
+use specify_pmi::problems::problems;
+use specify_pmi::rules::{Question, preview, questions, with_all_defaults};
+use specify_pmi::writer::apply::{Applied, apply};
+
+fn fixture(name: &str) -> LoadedPart {
+    load(&common::fixtures().join(name), None).unwrap()
+}
+
+fn thumbwheel() -> LoadedPart {
+    fixture("parts/GRM-03_thumbwheel_drive_screw.step")
+}
+
+fn map(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+/// The reviewer's thumbwheel answers: A on the plain Ø5 seat, the coaxial M2 positioned (from A
+/// alone), so nothing cites the shoulder.
+fn answers() -> Map<String, Value> {
+    map(json!({
+        "part.material": "Steel",
+        "part.locating": "position tolerances",
+        "datum.A": [2],
+        "hole.function:holes:14.15": "tapped:M2",
+        "hole.full_thread:holes:14.15": "6.5",
+        "hole.position:holes:14.15": "0.1",
+    }))
+}
+
+/// The end face held parallel to the shoulder: it cites B.
+fn end() -> Value {
+    json!({"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]})
+}
+
+fn with(mut base: Map<String, Value>, more: Value) -> Map<String, Value> {
+    base.extend(map(more));
+    base
+}
+
+fn q<'a>(qs: &'a [Question], id: &str) -> Option<&'a Question> {
+    qs.iter().find(|q| q.id == id)
+}
+
+fn b_default(a: &Value, given: &Map<String, Value>) -> Option<Value> {
+    q(&questions(a, given).unwrap(), "datum.B").and_then(|q| q.default.clone())
+}
+
+fn letters(intent: &specify_pmi::rules::Intent) -> Vec<String> {
+    intent
+        .datums
+        .iter()
+        .map(|d| d["letter"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn warned(a: &Value, given: &Map<String, Value>, text: &str) -> bool {
+    problems(a, given)
+        .unwrap()
+        .iter()
+        .any(|p| p["message"].as_str().unwrap().contains(text))
+}
+
+fn applied(loaded: &LoadedPart, list: Value) -> Applied {
+    apply(loaded, &edits::parse_value(list).unwrap()).unwrap_or_else(|f| panic!("refused: {f:#?}"))
+}
+
+fn refused(loaded: &LoadedPart, list: Value) -> Vec<Failure> {
+    match apply(loaded, &edits::parse_value(list).unwrap()) {
+        Ok(a) => panic!("applied: {:?}", a.report),
+        Err(f) => f,
+    }
+}
+
+fn reload(bytes: &[u8]) -> LoadedPart {
+    load_bytes("saved.step", bytes.to_vec()).unwrap()
+}
+
+fn row(analysis: &Value, id: &str) -> Option<Value> {
+    analysis["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .cloned()
+}
+
+fn offered(loaded: &LoadedPart) -> Vec<Value> {
+    api::analyse(loaded).unwrap()["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "gap" && !r["suggestion"].is_null())
+        .map(|r| r["id"].clone())
+        .collect()
+}
+
+/// A saved thumbwheel: `first` as an edit list on the bare part.
+fn saved(first: Value) -> LoadedPart {
+    reload(&applied(&thumbwheel(), first).bytes)
+}
+
+// ---- Row 1: the bare plan (questions, preview, with_all_defaults, apply) ----
+
+#[test]
+fn bare_suggested_uncited_b_is_asked_empty_saying_why() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    let qs = questions(&a, &answers()).unwrap();
+    let b = q(&qs, "datum.B").unwrap();
+    assert_eq!(b.default, Some(json!([])));
+    assert!(
+        b.basis
+            .starts_with("No tolerance refers to a shoulder datum"),
+        "{}",
+        b.basis
+    );
+}
+
+#[test]
+fn bare_suggested_cited_b_is_the_shoulder() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    // Cited by an added requirement; in ± mode the shoulder is a measurement origin anyway.
+    assert_eq!(
+        b_default(&a, &with(answers(), json!({"extra.end": end()}))),
+        Some(json!([0]))
+    );
+    let plus_minus = with(answers(), json!({"part.locating": "± dimensions"}));
+    assert_eq!(b_default(&a, &plus_minus), Some(json!([0])));
+}
+
+#[test]
+fn bare_defaulted_stores_the_shoulder_when_cited_and_nothing_when_not() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    assert!(
+        !with_all_defaults(&a, &answers())
+            .unwrap()
+            .contains_key("datum.B")
+    );
+    let cited = with_all_defaults(&a, &with(answers(), json!({"extra.end": end()}))).unwrap();
+    assert_eq!(cited["datum.B"], json!([0]));
+}
+
+#[test]
+fn bare_kept_a_person_s_b_and_a_person_s_removal() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    // Faces given are kept, and noted while nothing cites them.
+    let given = with(answers(), json!({"datum.B": [0]}));
+    let intent = preview(&a, &with_all_defaults(&a, &given).unwrap()).unwrap();
+    assert_eq!(letters(&intent), ["A", "B"]);
+    assert!(warned(
+        &a,
+        &given,
+        "No geometric tolerance refers to datum B"
+    ));
+    // Emptied, B stays removed even when something cites it, and its question says so.
+    let removed = with(answers(), json!({"datum.B": [], "extra.end": end()}));
+    let intent = preview(&a, &with_all_defaults(&a, &removed).unwrap()).unwrap();
+    assert_eq!(letters(&intent), ["A"]);
+    let basis = q(&questions(&a, &removed).unwrap(), "datum.B")
+        .unwrap()
+        .basis
+        .clone();
+    assert!(basis.starts_with("Datum B was removed"), "{basis}");
+}
+
+#[test]
+fn bare_refused_a_requirement_citing_a_removed_b_is_not_written_and_said() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    let removed = with(answers(), json!({"datum.B": [], "extra.end": end()}));
+    let intent = preview(&a, &with_all_defaults(&a, &removed).unwrap()).unwrap();
+    assert!(
+        !intent
+            .requirements
+            .iter()
+            .any(|r| r.get("question") == Some(&json!("extra.end")))
+    );
+    assert!(warned(
+        &a,
+        &removed,
+        "measured from datum B, which has no faces yet"
+    ));
+}
+
+#[test]
+fn bare_face_never_a_face_another_datum_is_on_nor_the_face_toleranced() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    // The shoulder given to A: B is the seat, never A's face 0.
+    let swapped = with(answers(), json!({"datum.A": [0], "extra.end": end()}));
+    let b = b_default(&a, &swapped).unwrap();
+    assert!(!b.as_array().unwrap().contains(&json!(0)), "{b}");
+    // A perpendicularity on the shoulder 0 citing B: its default would be the face toleranced,
+    // so B is asked empty, saying why, and the requirement waits for B (said, not written).
+    let on_itself = with(
+        answers(),
+        json!({"extra.sq": {"faces": [0], "kind": "perpendicularity", "value": "0.02", "datums": ["B"]}}),
+    );
+    let qs = questions(&a, &on_itself).unwrap();
+    let b = q(&qs, "datum.B").unwrap();
+    assert_eq!(b.default, Some(json!([])));
+    assert!(
+        b.basis
+            .contains("default face is the face being toleranced"),
+        "{}",
+        b.basis
+    );
+    assert!(warned(
+        &a,
+        &on_itself,
+        "measured from datum B, which has no faces yet"
+    ));
+}
+
+#[test]
+fn bare_face_the_toleranced_face_holds_for_any_letter_and_is_not_stored() {
+    // The plate: a perpendicularity on face 0 citing only C, whose default is face 0.
+    let a = api::analyse(&fixture("parts/plate.step")).unwrap();
+    let given = map(json!({"part.material": "Steel",
+        "extra.p": {"faces": [0], "kind": "perpendicularity", "value": "0.05", "datums": ["C"]}}));
+    let c = q(&questions(&a, &given).unwrap(), "datum.C")
+        .unwrap()
+        .clone();
+    assert_eq!(c.default, Some(json!([])));
+    assert!(
+        c.basis
+            .contains("default face is the face being toleranced")
+    );
+    let all = with_all_defaults(&a, &given).unwrap();
+    assert!(!all.contains_key("datum.C"), "{all:?}");
+    let intent = preview(&a, &all).unwrap();
+    assert!(
+        !intent
+            .requirements
+            .iter()
+            .any(|r| r.get("question") == Some(&json!("extra.p")))
+    );
+    assert!(warned(
+        &a,
+        &given,
+        "measured from datum C, which has no faces yet"
+    ));
+}
+
+// ---- Row 2: the table's suggestions (rows, accept_suggestions, acceptDefaults) ----
+
+#[test]
+fn table_suggested_is_the_question_s_default() {
+    let a = api::analyse(&thumbwheel()).unwrap();
+    let b = row(&a, "datum.B").unwrap();
+    assert_eq!(b["suggestion"], json!([]));
+    assert_eq!(b["open"], false);
+}
+
+#[test]
+fn table_defaulted_accepting_an_empty_b_stores_nothing() {
+    let saved = saved(json!({"fill": {"part.material": "Steel"},
+        "accept_suggestions": offered(&thumbwheel())}));
+    let back = api::analyse(&saved).unwrap();
+    assert_eq!(row(&back, "datum.B").unwrap()["state"], "gap");
+    assert!(back["resume"]["answers"].get("datum.B").is_none());
+}
+
+#[test]
+fn table_kept_a_stored_removal_resumes_as_one() {
+    let saved = saved(json!({"fill": {"part.material": "Steel", "datum.B": []}}));
+    let back = api::analyse(&saved).unwrap();
+    assert_eq!(back["resume"]["answers"]["datum.B"], json!([]));
+    let stored = api::with_stored(&back, &Map::new());
+    let basis = q(&questions(&back, &stored).unwrap(), "datum.B")
+        .unwrap()
+        .basis
+        .clone();
+    assert!(basis.starts_with("Datum B was removed"), "{basis}");
+}
+
+// ---- Row 3: the edit-list Save (writer::apply: Save, the panel, the command) ----
+
+#[test]
+fn save_defaulted_a_requirement_citing_an_absent_b_brings_the_shoulder_and_says_so() {
+    let saved = saved(json!({"fill": {"part.material": "Steel"},
+        "accept_suggestions": offered(&thumbwheel())}));
+    let second = applied(&saved, json!({"fill": {"extra.end": end()}}));
+    assert!(!second.unchanged);
+    assert!(
+        second
+            .report
+            .written
+            .iter()
+            .any(|w| w == "datum B added on face(s) 0 for fill[\"extra.end\"]"),
+        "{:?}",
+        second.report.written
+    );
+    let back = api::analyse(&reload(&second.bytes)).unwrap();
+    assert_eq!(row(&back, "datum.B").unwrap()["faces"], json!([0]));
+}
+
+#[test]
+fn save_kept_a_b_given_in_the_list() {
+    let saved = saved(json!({"fill": {"part.material": "Steel"}}));
+    let second = applied(
+        &saved,
+        json!({"fill": {"datum.B": [0], "extra.end": end()}}),
+    );
+    assert!(
+        !second
+            .report
+            .written
+            .iter()
+            .any(|w| w.contains("added on face"))
+    );
+    let back = api::analyse(&reload(&second.bytes)).unwrap();
+    assert_eq!(row(&back, "datum.B").unwrap()["state"], "stated");
+}
+
+#[test]
+fn save_refused_a_removed_b() {
+    let saved = saved(json!({"fill": {"part.material": "Steel", "datum.B": []}}));
+    let failures = refused(&saved, json!({"fill": {"extra.end": end()}}));
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.end\"]"
+            && f.reason.contains("fill datum.B in the same list")),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn save_refused_a_default_on_the_face_toleranced() {
+    let plate = fixture("parts/plate.step");
+    let failures = refused(
+        &plate,
+        json!({"fill": {"part.material": "Steel", "extra.p":
+            {"faces": [0], "kind": "perpendicularity", "value": "0.05", "datums": ["C"]}}}),
+    );
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.p\"]"
+            && f.reason == "datum C's default face is the face being toleranced; choose datum.C"),
+        "{failures:?}"
+    );
+}
+
+// ---- Row 4: a file saved before (reopened; its datums are the file's) ----
+
+#[test]
+fn saved_with_a_and_b_proposes_nothing() {
+    let saved = saved(json!({"fill": {"part.material": "Steel", "datum.B": [0]}}));
+    let back = api::analyse(&saved).unwrap();
+    assert_eq!(row(&back, "datum.B").unwrap()["state"], "stated");
+    let stored = api::with_stored(&back, &Map::new());
+    assert!(q(&questions(&back, &stored).unwrap(), "datum.B").is_none());
+}
+
+#[test]
+fn saved_with_a_on_the_seat_axis_offers_the_shoulder_once_cited() {
+    let saved = saved(json!({"fill": {"part.material": "Steel"},
+        "accept_suggestions": offered(&thumbwheel())}));
+    let back = api::analyse(&saved).unwrap();
+    let stored = api::with_stored(&back, &Map::new());
+    assert_eq!(b_default(&back, &stored), Some(json!([])));
+    let cited = with(stored, json!({"extra.end": end()}));
+    assert_eq!(b_default(&back, &cited), Some(json!([0])));
+}
+
+#[test]
+fn saved_with_a_on_a_flat_face_never_suggests_b_on_it() {
+    // A on the shoulder face 0: the file proposes no letter, and never A's own face.
+    let saved = saved(json!({"fill": {"part.material": "Steel", "datum.A": [0]}}));
+    let back = api::analyse(&saved).unwrap();
+    if let Some(b) = row(&back, "datum.B") {
+        assert!(
+            !b["suggestion"]
+                .as_array()
+                .is_some_and(|s| s.contains(&json!(0))),
+            "{b}"
+        );
+    }
+    let stored = with(
+        api::with_stored(&back, &Map::new()),
+        json!({"extra.end": end()}),
+    );
+    if let Some(b) = b_default(&back, &stored) {
+        assert!(!b.as_array().unwrap().contains(&json!(0)), "{b}");
+    }
+}
+
+#[test]
+fn saved_with_a_on_a_flat_face_refuses_a_requirement_citing_b() {
+    let saved = saved(json!({"fill": {"part.material": "Steel", "datum.A": [0]}}));
+    let failures = refused(&saved, json!({"fill": {"extra.end": end()}}));
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.end\"]"
+            && f.reason.contains("fill datum.B in the same list")),
+        "{failures:?}"
+    );
+    // The library says the same: it waits for B.
+    let back = api::analyse(&saved).unwrap();
+    let stored = with(
+        api::with_stored(&back, &Map::new()),
+        json!({"extra.end": end()}),
+    );
+    assert!(warned(
+        &back,
+        &stored,
+        "measured from datum B, which has no faces yet"
+    ));
+}
+
+#[test]
+fn bare_face_the_primary_on_its_toleranced_face_stays_and_is_warned() {
+    // A is not asked empty for it (every frame would go with it): A stays on the plate's face 2,
+    // and the requirement on A's own face is warned as measured from itself.
+    let a = api::analyse(&fixture("parts/plate.step")).unwrap();
+    let given = map(json!({"part.material": "Steel",
+        "extra.p": {"faces": [2], "kind": "parallelism", "value": "0.05", "datums": ["A"]}}));
+    let qs = questions(&a, &given).unwrap();
+    assert_eq!(q(&qs, "datum.A").unwrap().default, Some(json!([2])));
+    assert!(warned(
+        &a,
+        &given,
+        "on datum A's own faces, so it is measured from itself"
+    ));
+}

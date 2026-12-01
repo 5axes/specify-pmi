@@ -107,6 +107,7 @@ pub(super) fn applied_pmi(
     analysis: Json,
     table: FeatureTable,
 ) -> Result<Applied, Vec<Failure>> {
+    let named: BTreeSet<String> = list.fill.keys().cloned().collect();
     let (list, nominals) = field_changes(list, &table, &analysis)?;
     let (list, outcome) = validated(
         loaded,
@@ -118,6 +119,37 @@ pub(super) fn applied_pmi(
     if !outcome.failures.is_empty() {
         return Err(outcome.failures);
     }
+    // The datums an added requirement brought with it (`cited_datums`), said as written.
+    let brought: Vec<String> = list
+        .fill
+        .iter()
+        .filter(|(id, _)| id.starts_with("datum.") && !named.contains(*id))
+        .map(|(id, faces)| {
+            let letter = id.trim_start_matches("datum.");
+            let citing: Vec<String> = list
+                .fill
+                .iter()
+                .filter(|(key, extra)| {
+                    is_extra(key)
+                        && extra["datums"]
+                            .as_array()
+                            .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
+                })
+                .map(|(key, _)| edits::key("fill", key))
+                .collect();
+            format!(
+                "datum {letter} added on face(s) {} for {}",
+                faces
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| f.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                citing.join(", ")
+            )
+        })
+        .collect();
     let unchanged: BTreeSet<&str> = outcome.unchanged.iter().map(String::as_str).collect();
     let skip = |section: &str, id: &str| unchanged.contains(edits::key(section, id).as_str());
 
@@ -138,13 +170,22 @@ pub(super) fn applied_pmi(
     let mut no_suggestion: Vec<String> = Vec::new();
     // An uncited shoulder's empty B is a suggestion, not a choice: accepting it stores nothing,
     // so B comes back once something cites the shoulder (as taking the defaults does).
-    let uncited_b = list.accept_suggestions.contains("datum.B")
-        && crate::rules::questions(&bare(&analysis), &list_answers(&list, &table, &analysis))
+    let unstored: BTreeSet<String> = if list
+        .accept_suggestions
+        .iter()
+        .any(|id| id.starts_with("datum."))
+    {
+        crate::rules::questions(&bare(&analysis), &list_answers(&list, &table, &analysis))
             .unwrap_or_default()
             .iter()
-            .any(|q| q.id == "datum.B" && q.basis == crate::rules::datums::UNCITED_SHOULDER);
+            .filter(|q| crate::rules::datums::unstored_suggestion(q))
+            .map(|q| q.id.clone())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     for id in &list.accept_suggestions {
-        if uncited_b && id == "datum.B" {
+        if unstored.contains(id) {
             continue;
         }
         let suggestion = table
@@ -1037,9 +1078,11 @@ pub(super) fn applied_pmi(
                 .join(", #")
         )));
     }
+    let mut report = report(loaded, lines, kernel);
+    report.written.extend(brought);
     Ok(Applied {
         bytes: back,
-        report: report(loaded, lines, kernel),
+        report,
         outcome,
         retired,
         unchanged: false,

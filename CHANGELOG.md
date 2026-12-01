@@ -34,8 +34,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   added requirement that later cites the shoulder brings B back (on Save and the command's edit
   lists too: the shoulder is written as B with the requirement); a B the person empties stays
   none, its question saying so, and an added requirement citing it is refused, saying to fill
-  datum.B in the same list, never reported unchanged. A file whose only datum is A (as Specify now
-  writes such a part) is offered the shoulder as B once something cites it. A declined length
+  datum.B in the same list, never reported unchanged; one it brings is reported ("datum B added
+  on face(s) 0 for fill[…]"). A file whose only datum is A on the seat axis (as Specify now writes
+  such a part) is offered the shoulder as B once something cites it; a file whose A is anything
+  else proposes no letter, in its questions and its table alike, and never a face the file's
+  datums are on. A secondary or tertiary datum's default is never the face an added requirement
+  citing it tolerances (the plate's C under a perpendicularity of face 0): it is asked empty,
+  saying why, and the requirement waits for it (refused on an edit list, "datum C's default face
+  is the face being toleranced; choose datum.C"). A declined length
   saved under the shoulder's row by a file saved before this (GRM-05's 2-5) follows its row to the
   end face's (3-5) when the file is opened, and the move is reported.
 - **Inspection balloons no longer sit on each other across the part** (the 3D view). Each balloon was

@@ -416,36 +416,49 @@ fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> V
             || table
                 .row(&id)
                 .is_some_and(|row| row.state == State::DecidedNone);
-        let default = questions
-            .iter()
-            .find(|q| q.id == id)
+        let question = questions.iter().find(|q| q.id == id);
+        let default = question
             .and_then(|q| q.default.clone())
             .filter(crate::rules::truthy);
-        match default {
+        let letter_char = letter.chars().next().unwrap_or('B');
+        // Its default is the face being toleranced (asked empty for that reason, or landing on
+        // a citing requirement's faces): a datum cannot be the face toleranced from it.
+        let on_toleranced = question
+            .is_some_and(|q| q.basis.contains(crate::rules::datums::TOLERANCED_FACE))
+            // Not the primary: as the rules, a requirement on A's own face is warned instead.
+            || letter_char != 'A'
+                && default
+                .as_ref()
+                .and_then(Json::as_array)
+                .is_some_and(|faces| {
+                    let faces: Vec<i64> = faces.iter().filter_map(Json::as_i64).collect();
+                    crate::rules::datums::toleranced_by(&extras, letter_char, &faces).is_some()
+                });
+        let citing: Vec<String> = extras
+            .iter()
+            .filter(|(_, extra)| {
+                extra["datums"]
+                    .as_array()
+                    .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let reason = match default {
             // Not where the person gave it empty: a B they removed stays removed.
-            Some(faces) if !removed => {
+            Some(faces) if !removed && !on_toleranced => {
                 list.fill.insert(id, faces);
+                continue;
             }
-            _ => {
-                let citing: Vec<String> = extras
-                    .iter()
-                    .filter(|(_, extra)| {
-                        extra["datums"]
-                            .as_array()
-                            .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
-                    })
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                for key in citing {
-                    failures.push(entry_failure(
-                        edits::key("fill", &key),
-                        format!(
-                            "it cites datum {letter}, which the file does not state; fill {id} \
-                             in the same list"
-                        ),
-                    ));
-                }
+            _ if on_toleranced && !removed => {
+                format!("datum {letter}'s default face is the face being toleranced; choose {id}")
             }
+            _ => format!(
+                "it cites datum {letter}, which the file does not state; fill {id} in the same \
+                 list"
+            ),
+        };
+        for key in citing {
+            failures.push(entry_failure(edits::key("fill", &key), reason.clone()));
         }
     }
     failures

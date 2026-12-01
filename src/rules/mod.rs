@@ -1312,7 +1312,7 @@ pub fn with_defaults(qs: &[Question], answers: &Map<String, Value>) -> Map<Strin
             && !q.id.starts_with("bom.")
             // An uncited shoulder's empty B is a suggestion, not a choice: stored, it would
             // keep B away once something cites the shoulder.
-            && q.basis != datums::UNCITED_SHOULDER
+            && !datums::unstored_suggestion(q)
             && given(q, &merged).is_none()
             && !crate::answer_file::blocked(answers, &q.id)
         {
