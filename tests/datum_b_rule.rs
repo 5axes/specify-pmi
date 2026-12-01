@@ -530,7 +530,7 @@ fn bare_refused_a_position_losing_b_is_named() {
         warned(
             &a,
             &given,
-            "hole.position:holes:5 is measured from A alone, not A|B: datum B's default face (8) is the face extra.sq tolerances"
+            "The Ø1.7 hole position is measured from A alone, not A|B: datum B's default face (8) is the face extra.sq tolerances"
         ),
         "{:?}",
         problems(&a, &given).unwrap()
@@ -572,5 +572,34 @@ fn assembly_parts_follow_the_rule_part_by_part() {
             .any(|w| w.starts_with("datum B added on face(s) 1 for")),
         "{:?}",
         out.report.written
+    );
+}
+
+/// An accepted length whose id the datum keeps but whose origin it moves (the thumbwheel's 0-13,
+/// offered "5.7 ±0.1 from face 13", from B once B is there) is not written from B: the citing
+/// entry is refused naming it. A length the datum leaves as offered (10-13) writes.
+#[test]
+fn save_refused_an_accepted_length_the_datum_would_measure_from_itself() {
+    let part = thumbwheel();
+    let failures = refused(
+        &part,
+        json!({"fill": {"part.material": "Steel", "extra.end": end()},
+            "accept_suggestions": ["length:planes:0-13"]}),
+    );
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.end\"]"
+            && f.reason.contains("would measure length:planes:0-13 from B")),
+        "{failures:?}"
+    );
+    let out = applied(
+        &part,
+        json!({"fill": {"part.material": "Steel", "extra.end": end()},
+            "accept_suggestions": ["length:planes:10-13"]}),
+    );
+    let back = api::analyse(&reload(&out.bytes)).unwrap();
+    assert_eq!(row(&back, "datum.B").unwrap()["faces"], json!([0]));
+    assert_eq!(
+        row(&back, "length:planes:10-13").unwrap()["state"],
+        "stated"
     );
 }

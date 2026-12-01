@@ -609,10 +609,10 @@ fn lost_to_a_toleranced_face(
             out.push(problem(
                 "warning",
                 format!(
-                    "{} is measured from {} alone, not {frame}: datum {letter}'s default face \
+                    "The {} is measured from {} alone, not {frame}: datum {letter}'s default face \
                      ({faces}) is the face {key} tolerances, so {letter} is not proposed; choose \
                      datum {letter} to measure it from {frame}.",
-                    lost.id,
+                    lost.label(),
                     left.join("|")
                 ),
                 Value::from(lost.faces.clone()),

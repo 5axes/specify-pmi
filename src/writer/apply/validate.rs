@@ -450,17 +450,44 @@ fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> V
                 // as the table offered it (from another face) would no longer be planned.
                 let mut with_it = answers.clone();
                 with_it.insert(id.clone(), faces.clone());
-                let planned: BTreeSet<String> = crate::rules::questions(&bare(analysis), &with_it)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|q| q.id)
-                    .collect();
+                let planned: BTreeMap<String, Option<Json>> =
+                    crate::rules::questions(&bare(analysis), &with_it)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|q| (q.id, q.default))
+                        .collect();
+                // Where a length is measured from ("5.7 ±0.1 from face 13": face 13).
+                let origin = |value: &Json| {
+                    value
+                        .as_str()
+                        .and_then(|t| t.split_once(" from "))
+                        .map(|(_, from)| from.trim().to_string())
+                };
+                // The value the list gives a row: its fill, or the suggestion it accepts.
+                let given = |row: &String| {
+                    list.fill.get(row).cloned().or_else(|| {
+                        list.accept_suggestions
+                            .contains(row)
+                            .then(|| table.row(row).and_then(|r| r.suggestion.clone()))
+                            .flatten()
+                    })
+                };
+                // Re-based: no longer planned once the datum is there, or planned from another
+                // origin than the one the list gives (an accepted id written from the datum).
                 let rebased: Vec<&String> = list
                     .accept_suggestions
                     .iter()
                     .chain(list.fill.keys())
                     .filter(|row| {
-                        crate::rules::general_rows::is_id(row) && !planned.contains(row.as_str())
+                        crate::rules::general_rows::is_id(row)
+                            && match planned.get(row.as_str()) {
+                                None => true,
+                                Some(default) => {
+                                    let now = default.as_ref().and_then(origin);
+                                    let was = given(row).as_ref().and_then(origin);
+                                    now.is_some() && was.is_some() && now != was
+                                }
+                            }
                     })
                     .collect();
                 if rebased.is_empty() {
