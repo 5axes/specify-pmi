@@ -14,7 +14,20 @@ use crate::{api, characteristics, part::LoadedPart, pmi_origin, resume, writer};
 
 mod notes;
 
-type PlannedScene = (Semantic, Map<String, Value>, BTreeMap<String, usize>);
+type PlannedScene = (
+    Semantic,
+    Map<String, Value>,
+    BTreeMap<String, usize>,
+    Option<Written>,
+);
+
+/// What Save writes of a plan that shows suggestions too (#348): the plan of the answers less
+/// the suggestions, laid out on its own so a suggestion never moves a callout Save writes. Each
+/// of its requirements the shown plan has too is named by the shown plan's id (`ids`).
+struct Written {
+    semantic: Semantic,
+    ids: BTreeSet<String>,
+}
 
 /// A scene with each id's item in the file's PMI, `(collection, index)`.
 type IndexedScene = (Value, BTreeMap<String, (String, usize)>);
@@ -237,7 +250,7 @@ impl Scene {
                 // The file's datums keep their names in the plan that adds to them.
                 self.names(loaded, Some(analysis))?;
             }
-            let ((semantic, metadata, counts), file) = match prepared {
+            let ((semantic, metadata, counts, written), file) = match prepared {
                 Some((plan, file)) => (plan, Some(file)),
                 None => (
                     self.planned(loaded, analysis, answers, foreign, suggested)?,
@@ -253,6 +266,11 @@ impl Scene {
             }
             let mut graphics =
                 presentation::generated(&semantic, &loaded.part).map_err(|e| e.to_string())?;
+            if let Some(written) = written {
+                let alone = presentation::generated(&written.semantic, &loaded.part)
+                    .map_err(|e| e.to_string())?;
+                laid_out_apart(&mut graphics, alone, &written.ids);
+            }
             if foreign {
                 let mut planes = std::collections::BTreeSet::new();
                 for id in &semantic.ids["datums"] {
@@ -653,9 +671,9 @@ impl Scene {
         let mut p = writer::scene_model(loaded, &intent, before, mode, &mut observe)
             .map_err(|e| e.to_string())?;
         numbered(&mut p, answers)?;
-        let numbers = if answers.keys().any(|q| suggested.contains(q)) {
-            // Save writes the answers less the suggestions: the numbers are those of that plan,
-            // and a requirement only a suggestion makes has none.
+        // Save writes the answers less the suggestions: that plan is what it writes, numbered and
+        // laid out on its own (#348), and a requirement only a suggestion makes has no number.
+        let written = if answers.keys().any(|q| suggested.contains(q)) {
             let written: Map<String, Value> = answers
                 .iter()
                 .filter(|(q, _)| !suggested.contains(*q))
@@ -665,10 +683,18 @@ impl Scene {
             let mut w = writer::scene_model(loaded, &intent, before, mode, &mut |_, _, _| {})
                 .map_err(|e| e.to_string())?;
             numbered(&mut w, &written)?;
-            characteristics::planned_numbers_by(&p, &w)?
+            Some(w)
         } else {
-            characteristics::planned_numbers(&p)?
+            None
         };
+        let numbers = match &written {
+            Some(w) => characteristics::planned_numbers_by(&p, w)?,
+            None => characteristics::planned_numbers(&p)?,
+        };
+        let pairs = written
+            .as_ref()
+            .map(|w| characteristics::pairs(&p, w))
+            .unwrap_or_default();
         let mut semantic = wire::identify(p, None).map_err(|e| e.to_string())?;
         let mut metadata = Map::new();
         let mut counts = BTreeMap::new();
@@ -761,7 +787,26 @@ impl Scene {
         part_metadata(&mut semantic, &mut metadata, Some(answers))?;
         attribute_ids(&mut semantic, &mut metadata)?;
         fill_metadata(&semantic, &mut metadata, GAP);
-        Ok((semantic, metadata, counts))
+        let written = written
+            .map(|w| -> Result<Written, String> {
+                let mut written = wire::identify(w, None).map_err(|e| e.to_string())?;
+                // Its own ids cannot be taken for the shown plan's; each it shares is renamed.
+                for id in written.ids.values_mut().flatten() {
+                    *id = format!("written/{id}");
+                }
+                let mut ids = BTreeSet::new();
+                for ((collection, i), (theirs, j)) in pairs {
+                    let id = semantic.ids[collection][i].clone();
+                    written.ids.get_mut(theirs).ok_or("missing id collection")?[j] = id.clone();
+                    ids.insert(id);
+                }
+                Ok(Written {
+                    semantic: written,
+                    ids,
+                })
+            })
+            .transpose()?;
+        Ok((semantic, metadata, counts, written))
     }
 
     fn file(
@@ -1428,6 +1473,49 @@ fn note_notation(semantic: &Semantic, metadata: &mut Map<String, Value>) {
     }
 }
 
+/// Draws each of `ids` as `alone` lays it out, where only what Save writes is laid out (#348):
+/// a suggestion shown beside them, laid out with them in `all`, never moves them. A suggestion
+/// keeps its place in `all`. An item whose notation is not the one `alone` draws (the plan
+/// without suggestions states it otherwise) keeps its place in `all` too.
+fn laid_out_apart(
+    all: &mut presentation::Presentation,
+    mut alone: presentation::Presentation,
+    ids: &BTreeSet<String>,
+) {
+    let text = |graphics: &[presentation::Graphic]| -> Vec<Vec<String>> {
+        graphics.iter().map(|g| g.text.clone()).collect()
+    };
+    for id in ids {
+        let (Some(now), Some(then)) = (all.items.get_mut(id), alone.items.remove(id)) else {
+            continue;
+        };
+        if text(now) != text(&then) {
+            continue;
+        }
+        let planes: BTreeSet<String> = now.iter().filter_map(|g| g.plane_id.clone()).collect();
+        let views: BTreeSet<String> = planes.iter().map(|p| format!("{p}/view")).collect();
+        all.planes.retain(|p| !planes.contains(&p.id));
+        all.views.retain(|v| !views.contains(&v.id));
+        let planes: BTreeSet<String> = then.iter().filter_map(|g| g.plane_id.clone()).collect();
+        let views: BTreeSet<String> = planes.iter().map(|p| format!("{p}/view")).collect();
+        all.planes.extend(
+            alone
+                .planes
+                .iter()
+                .filter(|p| planes.contains(&p.id))
+                .cloned(),
+        );
+        all.views.extend(
+            alone
+                .views
+                .iter()
+                .filter(|v| views.contains(&v.id))
+                .cloned(),
+        );
+        *now = then;
+    }
+}
+
 fn encode(
     semantic: &Semantic,
     graphics: presentation::Presentation,
@@ -1741,5 +1829,164 @@ mod tests {
         assert_eq!(view["graphics"], json!(["aliased", "unlinked"]));
         assert_eq!(view["direction"], json!([0., 0., -1.]));
         assert_eq!(view["up"], json!([0., 1., 0.]));
+    }
+
+    /// Each numbered callout of `scene` (by its characteristic number) as drawn: its strokes
+    /// and fills.
+    fn drawn_by_number(scene: &Value) -> BTreeMap<u64, Value> {
+        scene["presentation"]["items"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, graphics)| {
+                let number = scene["specify"][id]["number"].as_u64()?;
+                let drawn: Vec<Value> = graphics
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|g| json!({"polylines": g["polylines"], "triangles": g["triangles"]}))
+                    .collect();
+                Some((number, Value::Array(drawn)))
+            })
+            .collect()
+    }
+
+    /// The largest difference between two drawings' numbers, or `None` when they differ in shape
+    /// (a callout, stroke or point more or fewer).
+    fn farthest(a: &Value, b: &Value) -> Option<f64> {
+        match (a, b) {
+            (Value::Number(x), Value::Number(y)) => Some((x.as_f64()? - y.as_f64()?).abs()),
+            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+                .iter()
+                .zip(y)
+                .try_fold(0f64, |m, (x, y)| Some(m.max(farthest(x, y)?))),
+            (Value::Object(x), Value::Object(y)) if x.len() == y.len() => x
+                .iter()
+                .try_fold(0f64, |m, (k, x)| Some(m.max(farthest(x, y.get(k)?)?))),
+            _ => (a == b).then_some(0.),
+        }
+    }
+
+    fn assert_drawn_alike(a: &BTreeMap<u64, Value>, b: &BTreeMap<u64, Value>, what: &str) {
+        assert_eq!(
+            a.keys().collect::<Vec<_>>(),
+            b.keys().collect::<Vec<_>>(),
+            "{what}: the same numbered callouts"
+        );
+        for (number, drawn) in a {
+            let d = farthest(drawn, &b[number]);
+            // The layout's coordinates are computed (#320): alike to a micrometre.
+            assert!(
+                d.is_some_and(|d| d <= 1e-6),
+                "{what}: callout {number} is {d:?} mm off"
+            );
+        }
+    }
+
+    /// #348: what Save writes is laid out on its own, so each callout it writes is drawn the same
+    /// whether or not suggestions Save does not write are shown beside it; and those are the
+    /// requirements Save writes: the saved file's own, laid out by the same engine, are drawn the
+    /// same. (That the file's written placement is that layout is the kernel's, from quiddity
+    /// 0.7.0-rc.8, and only for millimetre files with no PMI presentation of their own.)
+    #[test]
+    fn callouts_save_writes_are_laid_out_without_the_suggestions_shown_beside_them() {
+        let fixture = |path: &str| {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/parts")
+                    .join(path),
+            )
+            .unwrap()
+        };
+        let bracket = json!({
+            "extra.1": {"faces": [6], "kind": "distance", "value": "±0.1", "reference": [0]},
+            "extra.2": {"faces": [4], "kind": "distance", "value": "±0.1", "reference": [2]},
+            "extra.3": {"faces": [3], "kind": "distance", "value": "±0.3", "reference": [0]},
+            "extra.4": {"faces": [7], "kind": "distance", "value": "±0.3", "reference": [2]},
+            "extra.5": {"faces": [8], "kind": "distance", "value": "±0.3", "reference": [9]},
+        });
+        // The datum frame and part settings the editor suggests and the person has not kept.
+        let frame = json!({
+            "part.general_tolerance": "ISO 2768-m", "part.edges": "Deburr only",
+            "part.process": "sheet metal",
+            "datum.A": [0], "datum.B": [2], "datum.C": [8],
+            "datum.A.flatness": "none", "datum.B.control": "none", "datum.C.control": "none",
+        });
+        let plate =
+            json!({"part.general_tolerance": "ISO 2768-m", "hole.function:holes:9": "fit:H7"});
+        let plate_frame = json!({"datum.A": [2], "datum.B": [1], "datum.C": [0]});
+        for (name, path, written, suggestions) in [
+            (
+                "bent-bracket.step",
+                "sheet-metal/bent-bracket.step.gz",
+                bracket,
+                frame,
+            ),
+            ("plate.step", "plate.step", plate, plate_frame),
+        ] {
+            let bytes = fixture(path);
+            let load = |bytes: Vec<u8>| {
+                crate::part::File::of_bytes(std::path::Path::new(name), bytes)
+                    .unwrap()
+                    .load(None)
+                    .unwrap()
+            };
+            let loaded = load(bytes.clone());
+            let analysis = api::analyse(&loaded).unwrap();
+            let scene = Scene::new(&loaded).unwrap();
+            let state = |answers: &Value| crate::tolerancing::State {
+                answers: answers.as_object().unwrap().clone(),
+                auto: None,
+                gdt: None,
+            };
+            let suggested: BTreeSet<String> =
+                suggestions.as_object().unwrap().keys().cloned().collect();
+            let mut shown = written.clone();
+            shown
+                .as_object_mut()
+                .unwrap()
+                .extend(suggestions.as_object().unwrap().clone());
+            let alone = scene
+                .scene_with_suggestions(
+                    &loaded,
+                    Some(&analysis),
+                    &state(&written),
+                    &BTreeSet::new(),
+                )
+                .unwrap();
+            let beside = scene
+                .scene_with_suggestions(&loaded, Some(&analysis), &state(&shown), &suggested)
+                .unwrap();
+            let alone = drawn_by_number(&alone);
+            assert!(!alone.is_empty(), "{name}: callouts are numbered");
+            assert_drawn_alike(
+                &drawn_by_number(&beside),
+                &alone,
+                &format!("{name}, the suggestions shown"),
+            );
+            // The suggestions are drawn too, beside them, with no number.
+            for letter in ["A", "B", "C"] {
+                let id = format!("datum:{letter}");
+                assert!(
+                    beside["presentation"]["items"].get(&id).is_some(),
+                    "{name}: {id} drawn"
+                );
+                assert!(
+                    beside["specify"][&id]["number"].is_null(),
+                    "{name}: {id} unnumbered"
+                );
+            }
+            // What Save writes, laid out by the same engine, is drawn as before Save.
+            let list = json!({"fill": written}).to_string();
+            let saved = writer::apply::apply_bytes(name, bytes, None, &list)
+                .unwrap()
+                .bytes;
+            let saved = load(saved);
+            let file = Scene::of_file(&saved)
+                .unwrap()
+                .file_comparison(&saved)
+                .unwrap();
+            assert_drawn_alike(&drawn_by_number(&file), &alone, &format!("{name}, saved"));
+        }
     }
 }

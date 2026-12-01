@@ -6,6 +6,21 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Suggestions shown before Save no longer move the callouts Save writes** (#348). The live
+  scene laid out every item it drew in one call, the open suggestions (a datum frame, part
+  settings the person has not kept) among them, while Save writes only the answers less the
+  suggestions: on the bent bracket a stacked dimension sat one tier (3.19 mm) further out before
+  Save than after it. The scene now lays out what Save writes on its own (the plan the
+  characteristic numbers already came from: the answers less `suggested`), and each suggestion
+  keeps the place the layout of everything shown gives it, so a suggestion never moves a callout
+  Save writes. With quiddity 0.7.0-rc.8 (one layout engine, the writer's) the view before Save is
+  then the saved file's own placement, to a micrometre, for millimetre files with no PMI
+  presentation of their own (the plate, bent bracket, thumbwheel, GRM-01). Outside that the two
+  can still differ: for a file with its own PMI presentation (foreign callouts or source
+  placements) the writer places new callouts around the file's existing ones, which the live
+  layout does not see; inch files wait on quiddity's own check (CTC-05). Before rc.8 the
+  remaining differences are the two engines' (the live `generated` layout and the writer's).
+
 - **Removing a row and answering it again in one Save writes the answer** (#350). The review's
   Remove sends every characteristic number on a stated row; answering the row again and saving
   once sent the fill in the same edit list. The fill was judged against the file before the

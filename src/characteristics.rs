@@ -397,6 +397,23 @@ pub(crate) fn measures(p: &PartPmi) -> Vec<((&'static str, usize), String)> {
         .collect()
 }
 
+/// A requirement's haecceity collection and index.
+pub(crate) type At = (&'static str, usize);
+
+/// Each requirement of `p` that `written` has too, paired with it: by what it measures
+/// ([`measures`]), in order, each of `written`'s taken once (as [`planned_numbers_by`] pairs
+/// them for numbering). For drawing what Save writes apart from what it does not.
+pub(crate) fn pairs(p: &PartPmi, written: &PartPmi) -> Vec<(At, At)> {
+    let mut theirs = measures(written);
+    measures(p)
+        .into_iter()
+        .filter_map(|(at, key)| {
+            let i = theirs.iter().position(|(_, k)| *k == key)?;
+            Some((at, theirs.remove(i).0))
+        })
+        .collect()
+}
+
 /// What one requirement of [`measures`] states, value included: for comparing a plan with
 /// what a file states (`carry`'s check that an answer restates a requirement exactly).
 #[derive(PartialEq, Eq)]
