@@ -465,10 +465,16 @@ fn foreign_pmi_append_keeps_original_bytes_and_numbers_and_adds_no_equal_require
     let views = haecceity::pmi::read(&doc, std::slice::from_ref(&first.definition))
         .unwrap()
         .saved_views;
-    let [view] = views.as_slice() else {
-        panic!("one Notes saved view expected, got {views:?}")
-    };
-    assert_eq!(view.name, "Notes");
+    // quiddity 0.7.0-rc.8: the written "PMI callouts" view has a camera, so it reads back as a
+    // saved view too, beside the Notes view.
+    let names: Vec<_> = views.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(
+        names.iter().filter(|n| **n == "Notes").count(),
+        1,
+        "{views:?}"
+    );
+    assert!(names.contains(&"PMI callouts"), "{views:?}");
+    let view = views.iter().find(|v| v.name == "Notes").unwrap();
     let mut camera = BTreeSet::new();
     let mut pending = vec![view.camera];
     while let Some(id) = pending.pop() {
