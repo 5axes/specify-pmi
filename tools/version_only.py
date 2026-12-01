@@ -54,8 +54,22 @@ def python_version(semver: str) -> str:
     return base if stage is None else f"{base}{ {'alpha': 'a', 'beta': 'b', 'rc': 'rc'}[stage] }{number}"
 
 
-def bumped(text: str, old: str, new: str) -> str:
-    return text.replace(old, new).replace(python_version(old), python_version(new))
+# The lines a bump may change: a manifest's own version, and the crates' pin on specify-pmi.
+VERSION_LINES = (
+    re.compile(r'\s*version\s*=\s*"(?P<v>[^"]+)"\s*'),
+    re.compile(r'\s*"version"\s*:\s*"(?P<v>[^"]+)"\s*,?\s*'),
+    re.compile(r'\s*specify-pmi\s*=\s*\{.*\bversion\s*=\s*"=(?P<v>[^"]+)".*\}\s*'),
+)
+
+
+def bumped(line: str, old: str, new: str) -> str | None:
+    """`line` with the version moved, if it is a version line holding the old version exactly."""
+    for pattern in VERSION_LINES:
+        match = pattern.fullmatch(line)
+        if match and match["v"] in (old, python_version(old)):
+            value = new if match["v"] == old else python_version(new)
+            return line[: match.start("v")] + value + line[match.end("v") :]
+    return None
 
 
 def text_only_bumped(before: str, after: str, old: str, new: str) -> bool:
@@ -111,6 +125,11 @@ def version_only(base: str, head: str) -> tuple[bool, str]:
     new = tomllib.loads(new_manifest)["package"]["version"]
     if old == new:
         return False, "the version did not move"
+    # Every version file moves: one left behind is a broken bump, not a release (the lockstep
+    # check reads only Cargo.toml and pyproject.toml).
+    missing = [p for p in (*TEXT_FILES, CARGO_LOCK, NPM_LOCK) if p not in files]
+    if missing:
+        return False, f"{', '.join(missing)} not bumped"
     for path in files:
         if free_doc(path):
             continue

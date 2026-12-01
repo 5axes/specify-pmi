@@ -113,12 +113,37 @@ class VersionOnly(unittest.TestCase):
         same["Cargo.toml"] = same["Cargo.toml"].replace('serde = "1"', 'serde = "1.0.200"')
         self.assertFalse(self.check(same)[0])
 
-    def test_a_version_file_bumped_alone_is_still_version_only(self):
-        # The lockstep check, which still runs, refuses a bump that leaves a file behind.
-        bump = files(OLD)
-        bump["Cargo.toml"] = files(NEW)["Cargo.toml"]
-        self.assertTrue(self.check(bump)[0])
+    def test_a_version_file_left_behind_does_not(self):
+        # The lockstep check reads only Cargo.toml and pyproject.toml: the UI's version would slip.
+        bump = files(NEW)
+        bump["ui/package.json"] = files(OLD)["ui/package.json"]
+        bump["ui/package-lock.json"] = files(OLD)["ui/package-lock.json"]
+        ok, why = self.check(bump)
+        self.assertFalse(ok)
+        self.assertIn("ui/package.json", why)
 
+    def test_a_dependency_at_our_version_does_not_move_with_it(self):
+        base = files(OLD)
+        base["Cargo.toml"] = base["Cargo.toml"].replace('serde = "1"', f'serde = "{OLD}"')
+        self.git("reset", "-q", "--hard", self.base)
+        self.base = self.commit(base)
+        bump = files(NEW)
+        bump["Cargo.toml"] = bump["Cargo.toml"].replace('serde = "1"', f'serde = "{NEW}"')
+        ok, why = self.check(bump)
+        self.assertFalse(ok)
+        self.assertIn("Cargo.toml", why)
+
+    def test_the_docs_a_suite_reads_are_the_ci_jobs(self):
+        # .github/workflows/ci.yml's `changes` job names the docs a suite reads; a doc named there
+        # must not be free here, or a change to it would skip the suite that reads it.
+        import re
+        workflow = (Path(self.cwd).parent / ".github/workflows/ci.yml")
+        if not workflow.is_file():
+            workflow = Path(self.cwd) / ".github/workflows/ci.yml"
+        named = set(re.findall(r"(?<![\w/.-])((?:docs/)?[\w.-]+\.md)(?=[|)])", workflow.read_text()))
+        named.discard("CHANGELOG.md")
+        self.assertTrue(named, "found the changes job's doc list")
+        self.assertEqual(sorted(named - set(version_only.CHECKED_DOCS)), [])
 
 if __name__ == "__main__":
     unittest.main()
