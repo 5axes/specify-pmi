@@ -954,6 +954,8 @@ fn pmi_is_added_to_a_part_that_has_some() {
         std::fs::read_to_string(&first).unwrap(),
         std::fs::read_to_string(&second).unwrap(),
     );
+    // quiddity 0.7.0-rc.9 (#418): the part's "PMI callouts" view is extended in place.
+    let before = common::with_callouts_from(&before, &after);
     let end = before.rfind("ENDSEC;").unwrap();
     assert!(after.starts_with(&before[..end]) && after.ends_with(&before[end..]));
     let old = read_existing(&loaded).unwrap();

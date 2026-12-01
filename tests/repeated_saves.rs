@@ -5,7 +5,6 @@ mod common;
 
 use serde_json::{Value, json};
 use specify_pmi::part::{LoadedPart, load, load_bytes};
-use specify_pmi::pmi_scene::Scene;
 use specify_pmi::writer::apply::apply;
 use specify_pmi::{api, edits};
 
@@ -16,21 +15,25 @@ fn saved(loaded: &LoadedPart, list: Value) -> LoadedPart {
     load_bytes("saved.step", applied.bytes).unwrap()
 }
 
-/// The file's saved views: each one's name and how many graphics it shows.
+/// The file's saved views, as the file states them: each one's name and how many items its
+/// draughting model shows. Read from the STEP records, not Specify's scene, which lays out again
+/// what it wrote.
 fn views(loaded: &LoadedPart) -> Vec<(String, usize)> {
-    let scene = Scene::new(loaded)
-        .unwrap()
-        .scene(loaded, None, None)
-        .unwrap();
-    scene["presentation"]["views"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| {
-            let name = v["name"].as_str().unwrap_or_default().to_string();
-            (name, v["graphics"].as_array().map_or(0, Vec::len))
+    let text = String::from_utf8_lossy(&loaded.bytes).to_string();
+    let mut out: Vec<(String, usize)> = text
+        .lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once("=DRAUGHTING_MODEL('")?;
+            let (name, rest) = rest.split_once("',(")?;
+            let (items, _) = rest.split_once(')')?;
+            Some((
+                name.to_string(),
+                items.split(',').filter(|i| !i.trim().is_empty()).count(),
+            ))
         })
-        .collect()
+        .collect();
+    out.sort();
+    out
 }
 
 fn surface_finish(loaded: &LoadedPart) -> String {
