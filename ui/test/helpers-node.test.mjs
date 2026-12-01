@@ -2,7 +2,7 @@
 // Needs dist/ (npm run build); test:package runs it with HELPERS_DIST=required so a missing build fails there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,4 +19,15 @@ test('dist/helpers.js imports under plain Node and exports the host surface', { 
   const exported = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
   const missing = names.filter(name => !exported.includes(name));
   assert.deepEqual(missing, []);
+});
+
+// Nothing a host imports from ./helpers disappears unannounced (rc.5 dropped NOTES_BLOCK without a
+// CHANGELOG line). helpers-exports.json lists every runtime export; a removal fails here. To remove
+// one on purpose, declare it in the CHANGELOG and take it out of the list in the same change.
+test('dist/helpers.js still exports every name in helpers-exports.json', { skip: !built && 'dist/ not built' }, () => {
+  const listed = JSON.parse(readFileSync(resolve(import.meta.dirname, 'helpers-exports.json'), 'utf8'));
+  const script = `import(${JSON.stringify(pathToFileURL(entry).href)}).then(m => console.log(JSON.stringify(Object.keys(m))))`;
+  const exported = new Set(JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' })));
+  assert.deepEqual(listed.filter(name => !exported.has(name)), [], 'removed from ./helpers');
+  assert.ok(exported.has('NOTES_BLOCK') && exported.has('isNotesBlock'));
 });
