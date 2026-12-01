@@ -624,3 +624,35 @@ fn save_defaulted_restating_the_file_s_lengths_beside_a_requirement_citing_b() {
     let again = api::analyse(&reload(&out.bytes)).unwrap();
     assert_eq!(row(&again, "datum.B").unwrap()["faces"], json!([0]));
 }
+
+/// On a file that already has PMI (the thumbwheel saved with every suggestion taken: datum A
+/// only), a requirement citing B: the problems say what Save does, bring B on the shoulder,
+/// whether the answers hold B's empty suggestion or not. Where Save has no default for B (A on
+/// the flat shoulder), it still says B has no faces and the requirement will not be written.
+#[test]
+fn problems_say_save_brings_b_on_a_file_with_pmi_in_either_answer_form() {
+    let saved = saved(json!({"fill": {"part.material": "Steel"},
+        "accept_suggestions": offered(&thumbwheel())}));
+    let back = api::analyse(&saved).unwrap();
+    let alone = map(json!({"extra.end": end()}));
+    let with_suggestion = with(
+        api::with_stored(&back, &Map::new()),
+        json!({"extra.end": end(), "datum.B": []}),
+    );
+    for answers in [&alone, &with_suggestion] {
+        assert!(
+            warned(&back, answers, "Save will add datum B on face(s) 0"),
+            "{:?}",
+            problems(&back, answers).unwrap()
+        );
+        assert!(!warned(&back, answers, "which has no faces yet"));
+    }
+    let flat = self::saved(json!({"fill": {"part.material": "Steel", "datum.A": [0]}}));
+    let back = api::analyse(&flat).unwrap();
+    assert!(warned(
+        &back,
+        &alone,
+        "measured from datum B, which has no faces yet"
+    ));
+    assert!(!warned(&back, &alone, "Save will add datum B"));
+}

@@ -314,10 +314,47 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
                 key,
             ));
         }
+        // On a file with datums of its own, a letter it lacks that the requirement cites: Save
+        // brings that datum's default with it (writer::apply's cited datums), where one exists.
+        // An empty answer for it is its suggestion, unless the file decided it none.
+        let brought: Vec<(String, Vec<i64>)> = if datumed && !ctx.in_file.is_empty() {
+            cited
+                .iter()
+                .map(str_of)
+                .filter(|x| {
+                    x.chars()
+                        .next()
+                        .is_some_and(|c| ctx.file_datum(c).is_none())
+                        && !answers.get(&format!("datum.{x}")).is_some_and(truthy)
+                })
+                .filter_map(|x| save_default(analysis, answers, &x).map(|f| (x, f)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (x, faces) in &brought {
+            out.push(problem(
+                "warning",
+                format!(
+                    "The {kind_text} you added is measured from datum {x}; Save will add datum {x} \
+                     on face(s) {}. It is not drawn before Save on a file that already has PMI.",
+                    faces
+                        .iter()
+                        .map(i64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                extra
+                    .get("faces")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Array(Vec::new())),
+                &format!("datum.{x}"),
+            ));
+        }
         let missing: Vec<String> = cited
             .iter()
             .map(str_of)
-            .filter(|x| !letters.contains(x))
+            .filter(|x| !letters.contains(x) && !brought.iter().any(|(b, _)| b == x))
             .collect();
         if datumed && let Some(first) = missing.first() {
             out.push(problem(
@@ -545,6 +582,39 @@ fn awaiting_datum_frames(
         out.push(p);
     }
     Ok(out)
+}
+
+/// The faces Save gives datum `letter` when a requirement in the list cites it and the file does
+/// not state it (`writer::apply`'s cited datums): its question's default, the answers' empty
+/// suggestion for it set aside; none where the file decided it none, or the default is the face
+/// being toleranced.
+fn save_default(analysis: &Value, answers: &Map<String, Value>, letter: &str) -> Option<Vec<i64>> {
+    let id = format!("datum.{letter}");
+    let decided_none = analysis["table"]["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|r| r["id"] == id && r["state"] == "decided_none");
+    if decided_none {
+        return None;
+    }
+    let mut answers = answers.clone();
+    if answers.get(&id).is_some_and(|v| !truthy(v)) {
+        answers.remove(&id);
+    }
+    let qs = rules::questions(analysis, &answers).ok()?;
+    let q = qs.iter().find(|q| q.id == id)?;
+    if q.basis.contains(rules::datums::TOLERANCED_FACE) {
+        return None;
+    }
+    let faces: Vec<i64> = q
+        .default
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_i64)
+        .collect();
+    (!faces.is_empty()).then_some(faces)
 }
 
 /// A datum asked empty because its default face is the face an added requirement citing it

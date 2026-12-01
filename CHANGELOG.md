@@ -77,7 +77,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   warning it is measured from itself). A position that would cite such a datum but loses it is
   named in the problems: "The Ø1.7 hole position is measured from A alone, not A|B: datum B's
   default face (8) is the face extra.sq tolerances, so B is not proposed; choose datum B to
-  measure it from A|B." An edit list accepting the datum's suggestion beside the requirement
+  measure it from A|B." On a file that already has PMI, a requirement citing a datum the file
+  lacks says what Save does when Save brings the datum ("The parallelism you added is measured
+  from datum B; Save will add datum B on face(s) 0. It is not drawn before Save on a file that
+  already has PMI."), and that it has no faces and will not be written where Save cannot. An edit list accepting the datum's suggestion beside the requirement
   citing it fills its default; one whose accepted or filled lengths that datum would re-base
   (no longer planned, or planned from the datum rather than the face the accepted suggestion
   named: the thumbwheel's 0-13, "5.7 ±0.1 from face 13") is refused, naming them. A declined length
