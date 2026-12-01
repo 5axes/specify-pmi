@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createSession, createSessionStore, reapply } from '../app/answers.ts';
 import { getDiff, Refused, save as postSave } from '../app/local.ts';
 import { waitingHint } from '../src/specify/hints.ts';
-import { EditsRefused, editsSaver, FileChanged, NotShown, Stale, waitingOf } from '../app/save.ts';
+import { EditsRefused, editsSaver, FileChanged, NotShown, notWrittenOf, notWrittenRow, Stale, waitingOf } from '../app/save.ts';
 // The local app's answers store over the command's session (specify-pmi docs/open.md, session API 2):
 // the review panel's edits stay in the page until Save sends them as an edit list (`POST save {rev,
 // edits}`); events from others (an agent's answers) land in the session.
@@ -313,6 +313,34 @@ test('a save report lists the answers that wait on another answer, for one part 
   assert.deepEqual(waitingOf({ parts: [{ part: 2, report: { waiting } }, { part: 3, report: {} }] }, 0).map((w) => w.part), [2]);
   assert.deepEqual(waitingOf({ written: [] }, 0), []);
   assert.deepEqual(waitingOf(undefined, 0), []);
+});
+
+// #344: what a save did not write is listed as the report says it, each on the row it belongs to.
+test('a save report lists what it did not write, each line on its row: by question, feature or faces', () => {
+  const lines = [
+    'answer hole.function:holes:9 (\'clearance\'): the plan supplied no writable PMI on this feature; remains open',
+    'general size 5 on turned_steps:2 faces [2]: cannot mark a datum feature of size',
+    'surface finish Ra 9 on faces [7, 8]: not a roughness as \'Ra <micrometres>\', the only surface texture parameter written',
+    'answer extra.flat1 (0.05): approved, but nothing of its kind was written on its feature; remains open',
+    'answer datum.B ([4]): the plan supplied no writable PMI on this feature; remains open',
+    'part notes Deburr: the file already states it; not written again',
+  ];
+  const found = notWrittenOf({ written: [], not_written: lines }, 0);
+  assert.deepEqual(found.map((n) => n.message), lines, 'the report\'s own words, in order');
+  assert.deepEqual(found.map((n) => n.question ?? null), ['hole.function:holes:9', null, null, 'extra.flat1', 'datum.B', null]);
+  assert.deepEqual(notWrittenOf({ parts: [{ part: 2, report: { not_written: [lines[1]] } }, { part: 3, report: {} }] }, 0).map((n) => n.part), [2]);
+  assert.equal(notWrittenOf({ not_written: ['bracket: answer part.material (\'x\'): no; remains open'] }, 0)[0].question, 'part.material');
+  assert.deepEqual(notWrittenOf({ written: [] }, 0), []);
+  assert.deepEqual(notWrittenOf(undefined, 0), []);
+  const groups = [
+    { key: 'part', questions: [{ id: 'part.material', faces: [] }] },
+    { key: 'holes:9', questions: [{ id: 'hole.function:holes:9', faces: [11, 12] }] },
+    { key: 'turned_steps:22', questions: [{ id: 'size:turned_steps:22', faces: [2] }] },
+    { key: 'turned_steps:2', questions: [{ id: 'size:turned_steps:2', faces: [3] }] },
+    { key: 'planes:7', questions: [{ id: 'flat:planes:7', faces: [7, 8] }] },
+    { key: 'datums', questions: [{ id: 'datum.B', faces: [4] }] },
+  ];
+  assert.deepEqual(found.map((n) => notWrittenRow(n, groups)), ['holes:9', 'turned_steps:2', 'planes:7', 'added', 'datums', null]);
 });
 
 test('a waiting answer shows what it waits for, until it is written or that is answered', () => {

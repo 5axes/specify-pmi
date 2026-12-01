@@ -17,6 +17,13 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   that would be named unchanged on a row the list takes out whole is refused with a reason rather
   than dropped.
 
+- **The panel shows what Save did not write, and why** (#344). The write report's `not_written`
+  lines were exposed to hosts as `lastReport` but never shown, so a refusal was silent in the app.
+  After Save each line is shown, in the report's own words, as "Not written: …" on the row it
+  belongs to (an `answer <id> (…)` line on that question's row; otherwise the feature it names,
+  else the feature on its faces); a line for the part or no row is listed above the rows. It stays
+  until the next Save. Hosts get the lines as `notWritten` in the review props and from
+  `notWrittenOf(report, part)`, and the row from `notWrittenRow`; `waiting` is unchanged.
 - **"Hide callouts facing away" is off by default** (#336). The review now shows every callout from any camera, as
   answering a question turns the view to it; a person can still tick the box to hide those facing away. (The revision
   diff's own "Hide far side" is unchanged.)
