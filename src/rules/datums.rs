@@ -548,7 +548,7 @@ pub(crate) fn shoulder_uncited(
 ) -> Result<bool> {
     // A B given empty (removed, or a settled default) is no B: its suggestion still follows
     // the rule, so the default shown agrees with the plan.
-    if !ctx.in_file.is_empty()
+    if !(ctx.in_file.is_empty() || only_seat_in_file(ctx))
         || answers.get("datum.B").is_some_and(py::truthy)
         || answers.get("datum.C").is_some_and(py::truthy)
         || py::is_str(
@@ -581,6 +581,13 @@ pub(crate) fn shoulder_uncited(
     });
     Ok(!cites)
 }
+
+/// Datum B's basis while a turned part's shoulder is cited by nothing ([`shoulder_uncited`]):
+/// it is asked empty. That suggestion is not an answer: taking the defaults does not store it
+/// (`rules::with_defaults`), so B comes back once something cites the shoulder, while a B the
+/// person empties stays none.
+pub(crate) const UNCITED_SHOULDER: &str = "No tolerance refers to a shoulder datum: a datum is \
+     identified only where a tolerance is measured from it. B is proposed once one is.";
 
 /// `_datum_questions`: the letters in `propose`, A to C with their defaults (a letter beyond C
 /// asked empty); any letter the person has given or removed, always. A file with datums has its
@@ -623,10 +630,13 @@ pub(crate) fn datum_questions(
     // Which letters have a default, and what it is.
     let mut defaults: Vec<(char, Vec<i64>)> = Vec::new();
     let mut resting = String::new();
-    if !propose.is_empty() && ctx.in_file.is_empty() {
+    // A turned part whose file states only A (as Specify writes one whose shoulder nothing
+    // cited) is still offered the shoulder as B, once something cites it.
+    let seat_only = only_seat_in_file(ctx) && turned;
+    if !propose.is_empty() && (ctx.in_file.is_empty() || seat_only) {
         let (a, b, c) = &respecting_given(ctx, answers, ctx.default_datums_with(answers)?)?;
         for (x, d) in [('A', a), ('B', b), ('C', c)] {
-            if propose.contains(x) {
+            if propose.contains(x) && (ctx.in_file.is_empty() || x == 'B') {
                 let d = if x == 'B' && uncited_shoulder {
                     Vec::new()
                 } else {
@@ -681,12 +691,7 @@ pub(crate) fn datum_questions(
             format!("Which face(s), hole or boss is datum {letter}? (empty for none)")
         };
         let (basis, source) = match letter {
-            'B' if uncited_shoulder => (
-                "No tolerance refers to a shoulder datum: a datum is identified only where a \
-                 tolerance is measured from it. B is proposed once one is."
-                    .to_string(),
-                &sources::DATUM_NONE,
-            ),
+            'B' if uncited_shoulder => (UNCITED_SHOULDER.to_string(), &sources::DATUM_NONE),
             _ if default.is_empty() => (String::new(), &sources::DATUM_NONE),
             'A' => (basis_a.clone(), source_a),
             'B' => (basis_b.to_string(), source_b),
@@ -711,6 +716,12 @@ pub(crate) fn datum_questions(
         });
     }
     Ok(out)
+}
+
+/// Whether the file's only datum is A (a turned part Specify wrote while nothing cited its
+/// shoulder): B may still be proposed for it.
+fn only_seat_in_file(ctx: &Ctx<'_>) -> bool {
+    ctx.in_file.len() == 1 && ctx.file_datum('A').is_some()
 }
 
 /// Whether an earlier datum the file lacks was decided none (#217): a datum without the one

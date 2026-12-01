@@ -2335,7 +2335,8 @@ fn a_turned_parts_seat_and_shoulder_swap_when_given_to_the_other_letter() {
     let ctx = specify_pmi::rules::records::Ctx::new(&analysis).unwrap();
     let (_, candidate, _) = ctx.default_datums_with(&material).unwrap();
     let (seat, shoulder) = (base["datum.A"].clone(), json!(candidate));
-    assert_eq!(base["datum.B"], json!([]), "{base:?}");
+    // Its empty suggestion is not stored: B comes back once something cites the shoulder.
+    assert!(!base.contains_key("datum.B"), "{base:?}");
     assert!(
         seat.as_array().is_some_and(|f| !f.is_empty())
             && shoulder.as_array().is_some_and(|f| !f.is_empty()),

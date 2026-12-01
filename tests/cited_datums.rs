@@ -262,3 +262,111 @@ fn the_table_suggests_no_uncited_shoulder_and_its_suggestions_all_write() {
         assert_eq!(row["state"], "stated", "{row}");
     }
 }
+
+/// Taking the defaults while nothing cites the shoulder stores no datum B: the empty B is a
+/// suggestion, not a choice, so a position that comes to cite the shoulder brings B back. A B
+/// the person empties is their choice and stays none.
+#[test]
+fn an_accepted_uncited_shoulder_comes_back_when_a_position_later_cites_it() {
+    let Some(a) = string_post() else {
+        return;
+    };
+    let function = q(
+        &questions(&a, &Map::new()).unwrap(),
+        "hole.function:holes:5",
+    )
+    .default
+    .clone()
+    .unwrap();
+    // Accepted with holes:5 left to the general tolerance: nothing cites B.
+    let mut accepted = specify_pmi::rules::with_all_defaults(
+        &a,
+        &answers(json!({"datum.A": [0], "hole.function:holes:5": "general"})),
+    )
+    .unwrap();
+    assert!(!accepted.contains_key("datum.B"), "{accepted:?}");
+    // Its function answered later: its position is from A|B, so B is the shoulder 8.
+    accepted.insert("hole.function:holes:5".into(), function.clone());
+    let full = |given: &Map<String, Value>| {
+        specify_pmi::rules::preview(
+            &a,
+            &specify_pmi::rules::with_all_defaults(&a, given).unwrap(),
+        )
+        .unwrap()
+    };
+    let intent = full(&accepted);
+    let b: Vec<&Value> = intent
+        .datums
+        .iter()
+        .filter(|d| d["letter"] == "B")
+        .map(|d| &d["faces"])
+        .collect();
+    assert_eq!(b, [&json!([8])]);
+    let position = intent
+        .requirements
+        .iter()
+        .find(|r| r["kind"] == "position" && r["feature"] == "holes:5")
+        .unwrap();
+    assert_eq!(position["datums"], json!(["A", "B"]));
+    // A B the person empties stays none: the position is then from A alone.
+    let removed =
+        answers(json!({"datum.A": [0], "datum.B": [], "hole.function:holes:5": function}));
+    let intent = full(&removed);
+    assert!(intent.datums.iter().all(|d| d["letter"] != "B"));
+}
+
+/// The thumbwheel accepted (nothing cites its shoulder), saved and reopened: its file states
+/// datum A only. An end face then held parallel to the shoulder brings the shoulder as B, and
+/// both are written.
+#[test]
+fn a_saved_thumbwheel_takes_the_shoulder_as_b_when_a_tolerance_later_cites_it() {
+    let (loaded, a) = thumbwheel();
+    let accepted = specify_pmi::rules::with_all_defaults(&a, &thumbwheel_answers()).unwrap();
+    assert!(!accepted.contains_key("datum.B"), "{accepted:?}");
+    let intent = api::apply(&a, &accepted, true).unwrap();
+    let bytes =
+        common::whole_intent::write_bytes(loaded.bytes.to_vec(), &[(intent, Some(accepted))])
+            .unwrap()
+            .0;
+    let reopened = specify_pmi::part::load_bytes("GRM-03.step", bytes).unwrap();
+    let back = api::analyse(&reopened).unwrap();
+    let mut stored = api::with_stored(&back, &Map::new());
+    // Reopened, nothing cites the shoulder yet: B is asked empty.
+    assert_eq!(b_default(&back, &stored), json!([]));
+    stored.insert(
+        "extra.end".into(),
+        json!({"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]}),
+    );
+    assert_eq!(b_default(&back, &stored), json!([0]));
+    let again = api::apply(&back, &stored, true).unwrap();
+    let letters: Vec<&Value> = again.datums.iter().map(|d| &d["letter"]).collect();
+    assert_eq!(letters, [&json!("A"), &json!("B")]);
+    let parallelism = again
+        .requirements
+        .iter()
+        .find(|r| r["kind"] == "parallelism")
+        .unwrap();
+    assert_eq!(parallelism["datums"], json!(["B"]));
+    assert!(
+        parallelism.get("not_written_reason").is_none(),
+        "{parallelism:?}"
+    );
+    let all = specify_pmi::rules::with_all_defaults(&back, &stored).unwrap();
+    let bytes = common::whole_intent::write_bytes(reopened.bytes.to_vec(), &[(again, Some(all))])
+        .unwrap()
+        .0;
+    let written =
+        api::analyse(&specify_pmi::part::load_bytes("GRM-03.step", bytes).unwrap()).unwrap();
+    let kinds: Vec<&Value> = written["existing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["type"])
+        .collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|k| k.as_str().is_some_and(|k| k.contains("arallel"))),
+        "{kinds:?}"
+    );
+}

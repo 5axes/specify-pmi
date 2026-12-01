@@ -25,8 +25,16 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   plane 2 is 12 from end face 6, not 20 from the shoulder 1; LM10UU's four groove lengths are
   from end face 9, not 11; face_grooves' plane 8 is 6.75 from the ends 0, 4, not 6.5 from 2.
   GRM-02, the thumbwheel, threaded_connector_109 and the assembly's pin lose only datum B (and
-  its number). Datum B suggested empty with a datum.B answer of `[]` now agrees with the plan
-  (the file's table suggested the shoulder while the lengths were planned without it).
+  its number). Those parts also lose datum.B.control, B's perpendicularity control, which is
+  asked only for a B: GRM-05 is answered with 16 answers, not 17; threaded_connector_109 asks
+  18 questions, not 19; LM10UU has 22 characteristics, not 23. Datum B suggested empty with a
+  datum.B answer of `[]` now agrees with the plan (the file's table suggested the shoulder while
+  the lengths were planned without it). The empty B is a suggestion, not an answer: taking the
+  defaults does not store it, so a position or added requirement that later cites the shoulder
+  brings B back; a B the person empties stays none. A file whose only datum is A (as Specify now
+  writes such a part) is offered the shoulder as B once something cites it. A declined length
+  saved under the shoulder's row by a file saved before this (GRM-05's 2-5) follows its row to the
+  end face's (3-5) when the file is opened, and the move is reported.
 
 - **"Hide callouts facing away" is off by default** (#336). The review now shows every callout from any camera, as
   answering a question turns the view to it; a person can still tick the box to hide those facing away. (The revision
