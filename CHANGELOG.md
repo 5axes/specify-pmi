@@ -18,8 +18,8 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   B the person chooses is kept, and noted when no geometric tolerance refers to it (the note now
   says so, rather than "not used", for any letter). In ± mode the shoulder is
   still proposed, as the face lengths are measured from. Without B the thumbwheel's lengths are
-  planned from its end face. With no datum on an axis, quiddity's planner (TEMPORARILY pinned to
-  its v0.7.0-rc.7 candidate, 821ea972) measures from the flat end of the axis, so a part whose
+  planned from its end face. With no datum on an axis, quiddity's planner (release tag
+  v0.7.0-rc.7) measures from the flat end of the axis, so a part whose
   min end is curved (cgb203) keeps its lengths without B. Re-based, none lost: GRM-05's lengths
   run from its end face 3 (14, 19, 32) instead of the shoulder 2 (14, 5) and 3 (32); the pin's
   plane 2 is 12 from end face 6, not 20 from the shoulder 1; LM10UU's four groove lengths are
@@ -104,8 +104,8 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   every graphic of a patterned item, so a position frame's first cell read "4× ⌖"; the drawn text
   is now haecceity's, as Save writes it (the saved file's frame and size callout carry no count
   either; the graphic's name still does).
-- **A patterned size carries its count once, on the size** (quiddity v0.7.0-rc.7, TEMPORARILY
-  pinned to its candidate 821ea972). haecceity now draws and writes a patterned size with its
+- **A patterned size carries its count once, on the size** (quiddity and haecceity
+  v0.7.0-rc.7, release tag). haecceity now draws and writes a patterned size with its
   count ("6× ⌀6.6 H11", ISO 129-1, ASME Y14.5 §1.9.5), so Specify no longer prefixes the name
   again ("6× 6×"), and a position frame on a pattern whose size shows the count is no longer
   named with it. With the same release an external thread states its length in words
