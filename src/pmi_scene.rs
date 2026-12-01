@@ -51,6 +51,48 @@ impl Written {
         let arranged = presentation::generated_around(beside, &loaded.part, &graphics)
             .map_err(|e| e.to_string())?;
         let mut around = arranged.presentation;
+        // A graphic named as one of Save's (each layout names its notes block
+        // `generated:general-notes`) is renamed, with its plane and view: they are two.
+        let taken: BTreeSet<String> = graphics
+            .items
+            .values()
+            .flatten()
+            .chain(&graphics.unlinked)
+            .filter_map(|g| g.id.clone())
+            .collect();
+        let beside = |id: &str| format!("{id}/beside");
+        let mut renamed = BTreeMap::new();
+        for g in around
+            .items
+            .values_mut()
+            .flatten()
+            .chain(&mut around.unlinked)
+        {
+            if let Some(id) = g.id.clone().filter(|id| taken.contains(id)) {
+                g.id = Some(beside(&id));
+                if let Some(plane) = g.plane_id.take() {
+                    g.plane_id = Some(beside(&plane));
+                    let to = beside(&plane);
+                    renamed.insert(plane, to);
+                }
+                renamed.insert(id.clone(), beside(&id));
+            }
+        }
+        for plane in &mut around.planes {
+            if let Some(id) = renamed.get(&plane.id) {
+                plane.id = id.clone();
+            }
+        }
+        for view in &mut around.views {
+            if let Some(plane) = view.id.strip_suffix("/view").and_then(|p| renamed.get(p)) {
+                view.id = format!("{plane}/view");
+            }
+            for g in &mut view.graphics {
+                if let Some(id) = renamed.get(g) {
+                    *g = id.clone();
+                }
+            }
+        }
         // A datum of Save's its tolerances cite is drawn where Save draws it.
         around.items.retain(|id, _| {
             self.beside_ids.contains(id) || !(self.ids.contains(id) || id.starts_with(WRITTEN))
@@ -2430,6 +2472,45 @@ mod tests {
 
     /// #348 (B1): a part setting only suggested is drawn, in a notes block of the suggestions
     /// laid out around Save's.
+    /// #348: Save's notes block and the suggested settings' are two graphics, each with its own id
+    /// and plane (each layout names its block alike): one id is one graphic.
+    #[test]
+    fn each_graphic_id_is_one_graphic() {
+        for path in PARTS {
+            for open in [
+                &["part.edges", "part.coating", "part.surface_finish"][..],
+                &["datum.", "part."],
+            ] {
+                let (scene, _) = shown(path, open);
+                let mut seen: BTreeMap<String, Value> = BTreeMap::new();
+                for g in scene["presentation"]["items"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .flat_map(|g| g.as_array().unwrap())
+                {
+                    let Some(id) = g["id"].as_str() else { continue };
+                    let drawn = json!([g["polylines"], g["plane_id"]]);
+                    if let Some(was) = seen.insert(id.to_string(), drawn.clone()) {
+                        assert_eq!(was, drawn, "{path}, {open:?} open: {id} is two graphics");
+                    }
+                }
+                let planes: Vec<&str> = scene["presentation"]["planes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|p| p["id"].as_str())
+                    .collect();
+                let unique: BTreeSet<&str> = planes.iter().copied().collect();
+                assert_eq!(
+                    planes.len(),
+                    unique.len(),
+                    "{path}, {open:?} open: a plane id twice"
+                );
+            }
+        }
+    }
+
     #[test]
     fn suggested_part_settings_are_drawn() {
         for path in PARTS {
