@@ -2522,9 +2522,8 @@ mod tests {
     }
 
     /// #348, in inches: NIST CTC-05 without its PMI (the corpus's `_rd`; `SPECIFY_CORPUS`). The
-    /// file states inches to its own precision, so alike to 2e-5 mm. Known (quiddity 0.7.0-rc.8):
-    /// with only the part settings left open, the position frames of the two linear hole patterns
-    /// (#56, #57) are written elsewhere than `generated` lays out the saved file's own items.
+    /// file states inches to its own precision, so alike to 2e-5 mm, every callout (quiddity
+    /// 6d35edaa places the two linear hole patterns' frames, #56 and #57, as the file does).
     #[test]
     fn in_inches_each_callout_save_writes_is_drawn_where_the_saved_file_draws_it() {
         let Some(path) = std::env::var("SPECIFY_CORPUS")
@@ -2544,14 +2543,7 @@ mod tests {
                 before_and_saved(name, &bytes, &loaded, &answers, &suggested);
             let (shown, file) = (drawn_by_number(&scene), drawn_by_number(&read));
             assert!(!file.is_empty(), "{open:?} open: Save numbers some");
-            let except: &[u64] = if open == ["part."] { &[56, 57] } else { &[] };
-            drawn_alike(
-                &shown,
-                &file,
-                &format!("{name}, {open:?} open"),
-                2e-5,
-                except,
-            );
+            drawn_alike(&shown, &file, &format!("{name}, {open:?} open"), 2e-5, &[]);
             // Those are drawn as `generated` lays out the saved file's own items.
             drawn_alike(
                 &shown,
