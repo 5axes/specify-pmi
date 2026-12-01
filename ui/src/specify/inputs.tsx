@@ -418,8 +418,11 @@ export function SuggestionCard({ c, onKeep, onPick, onMore }: {
  * on demand: there may be a hundred, and few of them matter.
  */
 export function CharacteristicsTable({
-  rows, selected, onSelect, onDownload, skipped, onSkip, onEdit, onCallOut, generalTolerance, calledOut, readOnly = false, exportable = true, file = 'mm', planned, calledOutNumbers,
+  rows, selected, onSelect, onDownload, skipped, onSkip, onEdit, onCallOut, generalTolerance, calledOut, readOnly = false, exportable = true, file = 'mm', planned, calledOutNumbers, ink,
 }: {
+  /** Each row's state, coloured as its callout is (#371): in the file, accepted not saved, or suggested not
+   * accepted. Without it a number in ``planned`` is marked as accepted not saved. */
+  ink?: (row: Characteristic) => 'file' | 'unsaved' | 'suggested';
   /** The number Save writes for a general dimension called out, by characteristic (the engine's). */
   calledOutNumbers?: ReadonlyMap<string, number>;
   /** Numbers not yet in the saved file, as Save will write them (the engine's): marked as unsaved callouts are. */
@@ -469,7 +472,8 @@ export function CharacteristicsTable({
     const edit = balloon ? onEdit(r) : null;
     const callOut = balloon && !edit ? onCallOut(r) : null;
     const number = r.n || calledOutNumbers?.get(r.id);
-    const unsaved = Boolean(number && planned?.has(number));
+    const state = ink ? ink(r) : number && planned?.has(number) ? 'unsaved' : undefined;
+    const unsaved = state === 'unsaved';
     return (
     <tr
       key={key} className={`${key === selected ? 'on' : ''}${r.sub && !toggle ? ' sub' : ''}${out ? ' skip' : ''}`} tabIndex={0}
@@ -486,7 +490,10 @@ export function CharacteristicsTable({
           )}
         </td>
       )}
-      <td className={unsaved ? 'planned' : undefined} title={unsaved ? 'Not saved yet: Save writes this number' : undefined}>{cells.bal}</td>
+      <td
+        className={unsaved ? 'planned' : state === 'suggested' ? 'suggested' : state === 'file' ? 'infile' : undefined}
+        title={unsaved ? 'Accepted, not saved: Save writes it' : state === 'suggested' ? 'Suggested, not accepted' : state === 'file' ? 'In the file' : undefined}
+      >{cells.bal}</td>
       <td>{typeof cells.feature === 'string' ? labelName(cells.feature, file) : cells.feature}</td>
       <td className="text">{labelRow(r)}</td>
       <td>{n(r.nominal)}{r.nominal !== null && mm(r)}</td>

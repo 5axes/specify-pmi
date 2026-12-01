@@ -4,8 +4,8 @@
 //
 // Specify-generated graphics use crisp drafting line weights and plane-aligned IBM Plex Mono text
 // centred in its cell; file-native CAD graphics draw as the file draws them. Unsaved pending
-// callouts render in burnt amber/orange, stated callouts in dark blueprint blue, and open gap
-// proposals in muted blueprint blue. An optional RGB x/y/z triad marks an explicit file origin.
+// callouts render in burnt amber/orange, stated callouts in dark blueprint blue, and suggestions
+// not yet accepted in purple (#371). An optional RGB x/y/z triad marks an explicit file origin.
 //
 // The /diff page draws a revision's PMI with this same layer, supplying per-item change colours
 // (``colourOf``), highlight colour (``litColour``), and ghost opacity (``alpha``).
@@ -25,7 +25,9 @@ import {
 
 /** Standard drafting ink colours for the single PMI view. */
 export const STANDARD_INK = '#0c36c0';
-export const STANDARD_GAP_INK = '#4b70cc';
+/** Suggested, not accepted (#371): purple, pinker than the panel's suggestion bar so it stays apart
+ * from the dark blue for red-green and blue-yellow colour blindness. */
+export const STANDARD_GAP_INK = '#9d4fb5';
 export const STANDARD_UNSAVED_INK = '#b84a00';
 export const STANDARD_LIT_INK = '#007a8c';
 

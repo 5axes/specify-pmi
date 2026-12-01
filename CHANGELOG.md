@@ -6,6 +6,31 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Three colours tell what the file states, what you accepted and what Specify only suggests** (#371).
+  Before, a suggested note (machined, ISO 2768-m, Ra 3.2, break edges) looked exactly like one the
+  file states, and a suggested callout was drawn in a lighter blue that read as the file's. Now the
+  3D view, the notes block and the Characteristics table say it the same way:
+  - dark blue: in the file;
+  - purple (`#9d4fb5`): suggested, not accepted;
+  - amber: accepted, not saved.
+
+  Every state is drawn in the same line style; only the colour differs. The purple was chosen to
+  stay apart from the dark blue for red-green and blue-yellow colour blindness. The colour key has
+  the three entries and shows whenever anything other than the file's colour is on screen, an
+  amber or purple note included. Each Characteristics row's number is ringed in its state's
+  colour. A balloon in the 3D view takes its callout's colour. "Suggested by Specify" still hides
+  the suggestions. A fallback label that Save will add is amber even when its question is the
+  current one; it was teal. Suggested fallback labels are no longer dashed, italic or faded.
+
+  A suggestion is told by its question's state in the panel, not by the scene's own status: the
+  live scene marks a suggestion "stated", as the file Save would write states it. A question
+  answered, held, or accepted counts as accepted.
+
+  New for hosts: `SpecifyReview`'s `keepsDefaults` prop, set by `useSpecifyHost`'s `reviewProps`
+  when the host's Save writes Specify's defaults (`acceptDefaults`). With it, every suggestion is
+  accepted, and so amber until Save. The editor's accepted questions count as accepted when the
+  host passes them as `kept`.
+
 - **`NOTES_BLOCK` is exported from `@draftwright/specify-ui/helpers` again** (removed in 0.4.0-rc.5 without notice; the editor's tests imported it). It is the general-notes block's graphic id, `generated:general-notes`, which quiddity rc.8 keeps stable. New beside it: `isNotesBlock(graphic)`, true for that id or for a generated graphic named "General notes". A test now fails if any `./helpers` export disappears without being declared (`ui/test/helpers-exports.json`).
 
 - **An inspection balloon takes the clear spot nearest its callout** (the 3D view). The placer tried

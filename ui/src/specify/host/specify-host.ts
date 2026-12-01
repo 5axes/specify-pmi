@@ -110,6 +110,8 @@ export type ReviewPropsFromHost = EditingProps & {
   /** With the hook's ``scene``: the 3D view's PMI and its semantic labels (SpecifyReview's ``drawn`` and ``sceneSemantic``). */
   drawn?: DrawnPmi | null;
   sceneSemantic?: ReadonlyMap<string, SceneSemanticLabel>;
+  /** With ``acceptDefaults``: Save writes Specify's defaults, so SpecifyReview draws them as kept (#371). */
+  keepsDefaults?: true;
 };
 
 const partOf = (file: EngineFile) => file.part ?? 0;
@@ -362,6 +364,7 @@ export class SpecifyHost {
       waiting: waitingOf(this.state.lastReport, part).filter((w) => w.part === part),
       // What the last save did not write, and why.
       notWritten: notWrittenOf(this.state.lastReport, part).filter((n) => n.part === part),
+      ...(this.options.acceptDefaults ? { keepsDefaults: true as const } : {}),
     };
   }
 
