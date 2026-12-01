@@ -268,13 +268,47 @@ impl Scene {
             }
             // A patterned item's name says its count; its drawn text is haecceity's, as Save
             // writes it (#335: a count put in the text landed in a position frame's first cell).
+            // haecceity draws a patterned size with its count ("4× ⌀5.5 H11", rc.7) and names it
+            // so: it is not prefixed again. The count belongs on the size (ISO 129-1, ASME Y14.5
+            // §1.9.5), so a frame on a feature whose size shows it is not named with it either.
+            let faces = |f: pmi::FeatureId| crate::existing::faces_of(&semantic.pmi, &[f]);
+            let counted_sizes: Vec<Vec<usize>> = semantic.ids["dimensions"]
+                .iter()
+                .zip(&semantic.pmi.dimensions)
+                .filter_map(|(id, d)| match d.kind {
+                    pmi::DimensionKind::Size { feature, .. }
+                        if graphics.items.get(id).is_some_and(|items| {
+                            items
+                                .iter()
+                                .any(|g| leading_count(&g.name).is_some_and(|n| n > 1))
+                        }) =>
+                    {
+                        Some(faces(feature))
+                    }
+                    _ => None,
+                })
+                .collect();
+            // A frame and a size are on one feature when they stand for the same faces (a
+            // position frame is on the holes' axes, the size on the pattern).
+            let frame_counted = |id: &String| {
+                semantic.ids["tolerances"]
+                    .iter()
+                    .zip(&semantic.pmi.tolerances)
+                    .any(|(tid, t)| {
+                        tid == id
+                            && matches!(&t.target, pmi::ToleranceTarget::Feature(f)
+                                if counted_sizes.contains(&faces(*f)))
+                    })
+            };
             for (id, count) in counts {
-                if !comparison
-                    && count > 1
-                    && let Some(items) = graphics.items.get_mut(&id)
-                {
+                if comparison || count <= 1 || frame_counted(&id) {
+                    continue;
+                }
+                if let Some(items) = graphics.items.get_mut(&id) {
                     for item in items {
-                        item.name = format!("{count}× {}", item.name);
+                        if !item.name.starts_with(&format!("{count}×")) {
+                            item.name = format!("{count}× {}", item.name);
+                        }
                     }
                 }
             }
@@ -1428,6 +1462,25 @@ fn note_notation(semantic: &Semantic, metadata: &mut Map<String, Value>) {
     }
 }
 
+/// The count a patterned item's name leads with: "4× ⌀5.5 H11" is 4. Only digits then "× " are
+/// a count, so a chamfer's "2×45°" is not one.
+fn leading_count(name: &str) -> Option<usize> {
+    let (n, _) = name.split_once("× ")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| n.parse().ok())
+        .flatten()
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_leading_n_times_and_space_is_a_count() {
+    assert_eq!(leading_count("4× ⌀5.5 H11"), Some(4));
+    assert_eq!(leading_count("12× ⌀3"), Some(12));
+    assert_eq!(leading_count("2×45°"), None);
+    assert_eq!(leading_count("0.5 × 45°"), None);
+    assert_eq!(leading_count("⌖ ⌀0.1 A B"), None);
+}
+
 fn encode(
     semantic: &Semantic,
     graphics: presentation::Presentation,
@@ -1446,7 +1499,7 @@ fn encode(
                 .get(id)
                 .into_iter()
                 .flatten()
-                .find_map(|g| g.name.split_once('×')?.0.trim().parse::<usize>().ok())
+                .find_map(|g| leading_count(&g.name))
                 .filter(|&n| n > 1);
             meta["notation"] = json!(count.map_or(text.clone(), |n| format!("{n}× {text}")));
         }
