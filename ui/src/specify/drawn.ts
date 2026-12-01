@@ -998,11 +998,16 @@ export const hasGraphics = (pmi: DrawnPmi): boolean =>
 export const hasFileGraphics = (pmi: DrawnPmi): boolean =>
   [...pmi.presentation.unlinked, ...Object.values(pmi.presentation.items).flat()].some((g) => g.source === 'file');
 
+/** The general-notes block's graphic id, as haecceity generates it (`generated:general-notes`). */
+export const NOTES_BLOCK = 'generated:general-notes';
+
 /**
- * Specify's general-notes block: in the 3D view a fixed panel shows the part's notes instead. The
- * engine names it, not its id (since quiddity 0.7.0-rc.8 the id is its first requirement's).
+ * Whether a graphic is Specify's general-notes block: in the 3D view a fixed panel shows the
+ * part's notes instead. Matches the stable id and, as a fallback, the engine's name for the block
+ * ("General notes", generated), so a host can find it whichever the engine gives.
  */
-const isNotesBlock = (g: DrawnGraphic): boolean => g.source === 'generated' && /^general notes$/i.test(g.name);
+export const isNotesBlock = (g: Pick<DrawnGraphic, 'id' | 'source' | 'name'>): boolean =>
+  g.id === NOTES_BLOCK || (g.source === 'generated' && /^general notes$/i.test(g.name));
 
 /**
  * Whether a semantic item is one of the part's notes that the notes panel already says: a `part.*`

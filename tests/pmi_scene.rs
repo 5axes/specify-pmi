@@ -1151,10 +1151,10 @@ fn xcaf_plate_combines_imported_and_accepted_notes_without_another_edge_requirem
         let blocks = notes_blocks(&scene);
         assert_eq!(blocks.len(), 1, "{blocks:?}");
         let block = blocks.values().next().unwrap();
-        // quiddity 0.7.0-rc.8 (one layout, #348): the generated block's id is its first
-        // requirement's ("generated:general:<id>"), as for every other generated graphic.
+        // The generated block's id is stable: `generated:general-notes` (quiddity 0.7.0-rc.8), the
+        // id @draftwright/specify-ui exports as NOTES_BLOCK for hosts.
         assert_eq!(block["source"], "generated");
-        assert!(block["id"].as_str().unwrap().starts_with("generated:"));
+        assert_eq!(block["id"], "generated:general-notes");
         let text = block["text"]
             .as_array()
             .unwrap()
