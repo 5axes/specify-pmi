@@ -1025,12 +1025,23 @@ fn real_pairs_carry_what_they_can_and_report_the_rest() {
             .iter()
             .any(|r| r["type"] == "Size_Diameter")
     );
+    // The bore size is on the bores alone in both revisions (#372), so it pairs with the old
+    // one and keeps its number; only the counterbores are new.
     let old_size = original["requirements"][0]["number"].as_str().unwrap();
     assert!(
-        report
+        !report
             .not_carried
             .iter()
-            .any(|entry| entry.number.as_deref() == Some(old_size))
+            .any(|entry| entry.number.as_deref() == Some(old_size)),
+        "{report:#?}"
+    );
+    assert!(
+        current["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["type"] == "Size_Diameter" && r["number"] == old_size),
+        "the bore size keeps {old_size}: {current}"
     );
     assert!(ids(&report.carried).contains(&"datum.A"));
     accounted(&old, report);
