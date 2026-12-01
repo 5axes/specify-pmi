@@ -13,7 +13,7 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   now tried nearest first.
 
 - **Before Save, each callout Save writes is drawn where the file Save writes draws it** (#348;
-  quiddity 0.7.0-rc.8, temporarily pinned to its release head). For a part with no PMI
+  quiddity and haecceity 0.7.0-rc.8). For a part with no PMI
   presentation of its own, in millimetres or inches:
   - The live scene plans the answers Save writes with Save's own plan (`writer::apply::plan`: the
     plan `writer::apply` writes, not written), so the requirements, their notation and their
