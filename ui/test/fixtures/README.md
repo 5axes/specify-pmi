@@ -62,3 +62,9 @@ requirement to specify and two carried ones to check, and carries the rest of th
 `grm05_depth_lock_bolt.step.gz` is GRM-05 from Quiddity's corpus
 (`gramel/GRM-05_depth_lock_bolt.step`, gramil's Open Community License v1), gzipped.
 The app exercises the three plane lengths suggested on that part.
+
+`mounting_plate.step.gz` is text-to-cad's mounting plate (its examples; MIT, Copyright (c) 2026
+Thompson Labs LLC; the licence is in `LICENSE-text-to-cad`), a build123d AP242 export (SHA-256
+`d25331c6…f9c1f747` before gzip), with no PMI: the part of #346's pictures.
+`test/drawn-balloons.test.mjs` keeps Specify's suggestions on it and checks that no two balloons,
+and no balloon and callout text, overlap in any of its views.
