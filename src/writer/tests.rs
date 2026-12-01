@@ -185,6 +185,17 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         diameter(&[16], "11.2"),
         diameter(&[12], "11.2"),
     ]);
+    // The ⌀10 h11 bore is on the bore alone, not on the recesses (18, 10) its steps' own
+    // ⌀16.4 sizes stand on (#372).
+    let bore: Vec<_> = dimensions
+        .iter_mut()
+        .filter(|d| {
+            d["kind"]["size"]["feature"] == json!([{"face": 10}, {"face": 14}, {"face": 18}])
+                && d["nominal"]["quantity"]["length"]["value"] == "10."
+        })
+        .map(|d| d["kind"]["size"]["feature"] = json!([{"face": 14}]))
+        .collect();
+    assert_eq!(bore.len(), 1, "the baseline's ⌀10 bore");
     expected["datums"]
         .as_array_mut()
         .unwrap()
