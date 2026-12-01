@@ -60,10 +60,11 @@ const flow = (kept) => {
   return { suggested, fill: Object.fromEntries(Object.entries(answers).filter(([id]) => !suggested.includes(id))) };
 };
 
-// The engine places some callouts differently in the live scene than in the file Save writes (the bracket's
-// datum C by 74 mm, its 40 ±0.3 by 49 mm): the UI's own layout hid that until #335. After Save the view is the
-// file's placement, checked below; that the live one matches it is the engine's to make true.
-const LIVE_PLACEMENT = 'the live scene places some callouts where Save does not (#335)';
+// Before Save the engine lays out what Save writes apart from the suggestions shown (#348), with its live layout;
+// Save places them with the writer's. Those are one engine from quiddity 0.7.0-rc.8, and the two then match for
+// millimetre files with no PMI presentation of their own (this bracket); until then they differ. After Save the view
+// is the file's placement, checked below.
+const LIVE_PLACEMENT = 'the live layout and the writer\'s are one engine only from quiddity 0.7.0-rc.8 (#348)';
 for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]) {
   test(`every callout is drawn identically before and after Save, where the engine places it (suggestions ${name})`, { todo: LIVE_PLACEMENT }, () => {
     const eng = new wasm.IntentEngine('bent-bracket.step', bytes);
