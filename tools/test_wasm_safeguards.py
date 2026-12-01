@@ -15,11 +15,34 @@ import wasm_size
 
 
 class WorkspacePinTests(unittest.TestCase):
-    def test_release_and_wasm_use_the_reviewed_kernel(self):
+    def test_the_kernel_crates_and_wasm_share_one_pin(self):
+        # Any pin (a release tag, or a candidate's rev): which kernel ships is decided at release time.
         local = kernel.pins(kernel.tomllib.loads((kernel.ROOT / "Cargo.toml").read_text()))
-        self.assertEqual(set(local.values()), {kernel.REQUIRED_PIN})
-        self.assertEqual(kernel.REQUIRED_PIN, ("tag", "v0.7.0-rc.7"))
+        self.assertEqual(len(set(local.values())), 1, local)
         kernel.check_wasm_pin(local)
+
+    def test_a_release_needs_one_kernel_release_tag(self):
+        tag = dict.fromkeys(("haecceity", "quiddity"), ("tag", "v0.7.0-rc.8"))
+        kernel.check_release_pin(tag)
+        kernel.check_release_pin(dict.fromkeys(("haecceity", "quiddity"), ("tag", "v0.8.0")))
+        for local in (
+            dict.fromkeys(("haecceity", "quiddity"), ("rev", "a" * 40)),
+            {"haecceity": ("tag", "v0.7.0-rc.8"), "quiddity": ("tag", "v0.7.0-rc.7")},
+            dict.fromkeys(("haecceity", "quiddity"), ("tag", "some-branch-tag")),
+        ):
+            with self.assertRaises(ValueError, msg=local):
+                kernel.check_release_pin(local)
+
+    def test_require_release_tag_fails_on_a_rev_pin_and_passes_on_a_tag(self):
+        for pin, code in ((("rev", "b" * 40), 1), (("tag", "v0.7.0-rc.8"), 0)):
+            local = dict.fromkeys(("haecceity", "quiddity"), pin)
+            with patch("sys.argv", ["check_quiddity_pin.py", "--require-release-tag"]), \
+                 patch.object(kernel, "pins", return_value=local), \
+                 patch.object(kernel, "check_wasm_pin"), \
+                 patch.object(kernel, "latest_release", side_effect=AssertionError("offline mode")), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(kernel.main(), code, pin)
+                self.assertEqual("::error::" in output.getvalue(), code == 1)
 
     def test_mismatched_wasm_pin_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

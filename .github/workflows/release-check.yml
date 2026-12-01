@@ -31,6 +31,10 @@ jobs:
         with:
           ref: ${{ github.sha }} # the tagged commit on a release, the selected ref on dispatch
           persist-credentials: false
+      - name: The kernel is pinned to a quiddity release tag
+        # Which kernel release ships is decided at release time; this only stops a release cut
+        # from a candidate's rev pin by accident. Pull-request and push CI accept any pin.
+        run: python3 tools/check_quiddity_pin.py --require-release-tag
       - name: The release flag and versions agree
         id: decision
         env:
