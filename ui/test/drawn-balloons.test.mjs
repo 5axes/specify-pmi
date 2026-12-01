@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { requireEngine } from './engine-path.mjs';
 import { drawnBalloons, oneViewFile, oneViewLabels, reviewDrawnFromScene, scenePendingState } from '../src/specify/one-view.ts';
 import { assertNear } from './near.mjs';
+import { bundleSpecifyRuntime, fakeDom } from './fake-dom.mjs';
+import { drawnViews, EDGE_ON, partCentre } from '../src/specify/drawn.ts';
 
 const { modulePath, wasmPath } = requireEngine();
 const wasm = await import(pathToFileURL(modulePath).href);
@@ -62,8 +64,8 @@ const flow = (kept) => {
 
 // The engine places some callouts differently in the live scene than in the file Save writes (the bracket's
 // datum C by 74 mm, its 40 ±0.3 by 49 mm): the UI's own layout hid that until #335. After Save the view is the
-// file's placement, checked below; that the live one matches it is the engine's to make true.
-const LIVE_PLACEMENT = 'the live scene places some callouts where Save does not (#335)';
+// file's placement, checked below; that the live one matches it is the engine's to make true (#348).
+const LIVE_PLACEMENT = 'the live scene places some callouts where Save does not (#348)';
 for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]) {
   test(`every callout is drawn identically before and after Save, where the engine places it (suggestions ${name})`, { todo: LIVE_PLACEMENT }, () => {
     const eng = new wasm.IntentEngine('bent-bracket.step', bytes);
@@ -189,4 +191,91 @@ test('a called-out dimension drawn before Save covers its fallback label (no sec
       assert.equal(file.extras.has(`drawing:${item}`), false, `${id} is not listed as a drawing annotation`);
     }
   } finally { eng.free?.(); }
+});
+
+// text-to-cad's mounting plate with Specify's suggestions all kept (the editor's "Keep all"), as #346's
+// pictures drew it: on its Bottom view the 76's balloon and datum B's sat on each other, the two callouts
+// on parallel planes 4 mm apart (z 4 and z 8), each placed clear only of what was in its own plane.
+test('mounting plate: no balloon overlaps another balloon or any callout text in a view that shows both', async () => {
+  const { THREE, createDrawnLayer } = await bundleSpecifyRuntime();
+  const plate = gunzipSync(readFileSync('test/fixtures/mounting_plate.step.gz'));
+  const eng = new wasm.IntentEngine('mounting_plate.step', plate);
+  let drawn;
+  let mesh;
+  try {
+    const snap = JSON.parse(eng.snapshot());
+    const { analysis } = snap;
+    mesh = snap.mesh;
+    const all = JSON.parse(wasm.acceptDefaults(JSON.stringify(analysis), JSON.stringify({ 'part.locating': 'position tolerances' })));
+    const read = reviewDrawnFromScene(JSON.parse(eng.pmiScene(JSON.stringify({ answers: all, auto: [] }))), analysis);
+    assert.ok(read.ok, read.reason);
+    drawn = read.value;
+  } finally { eng.free?.(); }
+  const numbered = drawnBalloons(drawn);
+  assert.ok(numbered.size >= 8, `the plate's callouts are numbered (${numbered.size})`);
+
+  const prevDocument = globalThis.document;
+  globalThis.document = fakeDom();
+  const scene = new THREE.Scene();
+  let balloons;
+  try {
+    const camera = new THREE.OrthographicCamera();
+    const [lo, hi] = mesh.bbox;
+    const nav = { scene, camera, diagonal: Math.hypot(...[0, 1, 2].map((k) => hi[k] - lo[k])), size: () => [800, 600], onFrame() {} };
+    const layer = createDrawnLayer(nav, globalThis.document.createElement('div'), { onClick() {}, centre: partCentre(mesh.positions) });
+    layer.setBalloons(numbered);
+    layer.set(drawn);
+    // Each balloon: its number (a tag no pointer reaches) and the ring drawn just before it.
+    balloons = scene.children.flatMap((o, i) => {
+      const inner = o.isCSS2DObject ? o.element.firstElementChild : null;
+      if (inner?.style.pointerEvents !== 'none') return [];
+      const a = scene.children[i - 1].geometry.attributes.instanceStart;
+      const ring = Array.from({ length: a.count }, (_, k) => [a.getX(k), a.getY(k), a.getZ(k)]);
+      return [{ label: inner.textContent, ring }];
+    });
+    layer.dispose();
+  } finally { globalThis.document = prevDocument; }
+  // One a numbered callout drawn (a note's number is in the notes block, not drawn here).
+  assert.ok(balloons.length >= 8, `the callouts are ballooned (${balloons.length})`);
+
+  const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+  const dotp = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const crossp = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const unitv = (p) => { const l = Math.hypot(...p); return p.map((x) => x / l); };
+  for (const b of balloons) b.normal = unitv(crossp(sub(b.ring[5], b.ring[0]), sub(b.ring[15], b.ring[0])));
+  // Every callout text's cell, as its corners.
+  const texts = [...Object.entries(drawn.presentation.items), ['', drawn.presentation.unlinked]].flatMap(([item, gs]) => gs.flatMap((g) => (g.textPlacements ?? [])
+    .filter((t) => t.cellBox && g.text[t.textIndex ?? 0]?.trim()).map((t) => {
+      const x = unitv(t.xAxis);
+      const y = unitv(crossp(t.normal, x));
+      const [[u0, v0], [u1, v1]] = t.cellBox;
+      const at = (u, v) => [0, 1, 2].map((k) => t.origin[k] + x[k] * u + y[k] * v);
+      return { label: `${item} "${g.text[t.textIndex ?? 0]}"`, normal: unitv(t.normal), ring: [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)] };
+    })));
+  assert.ok(texts.length > 0);
+
+  const views = drawnViews(drawn, () => true, partCentre(mesh.positions));
+  assert.ok(views.length >= 2, 'the plate has view tabs');
+  const problems = [];
+  for (const view of views) {
+    const look = unitv(view.eye.map((x) => -x));
+    const up = view.up ? unitv(view.up) : unitv(Math.abs(look[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1]);
+    const right = unitv(crossp(look, up));
+    const upright = crossp(right, look);
+    // Seen in this view (not edge-on), facing it or not: "Hide callouts facing away" is off by default.
+    const seen = (s) => Math.abs(dotp(s.normal, look)) >= EDGE_ON;
+    const rect = (s) => {
+      const u = s.ring.map((p) => dotp(p, right));
+      const v = s.ring.map((p) => dotp(p, upright));
+      return { x0: Math.min(...u), x1: Math.max(...u), y0: Math.min(...v), y1: Math.max(...v) };
+    };
+    const overlap = (r, q) => Math.min(r.x1, q.x1) - Math.max(r.x0, q.x0) > 1e-3 && Math.min(r.y1, q.y1) - Math.max(r.y0, q.y0) > 1e-3;
+    const shown = balloons.filter(seen);
+    for (const [i, b] of shown.entries()) {
+      const r = rect(b);
+      for (const c of shown.slice(i + 1)) if (overlap(r, rect(c))) problems.push(`${view.name}: balloon ${b.label} overlaps balloon ${c.label}`);
+      for (const t of texts.filter(seen)) if (overlap(r, rect(t))) problems.push(`${view.name}: balloon ${b.label} overlaps ${t.label}`);
+    }
+  }
+  assert.deepEqual(problems, []);
 });

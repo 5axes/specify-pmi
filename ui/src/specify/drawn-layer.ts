@@ -39,6 +39,15 @@ const CAP_HEIGHT = 0.7;
 // set text is hidden: near edge-on it cannot be read.
 const EDGE_ON = 0.2;
 const ORIGIN_UP = new THREE.Vector3(0, 1, 0);
+// How nearly two planes' normals must agree for one to be seen square in the other's view.
+const PARALLEL = 0.999;
+// A balloon over a text or another balloon counts as this many line crossings.
+const COVER = 100;
+// How many steps out from its callout a balloon may move to find a clear spot.
+const OUT_STEPS = 4;
+
+/** A balloon placed: its plane's normal and its box's corners. */
+interface Taken { normal: DrawnPoint; corners: THREE.Vector3[] }
 
 interface Drawn {
   /** The semantic item, or null for an unlinked graphic. */
@@ -530,10 +539,12 @@ export function createDrawnLayer(
   /**
    * An inspection balloon in a callout's own annotation plane: a ring (a stadium, for a range) with
    * its number, as tall as the callout's text allows, touching the callout's frame on the side away
-   * from its leader. It slides along that edge until it is clear of every other callout and balloon.
+   * from its leader. It slides along that edge until it is clear of every other callout and balloon,
+   * as seen square to its plane: a callout or balloon on a parallel plane at another depth (the
+   * part's other face) is seen over it in that view. With no clear spot it moves further out.
    * View only: the callout is not moved and nothing is written.
    */
-  function addBalloon(d: Drawn, numbers: readonly number[], taken: THREE.Box3[], all: readonly Drawn[]) {
+  function addBalloon(d: Drawn, numbers: readonly number[], taken: Taken[], all: readonly Drawn[]) {
     const g = d.graphic;
     const axes = graphicAxes(g, pmiNow?.presentation.planes ?? [], centre);
     if (!axes?.xAxis || !axes.up) return;
@@ -563,6 +574,8 @@ export function createDrawnLayer(
     // from its leader, and slides along that edge, then tries the other sides, until it clears
     // every dimension, extension and leader line, every text and every balloon placed.
     const near = (q: THREE.Vector3) => Math.abs(q.clone().sub(o).dot(n)) < text * 1.5;
+    // Seen in this plane's view: what is drawn on a parallel plane, at whatever depth.
+    const parallel = (m: DrawnPoint | null) => m !== null && Math.abs(new THREE.Vector3(...m).normalize().dot(n)) > PARALLEL;
     const em = 0.86 * text;
     const textRect = (t: TextPlacement, str: string | undefined) => {
       const origin = local(new THREE.Vector3(...t.origin));
@@ -577,7 +590,7 @@ export function createDrawnLayer(
       const [u, v] = [origin[0] + flip * shiftX, origin[1] + shiftY];
       return { x0: u - width / 2, x1: u + width / 2, y0: v - height / 2, y1: v + height / 2 };
     };
-    const textsOf = (e: Drawn) => (e.graphic.textPlacements ?? []).filter((t) => near(new THREE.Vector3(...t.origin)))
+    const textsOf = (e: Drawn) => (e.graphic.textPlacements ?? []).filter((t) => parallel(t.normal) || near(new THREE.Vector3(...t.origin)))
       .map((t) => textRect(t, e.graphic.text[t.textIndex ?? 0]));
     const own = textsOf(d);
     const pts = [...own.flatMap((r) => [[r.x0, r.y0], [r.x1, r.y1]]), ...(g.textPlacements ?? []).flatMap((t) => (t.cellBox
@@ -594,9 +607,10 @@ export function createDrawnLayer(
     // (inside its body) excepted.
     const lines: [number, number, number, number][] = [];
     for (const e of all) {
+      const seen = e !== d && parallel(e.normal);
       for (let k = 0; k + 1 < e.segments.length; k += 2) {
         const [p, q] = [e.segments[k]!, e.segments[k + 1]!];
-        if (!near(p) || !near(q)) continue;
+        if (!seen && (!near(p) || !near(q))) continue;
         const [lp, lq] = [local(p), local(q)];
         if (e === d && inBody(lp) && inBody(lq)) continue;
         lines.push([lp[0], lp[1], lq[0], lq[1]]);
@@ -620,22 +634,30 @@ export function createDrawnLayer(
     };
     const overlap = (a2: { x0: number; x1: number; y0: number; y1: number }, b2: { x0: number; x1: number; y0: number; y1: number }) =>
       a2.x0 < b2.x1 && a2.x1 > b2.x0 && a2.y0 < b2.y1 && a2.y1 > b2.y0;
+    // A balloon placed on a parallel plane, as seen in this one's view; any other, where it is.
+    const others = taken.map((t) => (parallel(t.normal) ? { rect: bounds(t.corners) } : { box: new THREE.Box3().setFromPoints(t.corners) }));
+    // Crossing a line is a blemish; covering a text or a balloon is not allowed while a spot further out is clear.
     const hits = (u: number, v: number) => {
       const r = { x0: u - w / 2, x1: u + w / 2, y0: v - h, y1: v + h };
-      return lines.filter((l) => hitsLine(r, l)).length + texts.filter((t) => overlap(r, t)).length
+      const box = new THREE.Box3().setFromPoints([world(r.x0, r.y0), world(r.x1, r.y1)]);
+      return lines.filter((l) => hitsLine(r, l)).length + COVER * (texts.filter((t) => overlap(r, t)).length
         + own.filter((t) => overlap(r, t)).length
-        + taken.filter((t) => t.intersectsBox(new THREE.Box3().setFromPoints([world(r.x0, r.y0), world(r.x1, r.y1)]))).length;
+        + others.filter((t) => (t.rect ? overlap(r, t.rect) : t.box!.intersectsBox(box))).length);
     };
     const bodyMid = [(body.x0 + body.x1) / 2, (body.y0 + body.y1) / 2] as const;
     const step = 1.2 * h;
     const tries: [number, number][] = [];
-    for (const sideSign of [away, -away]) {
-      const u = sideSign > 0 ? body.x1 + gap + w / 2 : body.x0 - gap - w / 2;
-      for (let k = 0; k <= 8; k++) for (const sign of k ? [1, -1] : [1]) tries.push([u, bodyMid[1] + sign * k * step]);
-    }
-    for (const sign of [1, -1]) {
-      const v = sign > 0 ? body.y1 + gap + h : body.y0 - gap - h;
-      for (let k = 0; k <= 8; k++) for (const s2 of k ? [1, -1] : [1]) tries.push([bodyMid[0] + s2 * k * step, v]);
+    // Touching the callout first; then a step further out each round.
+    for (let out = 0; out < OUT_STEPS; out++) {
+      const off = gap + out * step;
+      for (const sideSign of [away, -away]) {
+        const u = sideSign > 0 ? body.x1 + off + w / 2 : body.x0 - off - w / 2;
+        for (let k = 0; k <= 8; k++) for (const sign of k ? [1, -1] : [1]) tries.push([u, bodyMid[1] + sign * k * step]);
+      }
+      for (const sign of [1, -1]) {
+        const v = sign > 0 ? body.y1 + off + h : body.y0 - off - h;
+        for (let k = 0; k <= 8; k++) for (const s2 of k ? [1, -1] : [1]) tries.push([bodyMid[0] + s2 * k * step, v]);
+      }
     }
     let best = tries[0]!;
     let fewest = Infinity;
@@ -645,7 +667,7 @@ export function createDrawnLayer(
       if (!count) break;
     }
     const [cx, cy] = best;
-    taken.push(new THREE.Box3().setFromPoints([world(cx - w / 2, cy - h), world(cx + w / 2, cy + h)]));
+    taken.push({ normal: axes.normal, corners: [world(cx - w / 2, cy - h), world(cx + w / 2, cy - h), world(cx + w / 2, cy + h), world(cx - w / 2, cy + h)] });
     // The outline: a stadium of straight sides and half-circle ends.
     const ring: THREE.Vector3[] = [];
     const arc = (centreU: number, from: number) => {
@@ -714,7 +736,7 @@ export function createDrawnLayer(
       for (const g of pmi.presentation.unlinked) if (once(g) && loose !== null) drawn.push(place(g, null, undefined, loose));
       // One balloon per item, on its first graphic; each clear of what is already drawn.
       const ballooned = new Set<string>();
-      const taken: THREE.Box3[] = [];
+      const taken: Taken[] = [];
       for (const d of [...drawn]) {
         const numbers = d.item === null ? undefined : balloons.get(d.item);
         if (d.item === null || !numbers?.length || ballooned.has(d.item) || d.extent.isEmpty()) continue;
