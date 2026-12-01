@@ -2126,7 +2126,7 @@ fn merge(target: &mut Value, other: Value, comparison: bool) -> Result<(), Strin
                     // A comparison can generate two different layouts for the same
                     // general-notes block, and so can answers added to a file that states
                     // part notes (ADR P11). The combined scene lays it out again.
-                    // Named by the engine; its id is its first requirement's (quiddity rc.8).
+                    // Its stable id is `generated:general-notes` (quiddity rc.8; the UI's NOTES_BLOCK).
                     let notes_block = row["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with("generated:"))

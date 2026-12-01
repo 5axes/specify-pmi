@@ -21,13 +21,15 @@ test('dist/helpers.js imports under plain Node and exports the host surface', { 
   assert.deepEqual(missing, []);
 });
 
-// Nothing a host imports from ./helpers disappears unannounced (rc.5 dropped NOTES_BLOCK without a
-// CHANGELOG line). helpers-exports.json lists every runtime export; a removal fails here. To remove
-// one on purpose, declare it in the CHANGELOG and take it out of the list in the same change.
-test('dist/helpers.js still exports every name in helpers-exports.json', { skip: !built && 'dist/ not built' }, () => {
+// Nothing a host imports from ./helpers changes unannounced (rc.5 dropped NOTES_BLOCK without a
+// CHANGELOG line). helpers-exports.json lists every runtime export, both ways: a removal fails, and
+// so does a new export not yet listed (so its later removal would be caught too). To change the
+// surface on purpose, declare it in the CHANGELOG and update the list in the same change.
+test('dist/helpers.js exports exactly the names in helpers-exports.json', { skip: !built && 'dist/ not built' }, () => {
   const listed = JSON.parse(readFileSync(resolve(import.meta.dirname, 'helpers-exports.json'), 'utf8'));
   const script = `import(${JSON.stringify(pathToFileURL(entry).href)}).then(m => console.log(JSON.stringify(Object.keys(m))))`;
   const exported = new Set(JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' })));
   assert.deepEqual(listed.filter(name => !exported.has(name)), [], 'removed from ./helpers');
+  assert.deepEqual([...exported].filter(name => !listed.includes(name)).sort(), [], 'new in ./helpers: add it to helpers-exports.json');
   assert.ok(exported.has('NOTES_BLOCK') && exported.has('isNotesBlock'));
 });
