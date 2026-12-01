@@ -69,6 +69,20 @@ fn beside(saved: &crate::rules::Intent, all: crate::rules::Intent) -> crate::rul
     intent
         .requirements
         .extend(all.requirements.into_iter().filter(|r| extra(r)));
+    // A general dimension Save's plan names the answer approving (a diameter left to the general
+    // tolerance) is the general tolerance's, with no question of its own, as the plan of the
+    // answers shows it (#338) and the file Save writes keeps it.
+    let unasked: BTreeSet<String> = all
+        .general
+        .iter()
+        .filter(|r| r.get("question").is_none())
+        .map(requirement_id)
+        .collect();
+    for r in &mut intent.general {
+        if unasked.contains(&requirement_id(r)) {
+            r.remove("question");
+        }
+    }
     intent
         .general
         .extend(all.general.into_iter().filter(|r| extra(r)));
