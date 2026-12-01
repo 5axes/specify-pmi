@@ -184,10 +184,6 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         diameter(&[10], "16.4"),
         diameter(&[16], "11.2"),
         diameter(&[12], "11.2"),
-        location(9, 1, "25.5"),
-        location(9, 3, "24.2"),
-        location(9, 5, "4.8"),
-        location(9, 7, "3.5"),
     ]);
     expected["datums"]
         .as_array_mut()
@@ -199,6 +195,29 @@ fn lm10uu_semantics_match_the_v042_workaround_build_except_the_bore_steps() {
         .as_array_mut()
         .unwrap()
         .sort_by_key(Json::to_string);
+    // The four groove lengths from face 9 are computed: compared as numbers (#320), then
+    // left out of the row-for-row comparison.
+    let from_9 = |d: &Json, to: usize| {
+        d["kind"]["location"]["from"] == json!([{"face": 9}])
+            && d["kind"]["location"]["to"] == json!([{"face": to}])
+    };
+    let rows = actual["dimensions"].as_array_mut().unwrap();
+    for (to, length) in [(1, 25.5), (3, 24.2), (5, 4.8), (7, 3.5)] {
+        let found: Vec<f64> = rows
+            .iter()
+            .filter(|d| from_9(d, to))
+            .map(|d| {
+                d["nominal"]["quantity"]["length"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "one length from face 9 to {to}: {found:?}");
+        assert!((found[0] - length).abs() < 1e-6, "9 to {to}: {found:?}");
+        rows.retain(|d| !from_9(d, to));
+    }
     assert_eq!(
         actual, expected,
         "semantic content must survive workaround removal"
