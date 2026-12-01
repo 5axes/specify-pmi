@@ -250,9 +250,9 @@ export function createAnnotations(
         : anchorOf(label.faces[0]);
       const span = label.span ? spanOf(label.span, label.faces, stacked) : null;
       if (!at && !span) continue;
-      const colour = label.question && label.question === current
-        ? GROUP_COLOUR.current
-        : label.unsaved ? STANDARD_UNSAVED_INK : GROUP_COLOUR[label.group];
+      // Amber says Save will add it (or previews a suggestion), whichever question is current (#371).
+      const colour = label.unsaved ? STANDARD_UNSAVED_INK
+        : label.question && label.question === current ? GROUP_COLOUR.current : GROUP_COLOUR[label.group];
       const el = document.createElement('div');
       el.className = `pmi ${label.group}${label.gap ? ' pmi-gap' : ''}${hidden ? ' hidden' : ''}`;
       if (label.question) el.dataset['pmiQuestion'] = label.question;
@@ -284,11 +284,10 @@ export function createAnnotations(
 
       // WebGL draws THREE.Line one pixel wide whatever linewidth says; Line2
       // gives a leader that reads at a glance.
-      const faint = label.group === 'default' || Boolean(label.gap);
+      // One line style for every state: its colour alone says which (#371).
       const material = (px: number) => {
         const m = new LineMaterial({
-          color: new THREE.Color(colour).getHex(), linewidth: px, worldUnits: false,
-          alphaToCoverage: true, transparent: faint, opacity: faint ? 0.6 : 1,
+          color: new THREE.Color(colour).getHex(), linewidth: px, worldUnits: false, alphaToCoverage: true,
         });
         materials.push(m);
         return m;

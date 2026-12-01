@@ -270,7 +270,7 @@ With `scene: true` the hook also builds the 3D view's PMI, as the local app does
 and `sceneSemantic` (SpecifyReview's props of those names, also in `reviewProps`), rebuilt when the answers or the held
 edits change (the last one stays while the next is built; `null` until the review is made). The scene shows the host's
 answers and held edits, Specify's defaults for the questions left open as "Suggested by Specify" (numbered by nothing:
-every number drawn is one Save writes), and what the file states as the file draws it; a held change to a stated row is
+every number drawn is one Save writes; SpecifyReview draws them in its suggested purple, #371), and what the file states as the file draws it; a held change to a stated row is
 drawn as Save will write it (the file's ⌀0.2 changed to ⌀0.17 draws ⌀0.17, not ⌀0.2), its new requirement planned (status
 `gap`) and so in the unsaved colour with the colour key, and after Save the file's, stated. Without `scene` the host passes its
 own `drawn`. For a part with no PMI presentation of its own (millimetres or inches), what Save writes is drawn as Save's own plan
