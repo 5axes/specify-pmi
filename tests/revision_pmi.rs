@@ -953,7 +953,8 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
     let cases = [
         // quiddity 0.7.0-rc.2 gives a counterbore floor no step location (its 3 mm depth measures it).
         // The 50 and 40 locations, changed and renumbered, are one `changed` row each.
-        ("complex_counterbore", [5, 4, 2, 0]),
+        // The bore diameter is unchanged: on the bores alone in both revisions (#372).
+        ("complex_counterbore", [4, 4, 2, 0]),
         ("complex_fillet_all", [0, 2, 2, 2]), // A pitch and a location now measured between other faces: removed and added.
         // quiddity 8f87ce25 locates the old boss's cap 17 from A again (6 below it): the boss
         // is gone, so that row is removed, and the old numbers no longer shift past it (two
@@ -1114,9 +1115,36 @@ fn counterbores_grow_the_existing_pattern_requirements_instead_of_replacing_them
     let old = with_defaults(&load("revisions/complex_counterbore.old.step.gz"));
     let new = with_defaults(&load("revisions/complex_counterbore.new.step.gz"));
     let report = revision::diff(&old, &new).unwrap();
-    // The pattern's pitches, bore diameter and locations keep their requirement: each pairs
-    // with its grown support instead of being removed and added.
-    for text in ["42.426407", "4× ⌀6", "50", "40"] {
+    // The pattern's pitches and locations keep their requirement: each pairs with its grown
+    // support instead of being removed and added. The bore diameter is on the bores alone in
+    // both revisions (#372), so it is not changed at all; both revisions state it, on the bores.
+    for (name, rev) in [("old", &old), ("new", &new)] {
+        let analysis = api::analyse(rev).unwrap();
+        let bores: Vec<&Value> = analysis["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e["type"] == "Size_Diameter"
+                    && e["value"].as_f64().is_some_and(|v| (v - 6.0).abs() < 1e-6)
+            })
+            .collect();
+        assert_eq!(bores.len(), 1, "{name} states the ⌀6 once: {bores:?}");
+        let faces = bores[0]["faces"].as_array().unwrap();
+        assert_eq!(
+            faces.len(),
+            4,
+            "{name}'s ⌀6 is on the four bores alone: {faces:?}"
+        );
+    }
+    assert!(
+        !report.pmi.items.iter().any(
+            |item| item.old.as_deref() == Some("4× ⌀6") || item.new.as_deref() == Some("4× ⌀6")
+        ),
+        "{:?}",
+        report.pmi.items
+    );
+    for text in ["42.426407", "50", "40"] {
         let paired: Vec<_> = report
             .pmi
             .items

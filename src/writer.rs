@@ -2967,7 +2967,8 @@ fn hole_carriers<'a>(
 
 /// A step's diameter (a counterbore's, a spotface's, a far step's or a lip's) is carried on
 /// that step's own cylinder, which quiddity publishes as its size's `stage`, not on the whole
-/// hole. The bore's diameter stays on the hole's carriers.
+/// hole. The bore's diameter stays on the hole's carriers less its steps' cylinders: a
+/// counterbored hole's ⌀22 is not on the ⌀32 counterbore's face (#372).
 fn step_stages<'a>(
     planned: &mut crate::dimensioning::Planned,
     input: impl FnOnce() -> Option<&'a quiddity::dimensioning::Input>,
@@ -2980,12 +2981,34 @@ fn step_stages<'a>(
     else {
         return;
     };
-    if role == "bore.diameter" {
-        return;
-    }
     let Some(input) = input() else {
         return;
     };
+    if role == "bore.diameter" {
+        for s in &mut planned.supports {
+            if !planned.required.covers.contains(&s.feature) {
+                continue;
+            }
+            let Some(hole) = input.holes.iter().find(|h| h.support.feature == s.feature) else {
+                continue;
+            };
+            let steps: std::collections::BTreeSet<usize> = hole
+                .details
+                .iter()
+                .flat_map(|d| d.stage.iter().copied())
+                .collect();
+            let bore: Vec<usize> = s
+                .faces
+                .iter()
+                .copied()
+                .filter(|f| !steps.contains(f))
+                .collect();
+            if !bore.is_empty() {
+                s.faces = bore;
+            }
+        }
+        return;
+    }
     for s in &mut planned.supports {
         if !planned.required.covers.contains(&s.feature) {
             continue;

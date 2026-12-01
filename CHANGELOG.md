@@ -45,6 +45,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   when the host's Save writes Specify's defaults (`acceptDefaults`). With it, every suggestion is
   accepted, and so amber until Save. The editor's accepted questions count as accepted when the
   host passes them as `kept`.
+- **A counterbored hole's bore size is written on the bore alone** (#372). The writer put the
+  bore's diameter on every cylinder of the hole, so on the editor's sample plate the ⌀22 H11 also
+  named the ⌀32 counterbore's face. A reader that checks each size against its faces (Draftwright)
+  refused it: "32 mm differ from nominal 22 mm". The bore's diameter now leaves out the cylinders
+  the hole's steps claim (counterbores, spotfaces, far steps, lips), which carry their own sizes
+  since 0.4.0-rc.2.
 
 - **`NOTES_BLOCK` is exported from `@draftwright/specify-ui/helpers` again** (removed in 0.4.0-rc.5 without notice; the editor's tests imported it). It is the general-notes block's graphic id, `generated:general-notes`, which quiddity rc.8 keeps stable. New beside it: `isNotesBlock(graphic)`, true for that id or for a generated graphic named "General notes". A test now fails if any `./helpers` export disappears without being declared (`ui/test/helpers-exports.json`).
 
