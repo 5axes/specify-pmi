@@ -1117,7 +1117,26 @@ fn counterbores_grow_the_existing_pattern_requirements_instead_of_replacing_them
     let report = revision::diff(&old, &new).unwrap();
     // The pattern's pitches and locations keep their requirement: each pairs with its grown
     // support instead of being removed and added. The bore diameter is on the bores alone in
-    // both revisions (#372), so it is not changed at all.
+    // both revisions (#372), so it is not changed at all; both revisions state it, on the bores.
+    for (name, rev) in [("old", &old), ("new", &new)] {
+        let analysis = api::analyse(rev).unwrap();
+        let bores: Vec<&Value> = analysis["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e["type"] == "Size_Diameter"
+                    && e["value"].as_f64().is_some_and(|v| (v - 6.0).abs() < 1e-6)
+            })
+            .collect();
+        assert_eq!(bores.len(), 1, "{name} states the ⌀6 once: {bores:?}");
+        let faces = bores[0]["faces"].as_array().unwrap();
+        assert_eq!(
+            faces.len(),
+            4,
+            "{name}'s ⌀6 is on the four bores alone: {faces:?}"
+        );
+    }
     assert!(
         !report.pmi.items.iter().any(
             |item| item.old.as_deref() == Some("4× ⌀6") || item.new.as_deref() == Some("4× ⌀6")
