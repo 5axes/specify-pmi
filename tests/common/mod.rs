@@ -854,3 +854,59 @@ pub fn apply_edits(
     let list = specify_pmi::edits::parse_value(list).unwrap();
     specify_pmi::writer::apply::apply(part, &list).unwrap_or_else(|errors| panic!("{errors:#?}"))
 }
+
+/// quiddity 0.7.0-rc.9 (#418): a save extends the part's written "PMI callouts" view in place
+/// (its DRAUGHTING_MODEL record rewritten) instead of adding a numbered copy. `old` and `new` are
+/// one record's text before and after: whether they are that view, with its name and context
+/// kept, every item it dropped gone from `after`, and every item it gained new to it.
+pub fn callouts_rewrite(before: &str, after: &str, old: &str, new: &str) -> bool {
+    fn parts(text: &str) -> Option<(&str, Vec<&str>, &str)> {
+        let (head, rest) = text.split_once("=DRAUGHTING_MODEL('PMI callouts")?;
+        let (name, rest) = rest.split_once("',(")?;
+        let (items, context) = rest.split_once("),")?;
+        let _ = head;
+        Some((name, items.split(',').map(str::trim).collect(), context))
+    }
+    let defined = |file: &str, id: &str| {
+        file.starts_with(&format!("{id}=")) || file.contains(&format!("\n{id}="))
+    };
+    let (Some((name, was, context)), Some((name2, now, context2))) = (parts(old), parts(new))
+    else {
+        return false;
+    };
+    name == name2
+        && context == context2
+        && was
+            .iter()
+            .filter(|i| !now.contains(i))
+            .all(|i| !defined(after, i))
+        && now
+            .iter()
+            .filter(|i| !was.contains(i))
+            .all(|i| !defined(before, i))
+}
+
+/// `before` with each "PMI callouts" view record replaced by its rewrite in `after`, where that
+/// rewrite is [`callouts_rewrite`]'s: the file as an append-only save of rc.9 leaves it.
+pub fn with_callouts_from(before: &str, after: &str) -> String {
+    before
+        .split_inclusive('\n')
+        .map(|line| {
+            let Some((id, _)) = line.split_once('=') else {
+                return line.to_string();
+            };
+            if !line.contains("=DRAUGHTING_MODEL('PMI callouts") {
+                return line.to_string();
+            }
+            let now = after
+                .split_inclusive('\n')
+                .find(|l| l.starts_with(&format!("{id}=")));
+            match now {
+                Some(now) if callouts_rewrite(before, after, line.trim_end(), now.trim_end()) => {
+                    now.to_string()
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect()
+}

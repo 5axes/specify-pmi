@@ -6,6 +6,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Built on quiddity and haecceity 0.7.0-rc.9**: saving again keeps the part's one "PMI
+  callouts" view (quiddity#418: a save that changed something added another numbered view and
+  left the old ones empty); the saved view's camera looks at the part from the front, so the
+  general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
+  that do not converge, the meshes unchanged.
+
 - **CI: a release bump runs in minutes.** A change that only moves Specify's own version fields,
   plus any documentation (the changelog and the docs no suite reads), skips the Rust, UI and
   browser suites on its pull request and on the push to main. It still builds the WASM package

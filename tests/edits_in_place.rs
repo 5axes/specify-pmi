@@ -89,6 +89,10 @@ fn records(bytes: &[u8]) -> BTreeMap<u64, String> {
 /// shows the part's notes and is updated with them (design notes, piece 2).
 fn rewritten(before: &[u8], after: &[u8]) -> Vec<(u64, String, String)> {
     let (old, new) = (records(before), records(after));
+    let (before_text, after_text) = (
+        String::from_utf8_lossy(before).to_string(),
+        String::from_utf8_lossy(after).to_string(),
+    );
     let own = own_notes_view(&old);
     let refs = |text: &str| -> Vec<u64> {
         text.split('#')
@@ -111,7 +115,10 @@ fn rewritten(before: &[u8], after: &[u8]) -> Vec<(u64, String, String)> {
     old.iter()
         .filter_map(|(id, text)| {
             let now = new.get(id)?;
-            if now == text || own.contains(id) {
+            if now == text
+                || own.contains(id)
+                || common::callouts_rewrite(&before_text, &after_text, text, now)
+            {
                 return None;
             }
             let (was, is) = (refs(text), refs(now));
@@ -243,7 +250,17 @@ fn an_unaddressed_item_keeps_its_bytes_whoever_wrote_it() {
     );
     assert!(!saved.unchanged);
     let (old, new) = (records(&theirs.bytes), records(&saved.bytes));
+    let (before_text, after_text) = (
+        String::from_utf8_lossy(&theirs.bytes).to_string(),
+        String::from_utf8_lossy(&saved.bytes).to_string(),
+    );
     for (id, text) in &old {
+        if new
+            .get(id)
+            .is_some_and(|now| common::callouts_rewrite(&before_text, &after_text, text, now))
+        {
+            continue;
+        }
         assert_eq!(
             new.get(id),
             Some(text),
