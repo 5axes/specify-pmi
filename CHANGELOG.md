@@ -6,6 +6,17 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **Removing a row and answering it again in one Save writes the answer** (#350). The review's
+  Remove sends every characteristic number on a stated row; answering the row again and saving
+  once sent the fill in the same edit list. The fill was judged against the file before the
+  removals: where it planned what the file stated ("h6" on GRM-03's ⌀4 h6) it was taken as
+  unchanged and dropped, named in neither `written` nor `not_written`, so the save removed the
+  requirements and wrote nothing back. A fill on a row the list takes out whole (every number, or
+  the row by id) is now a fill of the gap the removals leave: it is written after them, once,
+  under a new number. Removing only part of a row and filling it is still refused, and an answer
+  that would be named unchanged on a row the list takes out whole is refused with a reason rather
+  than dropped.
+
 - **"Hide callouts facing away" is off by default** (#336). The review now shows every callout from any camera, as
   answering a question turns the view to it; a person can still tick the box to hide those facing away. (The revision
   diff's own "Hide far side" is unchanged.)

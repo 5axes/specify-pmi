@@ -10,7 +10,8 @@
 //! - **change**: a stated feature-and-kind's requirements are taken out and its new value is
 //!   planned as a fill, in one edit;
 //! - **remove**: one requirement, by its characteristic number, is taken out; its
-//!   feature-and-kind is a gap again unless the list also decides it none;
+//!   feature-and-kind is a gap again unless the list also decides it none, or, removing every
+//!   requirement stating it, fills it (written after the removals, #350);
 //! - **none**: the feature-and-kind is recorded decided none.
 //!
 //! **Numbers.** A change of limits plans the same measurement, which takes its number back. A

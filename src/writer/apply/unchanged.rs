@@ -68,9 +68,18 @@ pub(super) fn same_as_stated(
         Some(edits::KindState::Stated { value }) => Some(value),
         _ => None,
     };
+    // The requirements the list takes out: a fill is the same only as what the file still
+    // states after them. A row they take out whole is a gap the fill fills (#350).
+    let removed: BTreeSet<u64> = list.items.remove.iter().map(|n| n.0).collect();
+    let touched = |id: &str| {
+        list.items.remove_ids.contains(id)
+            || edits::FileState::numbers(table, id)
+                .is_some_and(|numbers| numbers.iter().any(|n| removed.contains(n)))
+    };
     let mut stated: Vec<(&'static str, String, Json)> = list
         .fill
         .iter()
+        .filter(|(id, _)| !edits::removes_all_of(list, table, id))
         .filter(|(id, value)| shown_of(id).is_some_and(|shown| !edits::same_for(id, &shown, value)))
         .map(|(id, value)| ("fill", id.clone(), value.clone()))
         .collect();
@@ -119,9 +128,12 @@ pub(super) fn same_as_stated(
                     .zip(value.as_str())
                     .is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(b.trim()))
         };
-        let same = own
-            || setting && same_text()
-            || approves_general_dimension(analysis, table, &id, &value, &unit)
+        // Some of the row's requirements removed: only what it plans against the rest counts.
+        let partly = touched(&id);
+        let same = !partly
+            && (own
+                || setting && same_text()
+                || approves_general_dimension(analysis, table, &id, &value, &unit))
             || {
                 // A change to a none is one.
                 let changes =
@@ -133,7 +145,11 @@ pub(super) fn same_as_stated(
                         loaded, analysis, &choices, before, prov, &source, &id, &value,
                     )
                 };
-                !states.is_empty() && states.iter().all(|(_, s)| matches!(s, Some((true, _))))
+                !states.is_empty()
+                    && states.iter().all(|(_, s)| {
+                        matches!(s, Some((true, numbers))
+                            if !numbers.iter().any(|n| removed.contains(n)))
+                    })
             };
         if same {
             if section == "fill" {

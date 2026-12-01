@@ -2801,3 +2801,201 @@ fn restating_answers_that_plan_nothing_new_change_nothing() {
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// GRM-03 as Specify 0.4.0-rc.3 saved it: three turned diameters stated twice each (#350).
+const ANSWERED_TWICE: &str = "parts/GRM-03_rc3_answered_twice.step.gz";
+
+/// The (number, text) of each requirement stating `id`.
+fn stated_by(table: &Value, id: &str) -> Vec<(String, String)> {
+    row(table, id)["requirements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            (
+                r["number"].as_str().unwrap_or_default().to_string(),
+                r["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The panel's Remove sends every number on a stated row (`removeEdit`); answering the row
+/// again and saving once sends the fill in the same list. The fill is written after the
+/// removals, once, and the report names it (#350: it was taken for the file's own value and
+/// dropped, named nowhere).
+#[test]
+fn removing_a_rows_requirements_and_filling_it_in_one_list_writes_the_fill() {
+    let part = fixture(ANSWERED_TWICE);
+    let before = table(&part);
+    assert_eq!(
+        stated_by(&before, "diameter.fit:turned_steps:12"),
+        [("#4".into(), "⌀4 h6".into()), ("#5".into(), "⌀4".into())]
+    );
+    let list = json!({
+        "items": {"remove": ["#4", "#5", "#9", "#10", "#12", "#13"]},
+        "fill": {
+            "diameter.fit:turned_steps:12": "h6",
+            "diameter.fit:turned_steps:3": "knurl:straight",
+            "diameter.fit:turned_steps:6": "thread:M3",
+        },
+    });
+    let checked = specify_pmi::writer::apply::check(&part, &list.to_string());
+    assert!(checked.applicable, "{}", checked.message());
+    assert!(checked.unchanged.is_empty(), "{:?}", checked.unchanged);
+    let saved = applied(&part, list);
+    assert_eq!(saved.retired, [4, 5, 9, 10, 12, 13]);
+    assert!(saved.report.not_written.is_empty(), "{:?}", saved.report);
+    assert!(saved.outcome.unchanged.is_empty(), "{:?}", saved.outcome);
+    let written = &saved.report.written;
+    for what in [
+        "Ø4 h6 on turned_steps:12",
+        "straight knurl on turned_steps:3",
+        "external thread M3x0.5-6g on turned_steps:6",
+    ] {
+        assert_eq!(
+            written.iter().filter(|w| w.as_str() == what).count(),
+            1,
+            "{what} in {written:?}"
+        );
+    }
+    let after = table(&reload(&saved.bytes));
+    for (id, text) in [
+        ("diameter.fit:turned_steps:12", "⌀4 h6"),
+        (
+            "diameter.fit:turned_steps:3",
+            "straight knurl, pitch 1 mm, major ⌀10 mm",
+        ),
+        ("diameter.fit:turned_steps:6", "M3×0.5-6g ↧ 20"),
+    ] {
+        let now = stated_by(&after, id);
+        assert_eq!(
+            now.len(),
+            1,
+            "{id}: one requirement, no general size beside: {now:?}"
+        );
+        assert_eq!(now[0].1, text, "{id}");
+        assert!(
+            !["#4", "#5", "#9", "#10", "#12", "#13"].contains(&now[0].0.as_str()),
+            "{id}: a new number, the removed ones retired: {now:?}"
+        );
+    }
+    // The same list in two saves gives the same requirements.
+    let removed = applied(
+        &part,
+        json!({"items": {"remove": ["#4", "#5", "#9", "#10", "#12", "#13"]}}),
+    );
+    let refilled = applied(
+        &reload(&removed.bytes),
+        json!({"fill": {
+            "diameter.fit:turned_steps:12": "h6",
+            "diameter.fit:turned_steps:3": "knurl:straight",
+            "diameter.fit:turned_steps:6": "thread:M3",
+        }}),
+    );
+    let two_saves = table(&reload(&refilled.bytes));
+    for id in [
+        "diameter.fit:turned_steps:12",
+        "diameter.fit:turned_steps:3",
+        "diameter.fit:turned_steps:6",
+    ] {
+        assert_eq!(
+            row(&after, id)["value"],
+            row(&two_saves, id)["value"],
+            "{id}"
+        );
+    }
+}
+
+/// A row stated by one requirement the current writer wrote: removed by its number and filled
+/// with the value it had, in one list, it is written again under a new number.
+#[test]
+fn removing_and_refilling_a_row_with_the_same_value_writes_it_again() {
+    let id = "diameter.fit:turned_steps:12";
+    let first = applied(
+        &fixture("parts/GRM-03_thumbwheel_drive_screw.step"),
+        json!({"fill": {id: "h6"}}),
+    );
+    let part = reload(&first.bytes);
+    let [(number, text)] = stated_by(&table(&part), id).try_into().unwrap();
+    assert_eq!(text, "⌀4 h6");
+    let saved = applied(
+        &part,
+        json!({"items": {"remove": [number]}, "fill": {id: "h6"}}),
+    );
+    assert!(
+        saved
+            .report
+            .written
+            .iter()
+            .any(|w| w == "Ø4 h6 on turned_steps:12"),
+        "{:?}",
+        saved.report
+    );
+    let now = stated_by(&table(&reload(&saved.bytes)), id);
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert_eq!(now[0].1, "⌀4 h6");
+    assert_ne!(now[0].0, number, "the removed number is retired");
+}
+
+/// Removing only some of a row's requirements and filling it is still refused, saying why.
+#[test]
+fn removing_part_of_a_row_and_filling_it_is_refused() {
+    let part = fixture(ANSWERED_TWICE);
+    let failures = refused(
+        &part,
+        json!({"items": {"remove": ["#5"]}, "fill": {"diameter.fit:turned_steps:12": "h7"}}),
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.reason.contains("keep one of them") || f.reason.contains("already states")),
+        "{failures:?}"
+    );
+}
+
+/// The neighbours of #350: a removal beside a fill of another row, and beside a Call Out of a
+/// stated length (its change to a ± of its own), each written in the one save.
+#[test]
+fn a_removal_beside_a_fill_or_a_call_out_on_another_row_writes_both() {
+    let part = fixture(ANSWERED_TWICE);
+    let other = applied(
+        &part,
+        json!({"items": {"remove": ["#4", "#5"]},
+               "fill": {"diameter.fit:turned_steps:2": "h7"}}),
+    );
+    assert_eq!(other.retired, [4, 5]);
+    let after = table(&reload(&other.bytes));
+    assert_eq!(row(&after, "diameter.fit:turned_steps:12")["state"], "gap");
+    assert_eq!(
+        row(&after, "diameter.fit:turned_steps:2")["state"],
+        "stated"
+    );
+    assert!(
+        other.report.written.iter().any(|w| w.contains("h7")),
+        "{:?}",
+        other.report
+    );
+
+    let id = "length:planes:0-11";
+    let called_out = applied(
+        &part,
+        json!({"items": {"remove": ["#4", "#5"]},
+               "change": {id: {"to": "±0.05", "expect": "2.5"}},
+               "fill": {"diameter.fit:turned_steps:12": "h6"}}),
+    );
+    let reread = reload(&called_out.bytes);
+    let after = table(&reread);
+    assert_eq!(stated_by(&after, "diameter.fit:turned_steps:12").len(), 1);
+    let length = stated_by(&after, id);
+    assert_eq!(length.len(), 1, "{length:?}");
+    let existing = api::analyse(&reread).unwrap()["existing"].clone();
+    let dimension = existing
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["number"].as_u64().map(|n| format!("#{n}")) == Some(length[0].0.clone()))
+        .unwrap_or_else(|| panic!("{length:?} in {existing}"));
+    assert_eq!(dimension["value"], 2.5);
+    assert_eq!(dimension["upper"], 0.05);
+}
