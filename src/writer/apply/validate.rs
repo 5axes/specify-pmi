@@ -479,7 +479,10 @@ fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> V
                     .iter()
                     .chain(list.fill.keys())
                     .filter(|row| {
+                        // A row the file already states is not written again (the list restating
+                        // it changes nothing), so the datum does not re-base it.
                         crate::rules::general_rows::is_id(row)
+                            && table.row(row).is_none_or(|r| r.state != State::Stated)
                             && match planned.get(row.as_str()) {
                                 None => true,
                                 Some(default) => {

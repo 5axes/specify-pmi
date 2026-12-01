@@ -603,3 +603,24 @@ fn save_refused_an_accepted_length_the_datum_would_measure_from_itself() {
         "stated"
     );
 }
+
+/// A list that restates what the file already states (a host re-sending its stored answers) and
+/// adds a requirement citing B: the stated lengths are not written again, so B does not re-base
+/// them, and the list writes B with the requirement.
+#[test]
+fn save_defaulted_restating_the_file_s_lengths_beside_a_requirement_citing_b() {
+    let saved = saved(json!({"fill": {"part.material": "Steel"},
+        "accept_suggestions": offered(&thumbwheel())}));
+    let back = api::analyse(&saved).unwrap();
+    let mut fill = Map::new();
+    for r in back["table"]["rows"].as_array().unwrap() {
+        if r["state"] == "stated" && r["id"].as_str().unwrap().starts_with("length:") {
+            fill.insert(r["id"].as_str().unwrap().into(), r["value"].clone());
+        }
+    }
+    assert!(!fill.is_empty());
+    fill.insert("extra.end".into(), end());
+    let out = applied(&saved, json!({"fill": fill}));
+    let again = api::analyse(&reload(&out.bytes)).unwrap();
+    assert_eq!(row(&again, "datum.B").unwrap()["faces"], json!([0]));
+}

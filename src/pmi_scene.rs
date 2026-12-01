@@ -2449,6 +2449,44 @@ mod tests {
         (scene, read, generated)
     }
 
+    /// #349 on #348: the thumbwheel with every suggestion taken but its lengths (shown, not
+    /// kept: datum B would re-base them) and datum B's empty one (a suggestion, not an answer),
+    /// and an end face held parallel to B. Save brings the shoulder as B (`cited_datums`, in the
+    /// plan Save and the live scene both use); the live scene draws B and the parallelism where
+    /// the saved file draws them, numbered alike.
+    #[test]
+    fn a_datum_the_list_brings_is_drawn_before_save_where_save_writes_it() {
+        let name = "GRM-03_thumbwheel_drive_screw.step";
+        let (bytes, loaded) = part(name);
+        let analysis = api::analyse(&loaded).unwrap();
+        let (mut answers, _) = editor(&analysis, &[]);
+        answers.insert("part.material".into(), json!("Steel"));
+        answers.insert(
+            "extra.end".into(),
+            json!({"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]}),
+        );
+        let suggested: BTreeSet<String> = answers
+            .keys()
+            .filter(|q| q.starts_with("length:") || *q == "datum.B")
+            .cloned()
+            .collect();
+        let (scene, read, _) = before_and_saved(name, &bytes, &loaded, &answers, &suggested);
+        let b = |scene: &Value| scene["specify"]["datum:B"]["number"].as_u64();
+        assert!(b(&read).is_some(), "Save writes datum B");
+        assert_eq!(
+            b(&scene),
+            b(&read),
+            "B is numbered before Save as Save numbers it"
+        );
+        drawn_alike(
+            &drawn_by_number(&scene),
+            &drawn_by_number(&read),
+            "thumbwheel, B brought by extra.end",
+            1e-6,
+            &[],
+        );
+    }
+
     /// The parts the live == saved promise is made for (#348): no PMI of their own, millimetre and
     /// inch alike.
     const PARTS: [&str; 4] = [
