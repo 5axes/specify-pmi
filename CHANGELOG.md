@@ -13,7 +13,9 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   2.2 × 1.5 mm, and two on its Right/Left side faces likewise). A balloon is now placed clear of every
   balloon, text and line drawn on a parallel plane, as seen square to its own plane, at whatever depth;
   when nothing beside its callout is clear it moves up to three steps further out before it would
-  cover a text or another balloon (crossing a line is still allowed as a last resort).
+  cover a text or another balloon (crossing a line is still allowed as a last resort). Known
+  limitation: this holds in the axis views; an oblique view (GRM-01's Front-Left preset, a file's saved
+  oblique camera) can still show a balloon over a text, as before.
 
 - **Removing a row and answering it again in one Save writes the answer** (#350). The review's
   Remove sends every characteristic number on a stated row; answering the row again and saving
