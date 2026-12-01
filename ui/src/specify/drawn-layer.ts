@@ -659,6 +659,9 @@ export function createDrawnLayer(
         for (let k = 0; k <= 8; k++) for (const s2 of k ? [1, -1] : [1]) tries.push([bodyMid[0] + s2 * k * step, v]);
       }
     }
+    // Nearest the callout first, so a clear spot beside it wins over one slid along or further out.
+    const away2 = (t: [number, number]) => Math.hypot(Math.max(0, body.x0 - t[0], t[0] - body.x1), Math.max(0, body.y0 - t[1], t[1] - body.y1));
+    tries.sort((a2, b2) => away2(a2) - away2(b2));
     let best = tries[0]!;
     let fewest = Infinity;
     for (const t of tries) {

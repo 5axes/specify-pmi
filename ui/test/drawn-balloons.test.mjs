@@ -289,17 +289,15 @@ test('mounting plate: no balloon overlaps another balloon or any callout text in
 });
 
 // A balloon moves out from its callout only so far: within three balloon heights of its callout's text (of
-// its strokes, for a callout with no text), measured in the balloon's plane. GRM-03's callouts are
-// closer packed under quiddity 0.7.0-rc.8's layout (extension corridors, callouts at hole mouths), and
-// its dimension 7's balloon stands 3.33 heights out: three and a half there.
-for (const [name, file, bytes, given, limit = 3] of [
+// its strokes, for a callout with no text), measured in the balloon's plane.
+for (const [name, file, bytes, given] of [
   ['mounting plate', 'mounting_plate.step', () => gunzipSync(readFileSync('test/fixtures/mounting_plate.step.gz')), { 'part.locating': 'position tolerances' }],
   ['GRM-01', 'GRM-01_shank.step', () => gunzipSync(readFileSync('../tests/fixtures/parts/GRM-01_shank.step.gz')), {}],
   ['GRM-03 thumbwheel', 'GRM-03_thumbwheel_drive_screw.step', () => readFileSync('../tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step'), {
     'datum.A': [2], 'datum.B': [0], 'hole.function:holes:14.15': 'tapped:M2', 'hole.full_thread:holes:14.15': '6.5',
     'hole.position:holes:14.15': '0.1', 'diameter.fit:turned_steps:12': 'h6', 'diameter.fit:turned_steps:6': 'thread:M3',
     'diameter.fit:turned_steps:3': 'knurl:straight',
-  }, 3.5],
+  }],
 ]) {
   test(`${name}: every balloon sits beside its callout, within three balloon heights of it`, async () => {
     const { drawn, balloons } = await placedBalloons(file, bytes(), given);
@@ -319,7 +317,7 @@ for (const [name, file, bytes, given, limit = 3] of [
         const q = rectOf(pts, right, up);
         return Math.hypot(Math.max(0, q.x0 - r.x1, r.x0 - q.x1), Math.max(0, q.y0 - r.y1, r.y0 - q.y1));
       }));
-      if (!(gap <= limit * height)) far.push(`balloon ${b.label} (${b.item}) is ${(gap / height).toFixed(2)} balloon heights from its callout`);
+      if (!(gap <= 3 * height)) far.push(`balloon ${b.label} (${b.item}) is ${(gap / height).toFixed(2)} balloon heights from its callout`);
     }
     assert.deepEqual(far, []);
   });
