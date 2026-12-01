@@ -93,10 +93,14 @@ impl Written {
                 }
             }
         }
-        // A datum of Save's its tolerances cite is drawn where Save draws it.
+        // A datum of Save's its tolerances cite is drawn where Save draws it: an item of Save's
+        // is never drawn from the layout beside it.
         around.items.retain(|id, _| {
-            self.beside_ids.contains(id) || !(self.ids.contains(id) || id.starts_with(WRITTEN))
+            !graphics.items.contains_key(id)
+                && (self.beside_ids.contains(id)
+                    || !(self.ids.contains(id) || id.starts_with(WRITTEN)))
         });
+        debug_assert!(around.items.keys().all(|id| !self.ids.contains(id)));
         graphics.items.extend(around.items);
         graphics.unlinked.extend(around.unlinked);
         let used: BTreeSet<String> = graphics
@@ -224,6 +228,108 @@ fn shown_intent(
         .part
         .extend(beside.part.iter().map(|(k, v)| (k.clone(), v.clone())));
     intent
+}
+
+/// `pmi` without each dimension, tolerance, thread and knurl whose requirement id (`at`) is in
+/// `saved` and that nothing kept refers to (a frame on a dimension, a relation), with the notes and
+/// attributes on what goes; `at` renumbered as they are. A datum stays: a frame cites it.
+fn without(
+    mut pmi: PartPmi,
+    at: BTreeMap<(String, usize), String>,
+    saved: &BTreeSet<String>,
+) -> (PartPmi, BTreeMap<(String, usize), String>) {
+    let gone = |c: &str, i: usize| {
+        at.get(&(c.to_string(), i))
+            .is_some_and(|id| saved.contains(id))
+    };
+    let related: BTreeSet<usize> = pmi
+        .tolerance_relations
+        .iter()
+        .flat_map(|r| [r.relating.0, r.related.0])
+        .collect();
+    let keep_t: Vec<bool> = (0..pmi.tolerances.len())
+        .map(|i| !gone("tolerances", i) || related.contains(&i))
+        .collect();
+    let targeted: BTreeSet<usize> = pmi
+        .tolerances
+        .iter()
+        .zip(&keep_t)
+        .filter(|(_, k)| **k)
+        .filter_map(|(t, _)| match t.target {
+            pmi::ToleranceTarget::Dimension(d) => Some(d.0),
+            _ => None,
+        })
+        .collect();
+    let keep_d: Vec<bool> = (0..pmi.dimensions.len())
+        .map(|i| !gone("dimensions", i) || targeted.contains(&i))
+        .collect();
+    let keep_th: Vec<bool> = (0..pmi.threads.len())
+        .map(|i| !gone("threads", i))
+        .collect();
+    let keep_k: Vec<bool> = (0..pmi.knurls.len()).map(|i| !gone("knurls", i)).collect();
+    // Each kept item's new index.
+    let renumber = |keep: &[bool]| -> Vec<Option<usize>> {
+        let mut n = 0;
+        keep.iter()
+            .map(|k| {
+                k.then(|| {
+                    n += 1;
+                    n - 1
+                })
+            })
+            .collect()
+    };
+    let (new_d, new_t) = (renumber(&keep_d), renumber(&keep_t));
+    let (new_th, new_k) = (renumber(&keep_th), renumber(&keep_k));
+    fn retain<T>(v: &mut Vec<T>, keep: &[bool]) {
+        let mut i = 0;
+        v.retain(|_| {
+            i += 1;
+            keep[i - 1]
+        });
+    }
+    retain(&mut pmi.dimensions, &keep_d);
+    retain(&mut pmi.tolerances, &keep_t);
+    retain(&mut pmi.threads, &keep_th);
+    retain(&mut pmi.knurls, &keep_k);
+    for t in &mut pmi.tolerances {
+        if let pmi::ToleranceTarget::Dimension(d) = &mut t.target
+            && let Some(n) = new_d[d.0]
+        {
+            d.0 = n;
+        }
+    }
+    for r in &mut pmi.tolerance_relations {
+        for t in [&mut r.relating, &mut r.related] {
+            if let Some(n) = new_t[t.0] {
+                t.0 = n;
+            }
+        }
+    }
+    // What is on a requirement that goes goes with it; the rest follows its owner.
+    let owner = |on: &mut Option<NoteOwner>| -> bool {
+        match on {
+            Some(NoteOwner::Dimension(d)) => new_d[d.0].map(|n| d.0 = n).is_some(),
+            Some(NoteOwner::Tolerance(t)) => new_t[t.0].map(|n| t.0 = n).is_some(),
+            _ => true,
+        }
+    };
+    pmi.notes.retain_mut(|n| owner(&mut n.on));
+    pmi.attributes.retain_mut(|a| owner(&mut a.on));
+    let at = at
+        .into_iter()
+        .filter_map(|((c, i), id)| {
+            let n = match c.as_str() {
+                "dimensions" => new_d[i]?,
+                "tolerances" => new_t[i]?,
+                "threads" => new_th[i]?,
+                "knurls" => new_k[i]?,
+                _ => i,
+            };
+            Some(((c, n), id))
+        })
+        .collect();
+    (pmi, at)
 }
 
 /// [`besides`] to be planned on its own: with Save's datums its tolerances cite.
@@ -1116,6 +1222,13 @@ impl Scene {
                         && b.general.is_empty()
                         && b.part.is_empty())
                 });
+                // The shown plan's ids of Save's requirements.
+                let shown_saved: BTreeSet<String> = save
+                    .ids
+                    .values()
+                    .filter_map(|id| shown.get(id))
+                    .map(|(c, i)| semantic.ids[c][*i].clone())
+                    .collect();
                 let (beside, beside_ids) = match beside {
                     Some(beside) => {
                         let mut at = BTreeMap::new();
@@ -1129,7 +1242,16 @@ impl Scene {
                             },
                         )
                         .map_err(|e| e.to_string())?;
+                        // A requirement Save's plan has is never laid out again beside it (one
+                        // a held-back position plans too: the spool's bolt-circle diameter).
+                        let saved: BTreeSet<String> = save.ids.values().cloned().collect();
+                        let (pmi, at) = without(pmi, at, &saved);
                         let (beside, ids) = named(pmi, at)?;
+                        // What it still has of Save's (a datum its frames cite) is Save's.
+                        let ids = ids
+                            .into_iter()
+                            .filter(|id| !shown_saved.contains(id))
+                            .collect();
                         (Some(beside), ids)
                     }
                     None => (None, BTreeSet::new()),
@@ -2344,8 +2466,26 @@ mod tests {
     /// plan laid out with `generated` and what is beside it around it).
     #[test]
     fn each_callout_save_writes_is_drawn_where_the_saved_file_draws_it() {
-        for path in PARTS {
-            let (bytes, loaded) = part(path);
+        // With the corpus (`SPECIFY_CORPUS`), cadgenbench's flanged spool: with its datum frame
+        // open, Save holds back the bolt circle's position, whose plan has the bolt-circle
+        // diameter Save writes too (#13, general ⌀90).
+        let spool = std::env::var("SPECIFY_CORPUS")
+            .ok()
+            .map(|c| std::path::Path::new(&c).join("cadgenbench/flanged_spool_132.step"))
+            .filter(|p| p.exists())
+            .map(|p| {
+                let bytes = std::fs::read(&p).unwrap();
+                let loaded = load("flanged_spool_132.step", bytes.clone());
+                ("flanged_spool_132.step", bytes, loaded)
+            });
+        let parts = PARTS
+            .into_iter()
+            .map(|path| {
+                let (bytes, loaded) = part(path);
+                (path, bytes, loaded)
+            })
+            .chain(spool);
+        for (path, bytes, loaded) in parts {
             let analysis = api::analyse(&loaded).unwrap();
             for open in OPEN {
                 let (answers, suggested) = editor(&analysis, open);
@@ -2353,10 +2493,29 @@ mod tests {
                     before_and_saved(path, &bytes, &loaded, &answers, &suggested);
                 let file = drawn_by_number(&read);
                 assert!(!file.is_empty(), "{path}, {open:?} open: Save numbers some");
-                assert_drawn_alike(
-                    &drawn_by_number(&scene),
-                    &file,
-                    &format!("{path}, {open:?} open"),
+                let shown = drawn_by_number(&scene);
+                assert_drawn_alike(&shown, &file, &format!("{path}, {open:?} open"));
+                // And bit for bit as without the suggestions shown beside them.
+                let written: Map<String, Value> = answers
+                    .iter()
+                    .filter(|(q, _)| !suggested.contains(*q))
+                    .map(|(q, v)| (q.clone(), v.clone()))
+                    .collect();
+                let alone = Scene::new(&loaded)
+                    .unwrap()
+                    .scene_with_suggestions(
+                        &loaded,
+                        Some(&analysis),
+                        &state(&written),
+                        &BTreeSet::new(),
+                    )
+                    .unwrap();
+                drawn_alike(
+                    &shown,
+                    &drawn_by_number(&alone),
+                    &format!("{path}, {open:?} open, alone"),
+                    0.,
+                    &[],
                 );
             }
         }
