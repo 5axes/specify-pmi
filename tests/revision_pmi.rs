@@ -1440,9 +1440,8 @@ fn a_datum_letter_changed_on_the_same_faces_is_changed() {
                 && c.faces.new == [revision::FaceAnchor { face }]
         })
     };
-    // quiddity 0.7.0-rc.8 names a generated datum flag "Datum C", as a written one.
-    assert!(swapped("Datum C", "Datum B", 0), "{datums:?}");
-    assert!(swapped("Datum B", "Datum C", 1), "{datums:?}");
+    assert!(swapped("C", "B", 0), "{datums:?}");
+    assert!(swapped("B", "C", 1), "{datums:?}");
     assert!(
         !datums
             .iter()
