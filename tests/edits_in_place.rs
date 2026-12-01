@@ -2903,7 +2903,7 @@ fn removing_a_rows_requirements_and_filling_it_in_one_list_writes_the_fill() {
             "diameter.fit:turned_steps:3",
             "straight knurl, pitch 1 mm, major ⌀10 mm",
         ),
-        ("diameter.fit:turned_steps:6", "M3×0.5-6g ↧ 20"),
+        ("diameter.fit:turned_steps:6", "M3×0.5-6g; 20 THREAD LENGTH"),
     ] {
         let now = stated_by(&after, id);
         assert_eq!(

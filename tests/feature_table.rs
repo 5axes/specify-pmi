@@ -1590,7 +1590,20 @@ fn accepted_rows_keep_their_ids_across_save() {
         let part = fixture(name);
         let analysis = api::analyse(&part).unwrap();
         let answers = map(json!({"part.material":"6061-T6"}));
-        let ids = accepted(&analysis, &answers);
+        let mut ids = accepted(&analysis, &answers);
+        // An uncited shoulder's empty B is a suggestion, not a decision: accepting it stores
+        // nothing, so B stays free to return (GRM-02).
+        let uncited_b = specify_pmi::rules::questions(&analysis, &answers)
+            .unwrap()
+            .iter()
+            .any(|q| {
+                q.id == "datum.B"
+                    && q.basis
+                        .starts_with("No tolerance refers to a shoulder datum")
+            });
+        if uncited_b {
+            ids.remove("datum.B");
+        }
         let scratch = scratch(&format!("ids-{}", name.replace('/', "-")));
         let output = scratch.join("saved.step");
         cli_write(&part, &analysis, &answers, &output, true);
@@ -1605,6 +1618,10 @@ fn accepted_rows_keep_their_ids_across_save() {
                 None if positioned(&rows, id) => {}
                 None => lost.push(format!("{name}: {id} has no row after Save")),
             }
+        }
+        if uncited_b {
+            let b = rows.iter().find(|r| r["id"] == "datum.B").unwrap();
+            assert_eq!(b["state"], "gap", "{name}: {b}");
         }
         std::fs::remove_dir_all(scratch).unwrap();
     }
