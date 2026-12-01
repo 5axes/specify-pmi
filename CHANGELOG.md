@@ -6,30 +6,31 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
-- **Before Save, what Save writes is drawn as Save writes it** (#348). For a part with no PMI of
-  its own, the live scene now plans the answers Save writes with Save's own planner (the same
-  plan `writer::apply` writes, not written): the requirements drawn, their notation and their
-  characteristic numbers are Save's. Before, it planned every answer shown, suggestions among
-  them, so it could show requirements Save holds back (a position waiting for the datums it
-  cites: 13 numbered on the plate where Save writes 9, numbered #10–#13 with no #9) and
-  notation Save does not write ("46" on the bent bracket where, with the general tolerance only
-  suggested, Save writes "46 ±0.3"). What Save holds back and what is only suggested are still
-  shown, beside it, unnumbered.
+- **Before Save, each callout Save writes is drawn where the file Save writes draws it** (#348;
+  quiddity 0.7.0-rc.8, temporarily pinned to its release head). For a part with no PMI
+  presentation of its own, in millimetres or inches:
+  - The live scene plans the answers Save writes with Save's own plan (`writer::apply::plan`: the
+    plan `writer::apply` writes, not written), so the requirements, their notation and their
+    characteristic numbers are Save's. Before, it planned every answer shown, suggestions among
+    them: it showed numbers Save does not write (13 on the plate where Save writes 9, #10–#13
+    with no #9) and notation it does not write ("46" on the bent bracket where, with the general
+    tolerance only suggested, Save writes "46 ±0.3").
+  - What Save writes is laid out as Save lays it out (quiddity's one layout engine), and
+    everything else shown — suggestions, answers Save holds back with their general dimensions,
+    and a notes block of the suggested part settings — is laid out around it
+    (`generated_around`), never moving it. On the bent bracket the stacked dimensions no longer
+    sit one tier (3.19 mm) further out before Save; on the plate, GRM-01, the thumbwheel and the
+    bracket every numbered callout is drawn where the saved file draws it, to 1e-6 mm, and on
+    NIST CTC-05 (inches) to the file's own precision (2e-5 mm).
+  - A suggestion no spot clear of what Save writes was found for is still drawn, at the best spot
+    available, and named in the scene's `placement_warnings`; none was on the parts tried.
 
-  What Save writes, and the part's notes block, is laid out on its own when everything shown
-  beside it is clear of it in its annotation plane (the scene's `layout` is `as_saved`), so a
-  suggestion never moves it: on the bent bracket the stacked dimensions no longer sit one tier
-  (3.19 mm) further out before Save. Otherwise everything is laid out together, as before
-  (`layout: together`): nothing is drawn over anything else, but a callout Save writes can sit
-  elsewhere until Save. That is common while the datum frame is left as suggestions (the plate,
-  GRM-01, the thumbwheel: a position Save holds back, and its basic dimensions, would land on
-  the dimensions Save writes); drawing them apart there needs quiddity's layout to place items
-  around ones already placed, as its writer does for a file's own callouts. With quiddity
-  0.7.0-rc.8 (one layout engine, the writer's), `as_saved` is the saved file's own placement,
-  for millimetre files with no PMI presentation of their own. Outside that scope the two can
-  differ: a file with its own PMI presentation (foreign callouts or source placements) is laid
-  out as before, and the writer places new callouts around the file's existing ones, which the
-  live layout does not see; inch files wait on quiddity's own check (CTC-05).
+  Outside that scope: a file with its own PMI presentation (foreign callouts or source
+  placements) is drawn as before (every answer planned and laid out together beside the file's
+  own graphics), and can differ from what Save writes, because the writer places new callouts
+  around the file's existing ones, which that layout does not see. Known (quiddity 0.7.0-rc.8):
+  on CTC-05 with only the part settings left open, the position frames of the two linear hole
+  patterns are written elsewhere than the kernel's preview lays them out (28.2 and 161.5 mm).
 
 - **Inspection balloons no longer sit on each other across the part** (the 3D view). Each balloon was
   kept clear only of balloons whose 3D boxes it met and of callouts within a text height of its own

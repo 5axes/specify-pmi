@@ -273,9 +273,8 @@ test('GRM-01 as the engine draws it (#335: the view lays nothing out): datums on
   }
 });
 
-// The live layout and the writer's are one engine only from quiddity 0.7.0-rc.8 (#348, see drawn-balloons.test.mjs);
-// GRM-01 is a millimetre file with no PMI presentation of its own, so it is then the same. Kept as that check.
-test('GRM-01: every callout and the Best view are the same before and after Save', { todo: 'the live layout and the writer\'s are one engine only from quiddity 0.7.0-rc.8 (#348)' }, () => {
+// GRM-01 has no PMI presentation of its own: what Save writes is drawn before Save where the file draws it (#348).
+test('GRM-01: every callout and the Best view are the same before and after Save', () => {
   const bytes = gunzipSync(readFileSync('../tests/fixtures/parts/GRM-01_shank.step.gz'));
   const eng = new wasm.IntentEngine('GRM-01_shank.step', bytes);
   try {

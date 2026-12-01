@@ -63,14 +63,11 @@ const flow = (kept) => {
   return { suggested, fill: Object.fromEntries(Object.entries(answers).filter(([id]) => !suggested.includes(id))) };
 };
 
-// Before Save the engine draws what Save writes as Save's own plan, laid out apart from the suggestions shown when
-// they are clear of it (the scene's `layout: 'as_saved'`, as on this bracket, #348), with its live layout; Save places
-// them with the writer's. Those are one engine from quiddity 0.7.0-rc.8, and the two then match for millimetre files
-// with no PMI presentation of their own (this bracket); until then they differ. After Save the view is the file's
-// placement, checked below.
-const LIVE_PLACEMENT = 'the live layout and the writer\'s are one engine only from quiddity 0.7.0-rc.8 (#348)';
+// Before Save the engine draws what Save writes as Save's own plan, laid out as Save lays it out, and the suggestions
+// shown around it (#348; quiddity 0.7.0-rc.8: one layout engine), so each callout is where the file Save writes draws
+// it, for a part with no PMI presentation of its own (this bracket).
 for (const [name, kept, count] of [['kept', datumFrame, 8], ['not kept', [], 5]]) {
-  test(`every callout is drawn identically before and after Save, where the engine places it (suggestions ${name})`, { todo: LIVE_PLACEMENT }, () => {
+  test(`every callout is drawn identically before and after Save, where the engine places it (suggestions ${name})`, () => {
     const eng = new wasm.IntentEngine('bent-bracket.step', bytes);
     // The engine's presentation, as the 3D view draws it (#335: the view lays nothing out itself).
     const lay = (scene, analysis) => {
