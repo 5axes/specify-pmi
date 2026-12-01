@@ -18,7 +18,10 @@ permissions:
 # run both: the workflows, the root manifests, the engine (all of src/, compiled into the WASM the
 # UI and the app run), the session contract (docs/open.md, docs/session.md), the app job's fixture and
 # the WASM crate. Pushes to main and manual runs run everything; releases run release.yml. A
-# skipped job is not a failure: `ci-ok` is the one check branch protection requires.
+# version-only change (tools/version_only.py: nothing but Specify's own version moved, on a pull
+# request or a push to main) skips the Rust, UI and browser suites and runs what a release needs:
+# the WASM build, the lockstep and tools checks, the API snapshot, the npm pack and the kernel-tag
+# guard. A skipped job is not a failure: `ci-ok` is the one check branch protection requires.
 # Job timeouts allow roughly twice the cold-cache duration. The 25-minute target
 # excludes full macOS runs, which use one runner to limit shared runner usage.
 jobs:
@@ -28,6 +31,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       ui: ${{ steps.filter.outputs.ui }}
+      release: ${{ steps.filter.outputs.release }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -35,10 +39,18 @@ jobs:
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -eu
+          # A version-only change (a release bump): what a release needs, not the suites.
+          if { [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; } \
+            && [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
+            && python3 tools/version_only.py "$(git merge-base "$BASE" "$HEAD")" "$HEAD"; then
+            printf 'rust=false\nui=false\nrelease=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo release=false >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != pull_request ]; then
             echo "Not a pull request: everything runs."
             printf 'rust=true\nui=true\n' >> "$GITHUB_OUTPUT"
@@ -78,7 +90,7 @@ jobs:
   # Browser jobs start as soon as the package is available.
   wasm-build:
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 26
     env:
@@ -105,19 +117,21 @@ jobs:
 
   wasm-checks:
     needs: [changes, wasm-build]
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: always
       RUST_CHECKS: ${{ needs.changes.outputs.rust }}
+      # A version-only change: the checks a release needs, without the engine's parity runs.
+      RELEASE_CHECKS: ${{ needs.changes.outputs.rust == 'true' || needs.changes.outputs.release == 'true' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0 # API acknowledgement is compared with the PR base / previous push.
       - name: Python and Cargo versions are lockstep
         run: python3 tools/release_version.py --check-lockstep
-      - if: env.RUST_CHECKS == 'true'
+      - if: env.RELEASE_CHECKS == 'true'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -127,15 +141,15 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: wasm-parity
-      - if: env.RUST_CHECKS == 'true'
+      - if: env.RELEASE_CHECKS == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-pkg
           path: crates/specify-pmi-wasm/pkg
-      - if: env.RUST_CHECKS == 'true'
+      - if: env.RELEASE_CHECKS == 'true'
         run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Check WASM API snapshot and changelog
-        if: env.RUST_CHECKS == 'true'
+        if: env.RELEASE_CHECKS == 'true'
         env:
           API_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: |
@@ -143,14 +157,17 @@ jobs:
             API_BASE=$(git hash-object -t tree -w --stdin < /dev/null)
           fi
           python3 tools/check_wasm_api.py --base-ref "$API_BASE"
-      - if: env.RUST_CHECKS == 'true'
+      - if: env.RELEASE_CHECKS == 'true'
         run: python3 tools/wasm_size.py
       - name: The npm package packs (release.yml publishes it)
-        if: env.RUST_CHECKS == 'true'
+        if: env.RELEASE_CHECKS == 'true'
         run: |
           cp -R crates/specify-pmi-wasm/pkg "$RUNNER_TEMP/npm-pkg"
           cp NOTICE "$RUNNER_TEMP/npm-pkg/NOTICE" # as release.yml does before archiving
           python3 tools/npm_package.py "$RUNNER_TEMP/npm-pkg" --check-pack
+      - name: The kernel is pinned to a quiddity release tag (a release bump)
+        if: needs.changes.outputs.release == 'true'
+        run: python3 tools/check_quiddity_pin.py --require-release-tag
       - name: Compare released editor kernel (advisory)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:

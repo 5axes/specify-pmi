@@ -496,6 +496,13 @@ fn foreign_pmi_append_keeps_original_bytes_and_numbers_and_adds_no_equal_require
         }
         if id == view.id || id == view.representation {
             assert!(kept.is_some(), "the Notes view #{id} is rewritten in place");
+        } else if let Some(grown) = callouts_grown(&doc, &new, id) {
+            // quiddity 0.7.0-rc.9 (#418): Add extends the "PMI callouts" view in place with the
+            // added callouts, keeping every item it had.
+            assert!(
+                grown,
+                "#{id}: the PMI callouts view keeps every item it had"
+            );
         } else {
             assert!(
                 camera.contains(&id) && kept.is_none(),
@@ -1445,4 +1452,33 @@ fn rows_new_since_an_earlier_save_are_numbered_after_its_rows() {
         .collect();
     assert!(added.len() >= dropped, "{added:?}");
     assert!(added.iter().all(|n| *n > high), "{added:?} after #{high}");
+}
+
+/// For the "PMI callouts" view's draughting model `id`: whether the rewrite kept its name and
+/// context and every item it had (`None` when `id` is not that model in both documents).
+fn callouts_grown(old: &Document, new: &Document, id: u64) -> Option<bool> {
+    use haecceity::p21::{Attribute, RawEntity};
+    let parts = |doc: &Document| match doc.get(id)? {
+        RawEntity::Simple {
+            name, attributes, ..
+        } if name == "DRAUGHTING_MODEL"
+            && matches!(attributes.first(), Some(Attribute::String(s)) if s == "PMI callouts") =>
+        {
+            let items: BTreeSet<u64> = match attributes.get(1) {
+                Some(Attribute::List(items)) => items
+                    .iter()
+                    .filter_map(|a| match a {
+                        Attribute::EntityRef(r) => Some(*r),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => BTreeSet::new(),
+            };
+            Some((items, attributes.get(2).cloned()))
+        }
+        _ => None,
+    };
+    let (before, context) = parts(old)?;
+    let (after, now) = parts(new)?;
+    Some(context == now && before.is_subset(&after))
 }
