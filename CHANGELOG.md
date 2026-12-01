@@ -121,7 +121,7 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   is now haecceity's, as Save writes it (the saved file's frame and size callout carry no count
   either; the graphic's name still does).
 - **A patterned size carries its count once, on the size** (quiddity and haecceity
-  v0.7.0-rc.7, release tag). haecceity now draws and writes a patterned size with its
+  v0.7.0-rc.7). haecceity now draws and writes a patterned size with its
   count ("6× ⌀6.6 H11", ISO 129-1, ASME Y14.5 §1.9.5), so Specify no longer prefixes the name
   again ("6× 6×"), and a position frame on a pattern whose size shows the count is no longer
   named with it. With the same release an external thread states its length in words
