@@ -605,14 +605,19 @@ These fields survive a live review that adds PMI beside a file's existing callou
 An answer to a row the file states that is not the file's value is drawn as Save writes the
 change (applied in memory): its new requirement has status `gap` (unsaved) and the number
 Save keeps for it, and the file's item it replaces is not drawn.
-The answers named in `suggested` are drawn but not laid out with what Save writes (#348): the
-answers less `suggested` are laid out on their own, so a suggestion never moves a callout Save
-writes, and each suggestion takes the place the layout of everything shown gives it. With
-quiddity 0.7.0-rc.8 or later the callouts Save writes are then drawn before Save where the saved
-file places them (to 1e-6 mm), for millimetre files with no PMI presentation of their own. A file
-with its own PMI presentation (foreign callouts or source placements) can differ: the writer
-places new callouts around the file's existing ones, which the live layout does not see. Inch
-files are pending quiddity's check.
+For a part with no PMI of its own, the requirements drawn for the answers Save writes (all but
+`suggested`) are Save's own plan of them (#348): their notation and numbers are the ones Save
+writes, and an answer Save holds back (a position waiting for the datums it cites) is drawn
+beside them, as a suggestion is, with no number. The scene's `layout` says how they were laid
+out: `as_saved` when what Save writes, and the notes block, is laid out on its own and everything
+beside it is clear of it in its annotation plane (a suggestion never moves it); `together` when
+something beside it would be drawn over it, and everything is laid out together (no two callouts
+overlap, but one Save writes can sit elsewhere until Save). With quiddity 0.7.0-rc.8 or later,
+`as_saved` callouts are drawn where the saved file places them (to 1e-6 mm), for millimetre
+files with no PMI presentation of their own. A file with its own PMI presentation (foreign
+callouts or source placements) has no `layout` and can differ: the writer places new callouts
+around the file's existing ones, which the live layout does not see. Inch files are pending
+quiddity's check.
 Pattern sizes, locations and tolerances include `6×` in the name and first cell;
 datum labels carry only their letter. `presentation.unlinked` retains graphics with no semantic
 item. Render text as DOM text. Face anchors are `{face: meshIndex}`, including named STEP

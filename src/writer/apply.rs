@@ -56,6 +56,7 @@ use intent::*;
 pub(crate) use items::locate;
 use items::*;
 use pmi::*;
+pub(crate) use pmi::{Observe, Plan};
 use unchanged::*;
 use validate::*;
 
@@ -215,6 +216,29 @@ impl Applied {
 /// failing entry with its reason.
 pub fn apply(loaded: &LoadedPart, list: &EditList) -> Result<Applied, Vec<Failure>> {
     apply_with(loaded, list, &[])
+}
+
+/// What `list` writes on `loaded`'s part, planned as [`apply`] plans it and not written: the
+/// part's PMI as Save writes it, numbered, and the intent it was planned from. `analysis` is the
+/// part's own ([`crate::api::analyse`]); each requirement the planner makes is passed to
+/// `observe` (its collection, index and planned row). `None` when the list changes nothing.
+/// A list [`apply`] refuses is refused with the same reasons. The live scene draws what Save
+/// writes from it (#348).
+pub(crate) fn plan(
+    loaded: &LoadedPart,
+    list: &EditList,
+    analysis: Json,
+    observe: Observe<'_>,
+) -> Result<Option<Plan>, Vec<Failure>> {
+    super::check_newer_schema(loaded).map_err(|e| whole(e.to_string()))?;
+    let table = serde_json::from_value(analysis["table"].clone())
+        .map_err(|e| whole(format!("the feature table does not read: {e}")))?;
+    Ok(
+        match prepared(loaded, list, None, &[], analysis, table, observe)? {
+            Prepared::Unchanged(_) => None,
+            Prepared::Planned(plan) => Some(*plan),
+        },
+    )
 }
 
 /// [`apply`], also writing `extra`: attribute sets an application carries in the file (the

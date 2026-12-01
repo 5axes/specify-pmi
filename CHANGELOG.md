@@ -6,20 +6,30 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
-- **Suggestions shown before Save no longer move the callouts Save writes** (#348). The live
-  scene laid out every item it drew in one call, the open suggestions (a datum frame, part
-  settings the person has not kept) among them, while Save writes only the answers less the
-  suggestions: on the bent bracket a stacked dimension sat one tier (3.19 mm) further out before
-  Save than after it. The scene now lays out what Save writes on its own (the plan the
-  characteristic numbers already came from: the answers less `suggested`), and each suggestion
-  keeps the place the layout of everything shown gives it, so a suggestion never moves a callout
-  Save writes. With quiddity 0.7.0-rc.8 (one layout engine, the writer's) the view before Save is
-  then the saved file's own placement, to a micrometre, for millimetre files with no PMI
-  presentation of their own (the plate, bent bracket, thumbwheel, GRM-01). Outside that the two
-  can still differ: for a file with its own PMI presentation (foreign callouts or source
-  placements) the writer places new callouts around the file's existing ones, which the live
-  layout does not see; inch files wait on quiddity's own check (CTC-05). Before rc.8 the
-  remaining differences are the two engines' (the live `generated` layout and the writer's).
+- **Before Save, what Save writes is drawn as Save writes it** (#348). For a part with no PMI of
+  its own, the live scene now plans the answers Save writes with Save's own planner (the same
+  plan `writer::apply` writes, not written): the requirements drawn, their notation and their
+  characteristic numbers are Save's. Before, it planned every answer shown, suggestions among
+  them, so it could show requirements Save holds back (a position waiting for the datums it
+  cites: 13 numbered on the plate where Save writes 9, numbered #10–#13 with no #9) and
+  notation Save does not write ("46" on the bent bracket where, with the general tolerance only
+  suggested, Save writes "46 ±0.3"). What Save holds back and what is only suggested are still
+  shown, beside it, unnumbered.
+
+  What Save writes, and the part's notes block, is laid out on its own when everything shown
+  beside it is clear of it in its annotation plane (the scene's `layout` is `as_saved`), so a
+  suggestion never moves it: on the bent bracket the stacked dimensions no longer sit one tier
+  (3.19 mm) further out before Save. Otherwise everything is laid out together, as before
+  (`layout: together`): nothing is drawn over anything else, but a callout Save writes can sit
+  elsewhere until Save. That is common while the datum frame is left as suggestions (the plate,
+  GRM-01, the thumbwheel: a position Save holds back, and its basic dimensions, would land on
+  the dimensions Save writes); drawing them apart there needs quiddity's layout to place items
+  around ones already placed, as its writer does for a file's own callouts. With quiddity
+  0.7.0-rc.8 (one layout engine, the writer's), `as_saved` is the saved file's own placement,
+  for millimetre files with no PMI presentation of their own. Outside that scope the two can
+  differ: a file with its own PMI presentation (foreign callouts or source placements) is laid
+  out as before, and the writer places new callouts around the file's existing ones, which the
+  live layout does not see; inch files wait on quiddity's own check (CTC-05).
 
 - **Removing a row and answering it again in one Save writes the answer** (#350). The review's
   Remove sends every characteristic number on a stated row; answering the row again and saving

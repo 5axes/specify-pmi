@@ -29,6 +29,55 @@ struct Written {
     ids: BTreeSet<String>,
 }
 
+/// Save's own plan of the answers it writes ([`Scene::saved_plan`]).
+struct SavedPlan {
+    intent: crate::rules::Intent,
+    pmi: PartPmi,
+    /// Each requirement's id ([`requirement_id`]), by its collection and index.
+    ids: BTreeMap<(String, usize), String>,
+}
+
+/// The intent shown: what Save writes (`saved`, its own intent), with what else `all` (the
+/// intent of every answer shown, suggestions among them) makes beside it. A requirement of
+/// `all` is shown beside Save's when Save has none of its id and none for its question: one Save
+/// holds back (a position waiting for the datums it cites) or a suggestion's. A requirement for
+/// a question Save writes is Save's, as Save writes it ("46 ±0.3" where a suggested general
+/// tolerance would leave "46"), and one no question asks is a plan's consequence, not shown.
+fn beside(saved: &crate::rules::Intent, all: crate::rules::Intent) -> crate::rules::Intent {
+    let mut intent = saved.clone();
+    let rows = || saved.requirements.iter().chain(&saved.general);
+    let ids: BTreeSet<String> = rows().map(requirement_id).collect();
+    let questions: BTreeSet<&str> = rows()
+        .filter_map(|r| r.get("question").and_then(Value::as_str))
+        .collect();
+    let extra = |r: &Map<String, Value>| {
+        r.get("question")
+            .and_then(Value::as_str)
+            .is_some_and(|q| !questions.contains(q))
+            && !ids.contains(&requirement_id(r))
+    };
+    let letters: BTreeSet<&str> = saved
+        .datums
+        .iter()
+        .filter_map(|d| d.get("letter").and_then(Value::as_str))
+        .collect();
+    intent.datums.extend(all.datums.into_iter().filter(|d| {
+        d.get("letter")
+            .and_then(Value::as_str)
+            .is_none_or(|l| !letters.contains(l))
+    }));
+    intent
+        .requirements
+        .extend(all.requirements.into_iter().filter(|r| extra(r)));
+    intent
+        .general
+        .extend(all.general.into_iter().filter(|r| extra(r)));
+    for (key, value) in all.part {
+        intent.part.entry(key).or_insert(value);
+    }
+    intent
+}
+
 /// A scene with each id's item in the file's PMI, `(collection, index)`.
 type IndexedScene = (Value, BTreeMap<String, (String, usize)>);
 
@@ -253,7 +302,14 @@ impl Scene {
             let ((semantic, metadata, counts, written), file) = match prepared {
                 Some((plan, file)) => (plan, Some(file)),
                 None => (
-                    self.planned(loaded, analysis, answers, foreign, suggested)?,
+                    self.planned(
+                        loaded,
+                        analysis,
+                        answers,
+                        foreign,
+                        suggested,
+                        !foreign && !comparison && !self.of_file,
+                    )?,
                     None,
                 ),
             };
@@ -267,9 +323,29 @@ impl Scene {
             let mut graphics =
                 presentation::generated(&semantic, &loaded.part).map_err(|e| e.to_string())?;
             if let Some(written) = written {
+                // What Save writes is laid out on its own, as Save lays it out, and drawn there
+                // when what is shown beside it (suggestions, answers Save holds back) is clear of
+                // it in its annotation plane; otherwise everything is laid out together.
                 let alone = presentation::generated(&written.semantic, &loaded.part)
                     .map_err(|e| e.to_string())?;
-                laid_out_apart(&mut graphics, alone, &written.ids);
+                let mut apart = graphics.clone();
+                if laid_out_apart(&mut apart, alone, &written.ids) {
+                    let mut result = drawn(
+                        &semantic,
+                        apart,
+                        metadata.clone(),
+                        &counts,
+                        &written.semantic,
+                        loaded,
+                    )?;
+                    if !overlapping(&result, &written.ids) {
+                        result["layout"] = json!(AS_SAVED);
+                        return Ok(result);
+                    }
+                }
+                let mut result = drawn(&semantic, graphics, metadata, &counts, &semantic, loaded)?;
+                result["layout"] = json!(TOGETHER);
+                return Ok(result);
             }
             if foreign {
                 let mut planes = std::collections::BTreeSet::new();
@@ -533,7 +609,7 @@ impl Scene {
             );
             // A plan that cannot be made names nothing: the file's own ids stand.
             let mut planned = self
-                .planned(loaded, &bare, &answers, false, &BTreeSet::new())
+                .planned(loaded, &bare, &answers, false, &BTreeSet::new(), false)
                 .map_or_else(|_| Map::new(), |plan| plan.1);
             table_questions(&mut planned, analysis);
             Some(planned)
@@ -584,8 +660,20 @@ impl Scene {
         answers: &Map<String, Value>,
         foreign: bool,
         suggested: &BTreeSet<String>,
+        saved: bool,
     ) -> Result<PlannedScene, String> {
-        let intent = api::preview(analysis, answers).map_err(|e| e.to_string())?;
+        let all = api::preview(analysis, answers).map_err(|e| e.to_string())?;
+        // What Save writes (#348): its own plan of the answers less the suggestions, and the
+        // plan shown, which is Save's with the rest of what the answers make beside it.
+        let save = if saved {
+            self.saved_plan(loaded, analysis, answers, suggested)
+        } else {
+            None
+        };
+        let intent = match &save {
+            Some(save) => beside(&save.intent, all),
+            None => all,
+        };
         let mut bindings = Bindings::new();
         let mut observe = |collection: &str, index: usize, req: &Map<String, Value>| {
             let id = requirement_id(req);
@@ -671,9 +759,12 @@ impl Scene {
         let mut p = writer::scene_model(loaded, &intent, before, mode, &mut observe)
             .map_err(|e| e.to_string())?;
         numbered(&mut p, answers)?;
-        // Save writes the answers less the suggestions: that plan is what it writes, numbered and
-        // laid out on its own (#348), and a requirement only a suggestion makes has no number.
-        let written = if answers.keys().any(|q| suggested.contains(q)) {
+        let numbers = if let Some(save) = &save {
+            // Each number shown is the one Save writes; what Save does not write has none.
+            characteristics::planned_numbers_by(&p, &save.pmi)?
+        } else if answers.keys().any(|q| suggested.contains(q)) {
+            // Save writes the answers less the suggestions: the numbers are those of that plan,
+            // and a requirement only a suggestion makes has none.
             let written: Map<String, Value> = answers
                 .iter()
                 .filter(|(q, _)| !suggested.contains(*q))
@@ -683,18 +774,15 @@ impl Scene {
             let mut w = writer::scene_model(loaded, &intent, before, mode, &mut |_, _, _| {})
                 .map_err(|e| e.to_string())?;
             numbered(&mut w, &written)?;
-            Some(w)
+            characteristics::planned_numbers_by(&p, &w)?
         } else {
-            None
+            characteristics::planned_numbers(&p)?
         };
-        let numbers = match &written {
-            Some(w) => characteristics::planned_numbers_by(&p, w)?,
-            None => characteristics::planned_numbers(&p)?,
-        };
-        let pairs = written
-            .as_ref()
-            .map(|w| characteristics::pairs(&p, w))
-            .unwrap_or_default();
+        // Where each of the plan's requirements is, by its id.
+        let shown: BTreeMap<String, (String, usize)> = bindings
+            .iter()
+            .map(|(at, (id, _, _))| (id.clone(), at.clone()))
+            .collect();
         let mut semantic = wire::identify(p, None).map_err(|e| e.to_string())?;
         let mut metadata = Map::new();
         let mut counts = BTreeMap::new();
@@ -787,19 +875,33 @@ impl Scene {
         part_metadata(&mut semantic, &mut metadata, Some(answers))?;
         attribute_ids(&mut semantic, &mut metadata)?;
         fill_metadata(&semantic, &mut metadata, GAP);
-        let written = written
-            .map(|w| -> Result<Written, String> {
-                let mut written = wire::identify(w, None).map_err(|e| e.to_string())?;
-                // Its own ids cannot be taken for the shown plan's; each it shares is renamed.
+        let written = save
+            .map(|save| -> Result<Written, String> {
+                let mut written = wire::identify(save.pmi, None).map_err(|e| e.to_string())?;
+                // Its own ids cannot be taken for the shown plan's; each requirement it shares
+                // (the same requirement id) is named as the plan names it.
                 for id in written.ids.values_mut().flatten() {
                     *id = format!("written/{id}");
                 }
                 let mut ids = BTreeSet::new();
-                for ((collection, i), (theirs, j)) in pairs {
-                    let id = semantic.ids[collection][i].clone();
-                    written.ids.get_mut(theirs).ok_or("missing id collection")?[j] = id.clone();
+                for ((collection, j), id) in save.ids {
+                    let Some((theirs, i)) = shown.get(&id) else {
+                        continue;
+                    };
+                    if *theirs != collection {
+                        continue;
+                    }
+                    let id = semantic.ids[theirs][*i].clone();
+                    written
+                        .ids
+                        .get_mut(&collection)
+                        .ok_or("missing id collection")?[j] = id.clone();
                     ids.insert(id);
                 }
+                // Its part settings are named as the plan's are.
+                let mut scratch = Map::new();
+                part_metadata(&mut written, &mut scratch, Some(answers))?;
+                attribute_ids(&mut written, &mut scratch)?;
                 Ok(Written {
                     semantic: written,
                     ids,
@@ -807,6 +909,39 @@ impl Scene {
             })
             .transpose()?;
         Ok((semantic, metadata, counts, written))
+    }
+
+    /// Save's own plan of `answers` less `suggested` ([`writer::apply::plan`]: what Save writes
+    /// for them, numbered as it numbers them), with each requirement's id by where it is. `None`
+    /// when Save would write nothing or refuse them: there is then nothing written to draw apart.
+    fn saved_plan(
+        &self,
+        loaded: &LoadedPart,
+        analysis: &Value,
+        answers: &Map<String, Value>,
+        suggested: &BTreeSet<String>,
+    ) -> Option<SavedPlan> {
+        let list = crate::edits::EditList {
+            fill: answers
+                .iter()
+                .filter(|(q, _)| !suggested.contains(*q) && !q.starts_with("bom."))
+                .map(|(q, v)| (q.clone(), v.clone()))
+                .collect(),
+            ..Default::default()
+        };
+        if list.fill.is_empty() {
+            return None;
+        }
+        let mut ids = BTreeMap::new();
+        let plan = writer::apply::plan(loaded, &list, analysis.clone(), &mut |c, i, req| {
+            ids.insert((c.to_string(), i), requirement_id(req));
+        })
+        .ok()??;
+        Some(SavedPlan {
+            intent: plan.intent?,
+            pmi: plan.pmi,
+            ids,
+        })
     }
 
     fn file(
@@ -1473,15 +1608,68 @@ fn note_notation(semantic: &Semantic, metadata: &mut Map<String, Value>) {
     }
 }
 
+/// The scene's `layout` (#348), for a part with no PMI of its own: `as_saved` when each item
+/// Save writes is drawn where Save lays it out, laid out without what is shown beside it;
+/// `together` when what is beside it could not be drawn clear of it, and everything is laid out
+/// together (an item Save writes may then sit elsewhere until Save).
+const AS_SAVED: &str = "as_saved";
+const TOGETHER: &str = "together";
+
+/// The scene of a plan of a part with no PMI of its own: each patterned item named with its
+/// count, the plan encoded, and the part's notes block laid out with `notes`'s requirements.
+fn drawn(
+    semantic: &Semantic,
+    mut graphics: presentation::Presentation,
+    metadata: Map<String, Value>,
+    counts: &BTreeMap<String, usize>,
+    notes: &Semantic,
+    loaded: &LoadedPart,
+) -> Result<Value, String> {
+    // A patterned item's name says its count; its drawn text is haecceity's, as Save
+    // writes it (#335: a count put in the text landed in a position frame's first cell).
+    for (id, &count) in counts {
+        if count > 1
+            && let Some(items) = graphics.items.get_mut(id)
+        {
+            for item in items {
+                item.name = format!("{count}× {}", item.name);
+            }
+        }
+    }
+    let mut result = encode(semantic, graphics, metadata)?;
+    notes::combined(&mut result, notes, None, loaded)?;
+    // The notes block laid out with what Save writes states its settings only: a block of the
+    // settings only suggested is gone, and so is its plane.
+    let presentation = &mut result["presentation"];
+    let used: BTreeSet<String> = presentation["items"]
+        .as_object()
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .chain(presentation["unlinked"].as_array().into_iter().flatten())
+        .filter_map(|g| g["plane_id"].as_str().map(str::to_owned))
+        .collect();
+    if let Some(planes) = presentation["planes"].as_array_mut() {
+        planes.retain(|p| {
+            p["id"]
+                .as_str()
+                .is_some_and(|id| !id.starts_with("generated:") || used.contains(id))
+        });
+    }
+    prune_views(presentation);
+    Ok(result)
+}
+
 /// Draws each of `ids` as `alone` lays it out, where only what Save writes is laid out (#348):
-/// a suggestion shown beside them, laid out with them in `all`, never moves them. A suggestion
-/// keeps its place in `all`. An item whose notation is not the one `alone` draws (the plan
-/// without suggestions states it otherwise) keeps its place in `all` too.
+/// what is shown beside them, laid out with them in `all`, keeps its place there and never moves
+/// them. False, and `all` half drawn, when an item of `ids` is not drawn the same in both (its
+/// text): the two plans state it differently, and it cannot be drawn apart.
 fn laid_out_apart(
     all: &mut presentation::Presentation,
     mut alone: presentation::Presentation,
     ids: &BTreeSet<String>,
-) {
+) -> bool {
     let text = |graphics: &[presentation::Graphic]| -> Vec<Vec<String>> {
         graphics.iter().map(|g| g.text.clone()).collect()
     };
@@ -1490,7 +1678,7 @@ fn laid_out_apart(
             continue;
         };
         if text(now) != text(&then) {
-            continue;
+            return false;
         }
         let planes: BTreeSet<String> = now.iter().filter_map(|g| g.plane_id.clone()).collect();
         let views: BTreeSet<String> = planes.iter().map(|p| format!("{p}/view")).collect();
@@ -1514,6 +1702,132 @@ fn laid_out_apart(
         );
         *now = then;
     }
+    true
+}
+
+/// Whether a graphic of an item of `ids` or the notes block (laid out on their own) and one of
+/// any other item (laid out with everything shown) are drawn over each other ([`clashes`]).
+fn overlapping(scene: &Value, ids: &BTreeSet<String>) -> bool {
+    let alone = |id: &str, g: &Value| ids.contains(id) || g["id"] == "generated:general-notes";
+    !clashes(scene, |a, b| alone(a.0, a.1) != alone(b.0, b.1)).is_empty()
+}
+
+/// The pairs of items whose graphics are drawn over each other, of the pairs `between` names (an
+/// item's id and graphic each): on the same annotation plane, their text, frames and symbols
+/// overlapping. Leaders, extension and dimension lines may cross, as on any drawing, and one
+/// graphic drawn for two items (a datum and its feature) is not two.
+fn clashes(
+    scene: &Value,
+    between: impl Fn((&str, &Value), (&str, &Value)) -> bool,
+) -> Vec<(String, String)> {
+    type V3 = [f64; 3];
+    // A graphic's plane (origin, x axis, normal) and its ink.
+    type Inked = (V3, V3, V3, Vec<V3>);
+    let presentation = &scene["presentation"];
+    let planes: BTreeMap<&str, &Value> = presentation["planes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["id"].as_str()?, p)))
+        .collect();
+    let point = |v: &Value| -> Option<V3> {
+        let v = v.as_array()?;
+        Some([
+            v.first()?.as_f64()?,
+            v.get(1)?.as_f64()?,
+            v.get(2)?.as_f64()?,
+        ])
+    };
+    let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    // Each graphic's plane (origin, x axis, normal) and its ink: text, frames and symbols.
+    let inked = |g: &Value| -> Option<Inked> {
+        let plane = planes.get(g["plane_id"].as_str()?)?;
+        let roles = g["polyline_roles"].as_array();
+        let ink = g["polylines"]
+            .as_array()?
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                roles.is_none_or(|roles| {
+                    roles
+                        .get(*i)
+                        .and_then(Value::as_str)
+                        .is_none_or(|r| matches!(r, "text" | "frame" | "symbol"))
+                })
+            })
+            .flat_map(|(_, line)| line.as_array().into_iter().flatten())
+            .chain(
+                g["triangles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|t| t.as_array().into_iter().flatten()),
+            )
+            .map(point)
+            .collect::<Option<Vec<_>>>()?;
+        Some((
+            point(&plane["origin"])?,
+            point(&plane["x_axis"])?,
+            point(&plane["normal"])?,
+            ink,
+        ))
+    };
+    let drawn: Vec<(&str, &Value, Inked)> = presentation["items"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(id, gs)| {
+            gs.as_array()
+                .into_iter()
+                .flatten()
+                .map(move |g| (id.as_str(), g))
+        })
+        .chain(
+            presentation["unlinked"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|g| ("", g)),
+        )
+        .filter_map(|(id, g)| Some((id, g, inked(g)?)))
+        .collect();
+    const NEAR: f64 = 1e-6;
+    let mut out = Vec::new();
+    for (k, (id, g, (o, x, n, ink))) in drawn.iter().enumerate() {
+        let y = [
+            n[1] * x[2] - n[2] * x[1],
+            n[2] * x[0] - n[0] * x[2],
+            n[0] * x[1] - n[1] * x[0],
+        ];
+        // A box of points in this plane's axes.
+        let boxed = |points: &[V3]| {
+            points
+                .iter()
+                .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, &q| {
+                    let d = sub(q, *o);
+                    let (u, v) = (dot(d, *x), dot(d, y));
+                    [b[0].min(u), b[1].min(v), b[2].max(u), b[3].max(v)]
+                })
+        };
+        let a = boxed(ink);
+        for (other, h, (p, _, m, theirs)) in &drawn[k + 1..] {
+            if id == other
+                || (g["id"].is_string() && g["id"] == h["id"])
+                || !between((id, g), (other, h))
+                || (dot(*n, *m).abs() - 1.).abs() > 1e-9
+                || dot(sub(*p, *o), *n).abs() > NEAR
+            {
+                continue;
+            }
+            let b = boxed(theirs);
+            if a[0] < b[2] - NEAR && b[0] < a[2] - NEAR && a[1] < b[3] - NEAR && b[1] < a[3] - NEAR
+            {
+                out.push((id.to_string(), other.to_string()));
+            }
+        }
+    }
+    out
 }
 
 fn encode(
@@ -1840,14 +2154,17 @@ mod tests {
             .iter()
             .filter_map(|(id, graphics)| {
                 let number = scene["specify"][id]["number"].as_u64()?;
-                let drawn: Vec<Value> = graphics
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|g| json!({"polylines": g["polylines"], "triangles": g["triangles"]}))
-                    .collect();
-                Some((number, Value::Array(drawn)))
+                Some((number, drawing(graphics)))
             })
+            .collect()
+    }
+
+    fn drawing(graphics: &Value) -> Value {
+        graphics
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| json!({"polylines": g["polylines"], "triangles": g["triangles"]}))
             .collect()
     }
 
@@ -1883,21 +2200,91 @@ mod tests {
         }
     }
 
-    /// #348: what Save writes is laid out on its own, so each callout it writes is drawn the same
-    /// whether or not suggestions Save does not write are shown beside it; and those are the
-    /// requirements Save writes: the saved file's own, laid out by the same engine, are drawn the
-    /// same. (That the file's written placement is that layout is the kernel's, from quiddity
-    /// 0.7.0-rc.8, and only for millimetre files with no PMI presentation of their own.)
+    fn part(path: &str) -> (Vec<u8>, LoadedPart) {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/parts")
+                .join(path),
+        )
+        .unwrap();
+        (bytes.clone(), load(path, bytes))
+    }
+
+    fn load(name: &str, bytes: Vec<u8>) -> LoadedPart {
+        crate::part::File::of_bytes(std::path::Path::new(name), bytes)
+            .unwrap()
+            .load(None)
+            .unwrap()
+    }
+
+    fn state(answers: &Map<String, Value>) -> crate::tolerancing::State {
+        crate::tolerancing::State {
+            answers: answers.clone(),
+            auto: None,
+            gdt: None,
+        }
+    }
+
+    /// Every table suggestion of `analysis` as an answer, and those of `suggested` (by their
+    /// questions' prefixes) left as suggestions: as the editor holds a part when the person takes
+    /// its defaults and leaves the datum frame and part settings open.
+    fn editor(analysis: &Value, suggested: &[&str]) -> (Map<String, Value>, BTreeSet<String>) {
+        let mut answers = Map::new();
+        for row in analysis["table"]["rows"].as_array().unwrap() {
+            if row["state"] != "stated" && !row["suggestion"].is_null() {
+                answers.insert(
+                    row["id"].as_str().unwrap().into(),
+                    row["suggestion"].clone(),
+                );
+            }
+        }
+        let open = answers
+            .keys()
+            .filter(|q| suggested.iter().any(|p| q.starts_with(p)))
+            .cloned()
+            .collect();
+        (answers, open)
+    }
+
+    /// The scene of `answers` with `suggested` shown as suggestions, and the file Save writes of
+    /// the rest (its scene of its own requirements, laid out by the same engine).
+    fn before_and_saved(
+        name: &str,
+        bytes: &[u8],
+        loaded: &LoadedPart,
+        answers: &Map<String, Value>,
+        suggested: &BTreeSet<String>,
+    ) -> (Value, Value) {
+        let analysis = api::analyse(loaded).unwrap();
+        let scene = Scene::new(loaded)
+            .unwrap()
+            .scene_with_suggestions(loaded, Some(&analysis), &state(answers), suggested)
+            .unwrap();
+        let written: Map<String, Value> = answers
+            .iter()
+            .filter(|(q, _)| !suggested.contains(*q))
+            .map(|(q, v)| (q.clone(), v.clone()))
+            .collect();
+        let list = json!({"fill": written}).to_string();
+        let saved = writer::apply::apply_bytes(name, bytes.to_vec(), None, &list)
+            .unwrap()
+            .bytes;
+        let saved = load(name, saved);
+        let file = Scene::of_file(&saved)
+            .unwrap()
+            .file_comparison(&saved)
+            .unwrap();
+        (scene, file)
+    }
+
+    /// #348: what Save writes is laid out on its own, so each callout it writes, and the notes
+    /// block, is drawn the same whether or not suggestions Save does not write are shown beside
+    /// it; and those are the requirements Save writes: the saved file's own, laid out by the same
+    /// engine, are drawn the same. (That the file's written placement is that layout is the
+    /// kernel's, from quiddity 0.7.0-rc.8, and only for millimetre files with no PMI presentation
+    /// of their own.)
     #[test]
     fn callouts_save_writes_are_laid_out_without_the_suggestions_shown_beside_them() {
-        let fixture = |path: &str| {
-            std::fs::read(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/parts")
-                    .join(path),
-            )
-            .unwrap()
-        };
         let bracket = json!({
             "extra.1": {"faces": [6], "kind": "distance", "value": "±0.1", "reference": [0]},
             "extra.2": {"faces": [4], "kind": "distance", "value": "±0.1", "reference": [2]},
@@ -1912,40 +2299,81 @@ mod tests {
             "datum.A": [0], "datum.B": [2], "datum.C": [8],
             "datum.A.flatness": "none", "datum.B.control": "none", "datum.C.control": "none",
         });
-        let plate =
-            json!({"part.general_tolerance": "ISO 2768-m", "hole.function:holes:9": "fit:H7"});
+        let plate = json!({
+            "part.general_tolerance": "ISO 2768-m", "part.surface_finish": "Ra 3.2",
+            "hole.function:holes:9": "fit:H7",
+        });
         let plate_frame = json!({"datum.A": [2], "datum.B": [1], "datum.C": [0]});
-        for (name, path, written, suggestions) in [
-            (
-                "bent-bracket.step",
-                "sheet-metal/bent-bracket.step.gz",
-                bracket,
-                frame,
-            ),
-            ("plate.step", "plate.step", plate, plate_frame),
+        for (path, written, suggestions) in [
+            ("sheet-metal/bent-bracket.step.gz", bracket, frame),
+            ("plate.step", plate, plate_frame),
         ] {
-            let bytes = fixture(path);
-            let load = |bytes: Vec<u8>| {
-                crate::part::File::of_bytes(std::path::Path::new(name), bytes)
-                    .unwrap()
-                    .load(None)
-                    .unwrap()
-            };
-            let loaded = load(bytes.clone());
+            let (bytes, loaded) = part(path);
             let analysis = api::analyse(&loaded).unwrap();
             let scene = Scene::new(&loaded).unwrap();
-            let state = |answers: &Value| crate::tolerancing::State {
-                answers: answers.as_object().unwrap().clone(),
-                auto: None,
-                gdt: None,
-            };
+            let written = written.as_object().unwrap().clone();
             let suggested: BTreeSet<String> =
                 suggestions.as_object().unwrap().keys().cloned().collect();
             let mut shown = written.clone();
-            shown
-                .as_object_mut()
-                .unwrap()
-                .extend(suggestions.as_object().unwrap().clone());
+            shown.extend(suggestions.as_object().unwrap().clone());
+            let alone = scene
+                .scene_with_suggestions(
+                    &loaded,
+                    Some(&analysis),
+                    &state(&written),
+                    &BTreeSet::new(),
+                )
+                .unwrap();
+            let (beside, file) = before_and_saved(path, &bytes, &loaded, &shown, &suggested);
+            assert_eq!(beside["layout"], AS_SAVED, "{path}");
+            let numbered = drawn_by_number(&alone);
+            assert!(!numbered.is_empty(), "{path}: callouts are numbered");
+            assert_drawn_alike(
+                &drawn_by_number(&beside),
+                &numbered,
+                &format!("{path}, the suggestions shown"),
+            );
+            // The notes block too, where Save writes part settings (the plate's general
+            // tolerance and surface finish).
+            for setting in ["part.general_tolerance", "part.surface_finish"] {
+                if written.contains_key(setting) {
+                    let block = |scene: &Value| drawing(&scene["presentation"]["items"][setting]);
+                    let d = farthest(&block(&beside), &block(&alone));
+                    assert!(
+                        d.is_some_and(|d| d <= 1e-6),
+                        "{path}: {setting} is {d:?} mm off"
+                    );
+                }
+            }
+            // The suggestions are drawn too, beside them, with no number.
+            for letter in ["A", "B", "C"] {
+                let id = format!("datum:{letter}");
+                assert!(
+                    beside["presentation"]["items"].get(&id).is_some(),
+                    "{path}: {id} drawn"
+                );
+                assert!(
+                    beside["specify"][&id]["number"].is_null(),
+                    "{path}: {id} unnumbered"
+                );
+            }
+            assert_drawn_alike(
+                &drawn_by_number(&file),
+                &numbered,
+                &format!("{path}, saved"),
+            );
+        }
+        // The notes block (#13 here, its settings Save writes) with the datum frame suggested.
+        for path in ["sheet-metal/bent-bracket.step.gz", "plate.step"] {
+            let (_, loaded) = part(path);
+            let analysis = api::analyse(&loaded).unwrap();
+            let (answers, suggested) = editor(&analysis, &["datum."]);
+            let written: Map<String, Value> = answers
+                .iter()
+                .filter(|(q, _)| !suggested.contains(*q))
+                .map(|(q, v)| (q.clone(), v.clone()))
+                .collect();
+            let scene = Scene::new(&loaded).unwrap();
             let alone = scene
                 .scene_with_suggestions(
                     &loaded,
@@ -1955,38 +2383,120 @@ mod tests {
                 )
                 .unwrap();
             let beside = scene
-                .scene_with_suggestions(&loaded, Some(&analysis), &state(&shown), &suggested)
+                .scene_with_suggestions(&loaded, Some(&analysis), &state(&answers), &suggested)
                 .unwrap();
-            let alone = drawn_by_number(&alone);
-            assert!(!alone.is_empty(), "{name}: callouts are numbered");
-            assert_drawn_alike(
-                &drawn_by_number(&beside),
-                &alone,
-                &format!("{name}, the suggestions shown"),
+            let block = |scene: &Value| drawing(&scene["presentation"]["items"]["part.edges"]);
+            assert!(
+                !block(&alone).as_array().unwrap().is_empty(),
+                "{path}: a block"
             );
-            // The suggestions are drawn too, beside them, with no number.
-            for letter in ["A", "B", "C"] {
-                let id = format!("datum:{letter}");
+            let d = farthest(&block(&beside), &block(&alone));
+            assert!(
+                beside["layout"] == TOGETHER || d.is_some_and(|d| d <= 1e-6),
+                "{path}: the notes block is {d:?} mm off"
+            );
+        }
+    }
+
+    /// #348: the numbers and notation shown before Save are the ones Save writes, where Save holds
+    /// answers back (a position waiting for the datums it cites, a fit for the general tolerance)
+    /// and suggestions change what an answer writes (a dimension's ±, with a general tolerance
+    /// suggested and not kept). What Save holds back is shown, unnumbered.
+    #[test]
+    fn numbers_and_notation_before_save_are_the_ones_save_writes() {
+        for path in [
+            "sheet-metal/bent-bracket.step.gz",
+            "plate.step",
+            "GRM-01_shank.step.gz",
+        ] {
+            let (bytes, loaded) = part(path);
+            let analysis = api::analyse(&loaded).unwrap();
+            for open in [&["datum.", "part."][..], &["datum."], &["part."]] {
+                let (answers, suggested) = editor(&analysis, open);
+                let (scene, file) = before_and_saved(path, &bytes, &loaded, &answers, &suggested);
+                let notation = |scene: &Value| -> BTreeMap<u64, String> {
+                    scene["specify"]
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .filter_map(|m| {
+                            let text = m["notation"].as_str()?;
+                            // A patterned item's count is named before Save only (the file's scene
+                            // names none).
+                            let text = text.split_once("× ").map_or(text, |(_, t)| t);
+                            Some((m["number"].as_u64()?, text.to_string()))
+                        })
+                        .collect()
+                };
+                let (shown, saved) = (notation(&scene), notation(&file));
                 assert!(
-                    beside["presentation"]["items"].get(&id).is_some(),
-                    "{name}: {id} drawn"
+                    !saved.is_empty(),
+                    "{path}, {open:?} open: Save numbers some"
                 );
+                assert_eq!(shown, saved, "{path}, {open:?} open");
+            }
+        }
+        // The bracket's "46 ±0.3 from A": with the general tolerance suggested, Save writes its ±.
+        let (bytes, loaded) = part("sheet-metal/bent-bracket.step.gz");
+        let analysis = api::analyse(&loaded).unwrap();
+        let (answers, suggested) = editor(&analysis, &["datum.", "part."]);
+        let (scene, _) =
+            before_and_saved("bent-bracket.step", &bytes, &loaded, &answers, &suggested);
+        assert!(
+            scene["specify"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|m| m["number"].is_u64() && m["notation"] == "46 ±0.3"),
+            "the bracket's 46 is drawn with the ± Save writes"
+        );
+    }
+
+    /// #348: no two callouts are drawn over each other, whether what Save writes could be laid
+    /// out apart (`as_saved`) or not (`together`): on GRM-01 with the datum frame left as
+    /// suggestions, the thread of hole 7 is written and its position waits for the datums.
+    #[test]
+    fn no_two_callouts_are_drawn_over_each_other() {
+        for path in [
+            "GRM-01_shank.step.gz",
+            "plate.step",
+            "sheet-metal/bent-bracket.step.gz",
+            "GRM-03_thumbwheel_drive_screw.step",
+        ] {
+            let (_, loaded) = part(path);
+            let analysis = api::analyse(&loaded).unwrap();
+            for open in [&["datum.", "part."][..], &["datum."], &["part."]] {
+                let (answers, suggested) = editor(&analysis, open);
+                let scene = Scene::new(&loaded)
+                    .unwrap()
+                    .scene_with_suggestions(&loaded, Some(&analysis), &state(&answers), &suggested)
+                    .unwrap();
+                assert!([AS_SAVED, TOGETHER].contains(&scene["layout"].as_str().unwrap()));
+                let found = clashes(&scene, |_, _| true);
                 assert!(
-                    beside["specify"][&id]["number"].is_null(),
-                    "{name}: {id} unnumbered"
+                    found.is_empty(),
+                    "{path}, {open:?} open, {}: {found:?}",
+                    scene["layout"]
                 );
             }
-            // What Save writes, laid out by the same engine, is drawn as before Save.
-            let list = json!({"fill": written}).to_string();
-            let saved = writer::apply::apply_bytes(name, bytes, None, &list)
-                .unwrap()
-                .bytes;
-            let saved = load(saved);
-            let file = Scene::of_file(&saved)
-                .unwrap()
-                .file_comparison(&saved)
-                .unwrap();
-            assert_drawn_alike(&drawn_by_number(&file), &alone, &format!("{name}, saved"));
         }
+        // Drawn apart, GRM-01's thread of hole 7 would sit on its position's frame.
+        let (_, loaded) = part("GRM-01_shank.step.gz");
+        let analysis = api::analyse(&loaded).unwrap();
+        let (answers, suggested) = editor(&analysis, &["datum.", "part."]);
+        let scene = Scene::new(&loaded)
+            .unwrap()
+            .scene_with_suggestions(&loaded, Some(&analysis), &state(&answers), &suggested)
+            .unwrap();
+        assert!(
+            scene["presentation"]["items"]
+                .get("position:holes:7")
+                .is_some()
+        );
+        assert!(
+            scene["presentation"]["items"]
+                .get("thread:holes:7")
+                .is_some()
+        );
     }
 }

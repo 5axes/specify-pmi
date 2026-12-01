@@ -107,6 +107,55 @@ pub(super) fn applied_pmi(
     analysis: Json,
     table: FeatureTable,
 ) -> Result<Applied, Vec<Failure>> {
+    match prepared(
+        loaded,
+        list,
+        numbers,
+        extra,
+        analysis,
+        table,
+        &mut |_, _, _| {},
+    )? {
+        Prepared::Unchanged(applied) => Ok(*applied),
+        Prepared::Planned(plan) => written(loaded, *plan, extra),
+    }
+}
+
+/// What a list writes, planned and not yet written: the part's PMI as Save writes it, and the
+/// intent it was planned from.
+pub(crate) struct Plan {
+    pub(crate) pmi: PartPmi,
+    /// The intent the requirements were planned from; `None` when the list plans none.
+    pub(crate) intent: Option<crate::rules::Intent>,
+    source: Source,
+    original: Source,
+    mode: Mode,
+    keep: BTreeSet<(String, usize)>,
+    lines: crate::writer::Lines,
+    outcome: Outcome,
+    retired: Vec<u64>,
+}
+
+pub(super) enum Prepared {
+    /// The list changes nothing: the file is written back as it is.
+    Unchanged(Box<Applied>),
+    Planned(Box<Plan>),
+}
+
+/// What sees each requirement the planner makes: its collection, index and planned row.
+pub(crate) type Observe<'a> = &'a mut dyn FnMut(&str, usize, &Map<String, Json>);
+
+/// [`applied_pmi`] up to the write: the list validated and planned as Save plans it, each
+/// requirement the planner makes passed to `observe` (its collection, index and planned row).
+pub(super) fn prepared(
+    loaded: &LoadedPart,
+    list: &EditList,
+    numbers: Option<&Map<String, Json>>,
+    extra: &[haecceity::pmi::AttributeSet],
+    analysis: Json,
+    table: FeatureTable,
+    observe: Observe<'_>,
+) -> Result<Prepared, Vec<Failure>> {
     let (list, nominals) = field_changes(list, &table, &analysis)?;
     let (list, outcome) = validated(
         loaded,
@@ -203,13 +252,13 @@ pub(super) fn applied_pmi(
         if let Some(note) = analysis["resume_warning"].as_str() {
             lines.warnings.push(note.to_string());
         }
-        return Ok(Applied {
+        return Ok(Prepared::Unchanged(Box::new(Applied {
             bytes: loaded.bytes.to_vec(),
             report: report(loaded, lines, Default::default()),
             outcome,
             retired: Vec::new(),
             unchanged: true,
-        });
+        })));
     }
 
     let original = Source::of(&loaded.bytes).map_err(|e| whole(e.to_string()))?;
@@ -604,6 +653,7 @@ pub(super) fn applied_pmi(
         Mode::Replace
     };
     let mut lines = crate::writer::Lines::default();
+    let mut planned_from = None;
     let mut pmi = if given.is_empty() {
         PartPmi::default()
     } else {
@@ -768,6 +818,7 @@ pub(super) fn applied_pmi(
             }
             !covered
         });
+        planned_from = Some(intent.clone());
         let mut made: Vec<Map<String, Json>> = Vec::new();
         let (mut pmi, planned) = crate::writer::part_pmi_observed(
             loaded_clean,
@@ -775,7 +826,10 @@ pub(super) fn applied_pmi(
             clean_before,
             mode,
             &[],
-            &mut |_, _, r| made.push(r.clone()),
+            &mut |collection, index, r| {
+                observe(collection, index, r);
+                made.push(r.clone())
+            },
         )
         .map_err(|e| whole(e.to_string()))?;
         let waiting = std::mem::take(&mut lines.waiting);
@@ -982,6 +1036,38 @@ pub(super) fn applied_pmi(
         ));
     }
 
+    Ok(Prepared::Planned(Box::new(Plan {
+        pmi,
+        intent: planned_from,
+        source,
+        original,
+        mode,
+        keep,
+        lines,
+        outcome,
+        retired,
+    })))
+}
+
+/// A [`Plan`] written: the part's new bytes, every item it does not name kept as it was.
+fn written(
+    loaded: &LoadedPart,
+    plan: Plan,
+    extra: &[haecceity::pmi::AttributeSet],
+) -> Result<Applied, Vec<Failure>> {
+    let Plan {
+        pmi,
+        source,
+        original,
+        mode,
+        keep,
+        lines,
+        outcome,
+        retired,
+        ..
+    } = plan;
+    let k = loaded.binding.part;
+    let prov = &original.read.provenance.parts[k];
     let items = vec![(haecceity::pmi::PartId(k), pmi)];
     let (back, kernel) =
         write_by_modes(&source, &items, &[mode], extra).map_err(|e| whole(e.to_string()))?;
