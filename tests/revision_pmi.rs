@@ -609,7 +609,8 @@ fn lm10uu_independent_lands_keep_numbers_through_compositions_resaves_and_a_valu
     // with the near one, and the two lips' diameters and depths (lips.0, far_lips.0: quiddity
     // 939f4ad6 plans a lip inside a hole step as a further step; written on their own stage
     // cylinders since a7848e31).
-    assert_eq!(before, BTreeMap::from([(0, 12), (4, 14), (8, 16)]));
+    // Numbered one lower than with a datum B: nothing cites the end face 11, so it is not B.
+    assert_eq!(before, BTreeMap::from([(0, 11), (4, 13), (8, 15)]));
     let repeated = write(&bare, &supplied);
     let rewritten = write(&old, &supplied);
     assert_eq!(lands(&repeated), before);
@@ -965,11 +966,12 @@ fn fresh_revision_fixture_pairs_never_cross_requirement_types() {
         ("complex_moved", [5, 7, 1, 0]),
         ("complex_pattern", [0, 6, 2, 3]), // Changed pattern structure replaces requirements.
         ("complex_remodelled", [0, 0, 4, 4]), // Each file's defaults locate the split halves from other faces: never paired across.
-        // The end chamfer moves datum B and the B lengths' references: new measurements (5 and
-        // 5, with the 7.4 from the trimmed flats). The two lengths from the curved end pair
-        // across it as changed: the chamfer joins the end's support (end:0 to end:0.1, #314),
-        // the same 6.375 and 1.625 from the same tangent.
-        ("gramil_shaft", [2, 2, 5, 5]),
+        // Nothing cites the end seat 7, 11, so neither file has a datum B (the norm) and the
+        // lengths from that seat pair across the revision, renumbered (four). The 7.4 from the
+        // flats to the curved end is new measurement (one added, one removed): the chamfer
+        // joins the end's support. The two lengths from the curved end pair across it as
+        // changed (end:0 to end:0.1, #314), the same 6.375 and 1.625 from the same tangent.
+        ("gramil_shaft", [2, 4, 1, 1]),
         ("hole_added", [0, 9, 4, 0]), // The new hole's four requirements; existing holes stay themselves.
         ("hole_removed", [0, 9, 0, 4]), // The removed hole's four requirements go.
         ("named_plate", [1, 0, 7, 7]), // Thickness 8 → 11; the datums and hole locations move to other faces.

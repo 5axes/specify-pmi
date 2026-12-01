@@ -131,9 +131,11 @@ fn grm05_write_accepts_every_listed_default() {
 
 // The plan states plane 8 by the turned envelope's overall length from plane 3 (32), not a
 // second length from datum B (2-8, 18).
+// Nothing on GRM-05 cites its shoulder (face 2), so it is not datum B and the lengths run from
+// the flat end face 3, quiddity's origin on an axis with no datum plane.
 const GRM05_LENGTHS: [(&str, u64, f64, &str); 3] = [
-    ("length:planes:2-3", 3, 14.0, "14 ±0.2 from B"),
-    ("length:planes:2-5", 5, 5.0, "5 ±0.1 from B"),
+    ("length:planes:2-3", 2, 14.0, "14 ±0.2 from face 3"),
+    ("length:planes:3-5", 5, 19.0, "19 ±0.2 from face 3"),
     ("length:planes:3-8", 8, 32.0, "32 ±0.3 from face 3"),
 ];
 
@@ -170,7 +172,8 @@ impl Grm05 {
                 (q.id, value)
             })
             .collect();
-        assert_eq!(answers.len(), 17);
+        // No datum.B.control: B is not proposed, as nothing cites the shoulder.
+        assert_eq!(answers.len(), 16);
         answers
     }
 
@@ -203,14 +206,13 @@ fn grm05_row<'a>(analysis: &'a Value, id: &str) -> &'a Value {
 }
 
 fn grm05_written(analysis: &Value, face: u64, nominal: f64) -> bool {
-    // Each length is written from its row's first face (`length:planes:<from>-<face>`): the
-    // 32 from face 3, the others from 2 (B).
+    // Each length is written from the other face its row names (`length:planes:<a>-<b>`):
+    // every one from the end face 3.
     let (id, ..) = GRM05_LENGTHS.iter().find(|l| l.1 == face).unwrap();
     let from: u64 = id["length:planes:".len()..]
         .split('-')
-        .next()
-        .unwrap()
-        .parse()
+        .map(|f| f.parse::<u64>().unwrap())
+        .find(|&f| f != face)
         .unwrap();
     analysis["existing"].as_array().unwrap().iter().any(|item| {
         item["type"] == "Location_LinearDistance"
@@ -329,7 +331,8 @@ fn grm05_reopening_a_file_with_one_length_shows_it_as_stated() {
         );
     }
     let stated = grm05_row(&reopened, approved);
-    assert_eq!(stated["requirements"][0]["faces"], json!([2, 3]));
+    // From the end face 3 to the shoulder 2.
+    assert_eq!(stated["requirements"][0]["faces"], json!([3, 2]));
 
     // The next approval uses the same path the panel uses when it keeps one suggestion.
     let loaded = specify_pmi::part::load(&next, None).unwrap();
@@ -356,7 +359,7 @@ fn grm05_reopening_a_file_with_one_length_shows_it_as_stated() {
     assert!(grm05_written(&isolated, face, nominal), "{second}");
     assert_eq!(
         grm05_row(&isolated, second)["requirements"][0]["text"],
-        "5 ±0.1"
+        "19 ±0.2"
     );
     assert!(isolated["part"]["general_tolerance"].is_null());
 }
@@ -1935,4 +1938,55 @@ fn questions_refuses_an_analysis_of_a_newer_schema() {
         "{}",
         refused.stderr
     );
+}
+
+/// The command's write takes the same edit lists as Save: the thumbwheel saved with every
+/// suggestion accepted (datum A only, nothing cites its shoulder), then an added requirement
+/// citing B: the shoulder is written as B with it, not reported unchanged.
+#[test]
+fn write_brings_the_shoulder_as_b_for_a_requirement_citing_it() {
+    let dir = scratch("cited-b");
+    let input = common::fixtures().join("parts/GRM-03_thumbwheel_drive_screw.step");
+    let a = api::analyse_file(&input, None).unwrap();
+    let offered: Vec<Value> = a["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "gap" && !r["suggestion"].is_null())
+        .map(|r| r["id"].clone())
+        .collect();
+    let first = dir.join("first.json");
+    save(
+        &first,
+        &json!({"fill": {"part.material": "Steel"}, "accept_suggestions": offered}),
+    );
+    let saved = dir.join("saved.step");
+    let ran = run(&["write", &s(&input), &s(&first), "-o", &s(&saved)]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let second = dir.join("second.json");
+    save(
+        &second,
+        &json!({"fill": {"extra.end": {"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]}}}),
+    );
+    let out = dir.join("out.step");
+    let ran = run(&["write", &s(&saved), &s(&second), "-o", &s(&out)]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let back = api::analyse_file(&out, None).unwrap();
+    let b = back["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "datum.B")
+        .unwrap();
+    assert_eq!(b["state"], "stated", "{b}");
+    assert!(
+        back["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"].as_str().is_some_and(|t| t.contains("arallelism"))),
+        "{}",
+        back["existing"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

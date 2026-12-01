@@ -381,3 +381,39 @@ pub(super) fn combined(
     prune_views(&mut scene["presentation"]);
     Ok(())
 }
+
+/// A plan's material, laid out in a notes block of its own plan (#348: Save's, or the suggested
+/// settings'): `part.material` aliases the block that states it, as [`combined`] aliases it, and
+/// is planned for its gap.
+pub(super) fn aliased_material(scene: &mut Value, semantic: &Semantic) {
+    if semantic.pmi.material.is_none() {
+        return;
+    }
+    let states = |g: &Value| {
+        block(g)
+            && g["text"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|t| t.to_ascii_uppercase().contains("MATERIAL"))
+    };
+    let presentation = &mut scene["presentation"];
+    let graphic = presentation["items"]
+        .as_object()
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .chain(presentation["unlinked"].as_array().into_iter().flatten())
+        .find(|g| states(g))
+        .cloned();
+    if let Some(graphic) = graphic {
+        if let Some(unlinked) = presentation["unlinked"].as_array_mut() {
+            unlinked.retain(|g| g["id"] != graphic["id"]);
+        }
+        presentation["items"][MATERIAL] = json!([graphic]);
+    }
+    material(scene, semantic);
+    scene["specify"][MATERIAL]["status"] = json!(super::GAP);
+}

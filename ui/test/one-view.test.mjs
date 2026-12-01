@@ -82,7 +82,7 @@ test('unsaved part answers: no bare pending notes; the notes block before Save i
     const before = panel(preview.intent, analysis, planned);
     // The notes block Save writes, as the engine draws it: "N  TEXT" under its heading.
     const block = drawnFromScene(planned).value.presentation.items['part.coating']
-      .find((g) => g.id === 'generated:general-notes').text.slice(1).map((line) => line.replace(/^\d+\s+/, ''));
+      .find((g) => g.source === 'generated' && g.name === 'General notes').text.slice(1).map((line) => line.replace(/^\d+\s+/, ''));
     for (const text of before.filter((t) => !t.startsWith('MATERIAL'))) assert.ok(block.includes(text), `${text} is in ${block.join(' | ')}`);
     assert.ok(before.includes('SURFACE FINISH Ra 3.2 UNLESS OTHERWISE STATED'), before.join(' | '));
     assert.ok(!before.some((t) => /machined|position tolerances/i.test(t)), 'process and locating are no notes');
@@ -273,9 +273,8 @@ test('GRM-01 as the engine draws it (#335: the view lays nothing out): datums on
   }
 });
 
-// The live scene places some callouts where Save does not; the UI's own layout hid that until #335 (see
-// drawn-balloons.test.mjs). Kept as the check the engine is to pass (#348).
-test('GRM-01: every callout and the Best view are the same before and after Save', { todo: 'the live scene places some callouts where Save does not (#348)' }, () => {
+// GRM-01 has no PMI presentation of its own: what Save writes is drawn before Save where the file draws it (#348).
+test('GRM-01: every callout and the Best view are the same before and after Save', () => {
   const bytes = gunzipSync(readFileSync('../tests/fixtures/parts/GRM-01_shank.step.gz'));
   const eng = new wasm.IntentEngine('GRM-01_shank.step', bytes);
   try {

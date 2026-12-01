@@ -531,13 +531,73 @@ fn respecting_given(
     Ok((a, b, c))
 }
 
+/// Whether a turned part's proposed shoulder B is cited by nothing, so is not proposed. A datum
+/// is identified only where a tolerance refers to it (ISO 5459, ASME Y14.5): B is needed when
+/// a tolerance's datum frame names it (a position from A|B, a runout from an A|B frame, an
+/// added requirement citing B), or a tertiary C is given. A tolerance on the shoulder itself
+/// (its perpendicularity or axial runout to A) refers to A only, and a length measured from
+/// the shoulder is a dimension origin, not a datum reference: neither needs B. `qs` are the
+/// questions asked with B proposed, so the answers decide it each time: an answer that comes
+/// to cite B brings B back. Only a planar default B, in position mode, with no datum B given
+/// (an empty one is none) and none in the file; in ± mode the datums are where the part is
+/// measured from.
+pub(crate) fn shoulder_uncited(
+    ctx: &Ctx<'_>,
+    answers: &Map<String, Value>,
+    qs: &[Question],
+) -> Result<bool> {
+    // A B given empty (removed, or a settled default) is no B: its suggestion still follows
+    // the rule, so the default shown agrees with the plan.
+    if !(ctx.in_file.is_empty() || seat_only_file(ctx, answers)?)
+        || answers.get("datum.B").is_some_and(py::truthy)
+        || answers.get("datum.C").is_some_and(py::truthy)
+        || py::is_str(
+            super::answer(answers, qs, "part.locating"),
+            super::LOCATING[1],
+        )
+        || turned_seat(ctx, answers)?.is_none()
+    {
+        return Ok(false);
+    }
+    let b: Vec<i64> = qs
+        .iter()
+        .find(|q| q.id == "datum.B")
+        .and_then(|q| q.default.as_ref())
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    if b.is_empty() || classify(&b, &ctx.faces)? != Some(DatumKind::Plane) {
+        return Ok(false);
+    }
+    if crate::extras::cited(answers)?.contains("B") {
+        return Ok(false);
+    }
+    let cites = qs.iter().any(|q| {
+        q.frame
+            .as_deref()
+            .is_some_and(|f| f.split('|').any(|x| x == "B"))
+            && super::answer(answers, qs, &q.id)
+                .is_some_and(|v| py::truthy(v) && !py::is_str(Some(v), NONE))
+    });
+    Ok(!cites)
+}
+
+/// Datum B's basis while a turned part's shoulder is cited by nothing ([`shoulder_uncited`]):
+/// it is asked empty. That suggestion is not an answer: taking the defaults does not store it
+/// (`rules::with_defaults`), so B comes back once something cites the shoulder, while a B the
+/// person empties stays none.
+pub(crate) const UNCITED_SHOULDER: &str = "No tolerance refers to a shoulder datum: a datum is \
+     identified only where a tolerance is measured from it. B is proposed once one is.";
+
 /// `_datum_questions`: the letters in `propose`, A to C with their defaults (a letter beyond C
 /// asked empty); any letter the person has given or removed, always. A file with datums has its
-/// frame: only the letters it lacks are asked, and none is proposed.
+/// frame: only the letters it lacks are asked, and none is proposed. With `uncited_shoulder`
+/// ([`shoulder_uncited`]) B is asked empty.
 pub(crate) fn datum_questions(
     ctx: &Ctx<'_>,
     answers: &Map<String, Value>,
     propose: &str,
+    uncited_shoulder: bool,
 ) -> Result<Vec<Question>> {
     let by_dimensions = py::is_str(answers.get("part.locating"), super::LOCATING[1]);
     let why = if by_dimensions {
@@ -570,11 +630,38 @@ pub(crate) fn datum_questions(
     // Which letters have a default, and what it is.
     let mut defaults: Vec<(char, Vec<i64>)> = Vec::new();
     let mut resting = String::new();
-    if !propose.is_empty() && ctx.in_file.is_empty() {
-        let (a, b, c) = &respecting_given(ctx, answers, ctx.default_datums_with(answers)?)?;
+    // A turned part whose file states only A, on its seat axis (as Specify writes one whose
+    // shoulder nothing cited), is still offered the shoulder as B once something cites it: never
+    // on a face the file's A is on. A file whose A is anything else proposes no letter.
+    let seat_only = seat_only_file(ctx, answers)?;
+    // The datums a default must keep clear of: those given, and the file's own.
+    let mut held = answers.clone();
+    for (letter, faces) in &ctx.in_file {
+        held.entry(format!("datum.{letter}"))
+            .or_insert_with(|| Value::from(faces.clone()));
+    }
+    // A secondary or tertiary default never lands on the faces of an added requirement that
+    // cites it: that letter is asked empty, saying why, and the requirement waits for the person
+    // to choose it.
+    let mut on_toleranced: Vec<(char, String)> = Vec::new();
+    if !propose.is_empty() && (ctx.in_file.is_empty() || seat_only) {
+        let (a, b, c) = &respecting_given(ctx, &held, ctx.default_datums_with(answers)?)?;
         for (x, d) in [('A', a), ('B', b), ('C', c)] {
-            if propose.contains(x) {
-                defaults.push((x, d.clone()));
+            if propose.contains(x) && (ctx.in_file.is_empty() || x == 'B') {
+                let mut d = if x == 'B' && uncited_shoulder {
+                    Vec::new()
+                } else {
+                    d.clone()
+                };
+                // Not the primary: A asked empty would take every frame with it; a requirement
+                // on A's own face is warned as measured from itself (problems: circular).
+                if x != 'A'
+                    && let Some(key) = toleranced_by(answers, x, &d)
+                {
+                    on_toleranced.push((x, key));
+                    d = Vec::new();
+                }
+                defaults.push((x, d));
             }
         }
         let mut contact = None;
@@ -623,6 +710,18 @@ pub(crate) fn datum_questions(
             format!("Which face(s), hole or boss is datum {letter}? (empty for none)")
         };
         let (basis, source) = match letter {
+            // Removed by the person: nothing is measured from it because it is gone, which an
+            // off-axis position would otherwise be.
+            _ if on_toleranced.iter().any(|(x, _)| *x == letter) => {
+                (toleranced_basis(letter), &sources::DATUM_NONE)
+            }
+            'B' if turned && answers.get("datum.B").is_some_and(|v| !py::truthy(v)) => (
+                "Datum B was removed, so positions and other tolerances are measured from A \
+                 alone. Choose a face to measure them from B again."
+                    .to_string(),
+                &sources::DATUM_NONE,
+            ),
+            'B' if uncited_shoulder => (UNCITED_SHOULDER.to_string(), &sources::DATUM_NONE),
             _ if default.is_empty() => (String::new(), &sources::DATUM_NONE),
             'A' => (basis_a.clone(), source_a),
             'B' => (basis_b.to_string(), source_b),
@@ -647,6 +746,74 @@ pub(crate) fn datum_questions(
         });
     }
     Ok(out)
+}
+
+/// Whether the file's only datum is A on a turned part's seat axis, its own default (as Specify
+/// writes a part whose shoulder nothing cited): B may still be proposed for it.
+fn seat_only_file(ctx: &Ctx<'_>, answers: &Map<String, Value>) -> Result<bool> {
+    let Some(file_a) = ctx.file_datum('A') else {
+        return Ok(false);
+    };
+    if ctx.in_file.len() != 1 || turned_seat(ctx, answers)?.is_none() {
+        return Ok(false);
+    }
+    let (mut seat, _, _) = ctx.default_datums_with(answers)?;
+    let mut file_a = file_a.to_vec();
+    seat.sort_unstable();
+    file_a.sort_unstable();
+    Ok(!seat.is_empty() && seat == file_a)
+}
+
+/// The added requirement (its key) citing `letter` whose faces `faces` would take: a datum
+/// cannot be the face toleranced from it.
+pub(crate) fn toleranced_by(
+    answers: &Map<String, Value>,
+    letter: char,
+    faces: &[i64],
+) -> Option<String> {
+    if faces.is_empty() {
+        return None;
+    }
+    crate::extras::given(answers)
+        .into_iter()
+        .find_map(|(key, extra)| {
+            let cites = extra
+                .get("datums")
+                .and_then(Value::as_array)
+                .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(&letter.to_string())));
+            let on = extra
+                .get("faces")
+                .and_then(Value::as_array)
+                .is_some_and(|fs| {
+                    fs.iter()
+                        .filter_map(Value::as_i64)
+                        .any(|f| faces.contains(&f))
+                });
+            (cites && on).then(|| key.clone())
+        })
+}
+
+/// The marker in the basis of a datum asked empty because its default face is the face an
+/// added requirement citing it tolerances.
+pub(crate) const TOLERANCED_FACE: &str = "default face is the face being toleranced";
+
+fn toleranced_basis(letter: char) -> String {
+    format!(
+        "Datum {letter}'s {TOLERANCED_FACE} by a requirement measured from it, and a datum cannot \
+         be the face toleranced from it. Choose datum {letter}."
+    )
+}
+
+/// A datum asked empty as a suggestion, not a choice (nothing cites the shoulder; its default
+/// is the face being toleranced): taking the defaults or accepting it stores nothing, so the
+/// letter stays free to be proposed or chosen.
+pub(crate) fn unstored_suggestion(q: &Question) -> bool {
+    q.id.starts_with("datum.")
+        && q.default
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        && (q.basis == UNCITED_SHOULDER || q.basis.contains(TOLERANCED_FACE))
 }
 
 /// Whether an earlier datum the file lacks was decided none (#217): a datum without the one

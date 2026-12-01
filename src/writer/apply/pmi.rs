@@ -107,6 +107,56 @@ pub(super) fn applied_pmi(
     analysis: Json,
     table: FeatureTable,
 ) -> Result<Applied, Vec<Failure>> {
+    match prepared(
+        loaded,
+        list,
+        numbers,
+        extra,
+        analysis,
+        table,
+        &mut |_, _, _| {},
+    )? {
+        Prepared::Unchanged(applied) => Ok(*applied),
+        Prepared::Planned(plan) => written(loaded, *plan, extra),
+    }
+}
+
+/// What a list writes, planned and not yet written: the part's PMI as Save writes it, and the
+/// intent it was planned from.
+pub(crate) struct Plan {
+    pub(crate) pmi: PartPmi,
+    /// The intent the requirements were planned from; `None` when the list plans none.
+    pub(crate) intent: Option<crate::rules::Intent>,
+    source: Source,
+    original: Source,
+    mode: Mode,
+    keep: BTreeSet<(String, usize)>,
+    lines: crate::writer::Lines,
+    outcome: Outcome,
+    retired: Vec<u64>,
+}
+
+pub(super) enum Prepared {
+    /// The list changes nothing: the file is written back as it is.
+    Unchanged(Box<Applied>),
+    Planned(Box<Plan>),
+}
+
+/// What sees each requirement the planner makes: its collection, index and planned row.
+pub(crate) type Observe<'a> = &'a mut dyn FnMut(&str, usize, &Map<String, Json>);
+
+/// [`applied_pmi`] up to the write: the list validated and planned as Save plans it, each
+/// requirement the planner makes passed to `observe` (its collection, index and planned row).
+pub(super) fn prepared(
+    loaded: &LoadedPart,
+    list: &EditList,
+    numbers: Option<&Map<String, Json>>,
+    extra: &[haecceity::pmi::AttributeSet],
+    analysis: Json,
+    table: FeatureTable,
+    observe: Observe<'_>,
+) -> Result<Prepared, Vec<Failure>> {
+    let named: BTreeSet<String> = list.fill.keys().cloned().collect();
     let (list, nominals) = field_changes(list, &table, &analysis)?;
     let (list, outcome) = validated(
         loaded,
@@ -118,6 +168,37 @@ pub(super) fn applied_pmi(
     if !outcome.failures.is_empty() {
         return Err(outcome.failures);
     }
+    // The datums an added requirement brought with it (`cited_datums`), said as written.
+    let brought: Vec<String> = list
+        .fill
+        .iter()
+        .filter(|(id, _)| id.starts_with("datum.") && !named.contains(*id))
+        .map(|(id, faces)| {
+            let letter = id.trim_start_matches("datum.");
+            let citing: Vec<String> = list
+                .fill
+                .iter()
+                .filter(|(key, extra)| {
+                    is_extra(key)
+                        && extra["datums"]
+                            .as_array()
+                            .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
+                })
+                .map(|(key, _)| edits::key("fill", key))
+                .collect();
+            format!(
+                "datum {letter} added on face(s) {} for {}",
+                faces
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| f.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                citing.join(", ")
+            )
+        })
+        .collect();
     let unchanged: BTreeSet<&str> = outcome.unchanged.iter().map(String::as_str).collect();
     let skip = |section: &str, id: &str| unchanged.contains(edits::key(section, id).as_str());
 
@@ -136,7 +217,26 @@ pub(super) fn applied_pmi(
     let choices_asked = choice_questions(&table, &analysis);
     let dependent = dependent_questions(&list, &table, &analysis);
     let mut no_suggestion: Vec<String> = Vec::new();
+    // An uncited shoulder's empty B is a suggestion, not a choice: accepting it stores nothing,
+    // so B comes back once something cites the shoulder (as taking the defaults does).
+    let unstored: BTreeSet<String> = if list
+        .accept_suggestions
+        .iter()
+        .any(|id| id.starts_with("datum."))
+    {
+        crate::rules::questions(&bare(&analysis), &list_answers(&list, &table, &analysis))
+            .unwrap_or_default()
+            .iter()
+            .filter(|q| crate::rules::datums::unstored_suggestion(q))
+            .map(|q| q.id.clone())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     for id in &list.accept_suggestions {
+        if unstored.contains(id) {
+            continue;
+        }
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())
@@ -203,13 +303,13 @@ pub(super) fn applied_pmi(
         if let Some(note) = analysis["resume_warning"].as_str() {
             lines.warnings.push(note.to_string());
         }
-        return Ok(Applied {
+        return Ok(Prepared::Unchanged(Box::new(Applied {
             bytes: loaded.bytes.to_vec(),
             report: report(loaded, lines, Default::default()),
             outcome,
             retired: Vec::new(),
             unchanged: true,
-        });
+        })));
     }
 
     let original = Source::of(&loaded.bytes).map_err(|e| whole(e.to_string()))?;
@@ -604,6 +704,7 @@ pub(super) fn applied_pmi(
         Mode::Replace
     };
     let mut lines = crate::writer::Lines::default();
+    let mut planned_from = None;
     let mut pmi = if given.is_empty() {
         PartPmi::default()
     } else {
@@ -768,6 +869,7 @@ pub(super) fn applied_pmi(
             }
             !covered
         });
+        planned_from = Some(intent.clone());
         let mut made: Vec<Map<String, Json>> = Vec::new();
         let (mut pmi, planned) = crate::writer::part_pmi_observed(
             loaded_clean,
@@ -775,7 +877,10 @@ pub(super) fn applied_pmi(
             clean_before,
             mode,
             &[],
-            &mut |_, _, r| made.push(r.clone()),
+            &mut |collection, index, r| {
+                observe(collection, index, r);
+                made.push(r.clone())
+            },
         )
         .map_err(|e| whole(e.to_string()))?;
         let waiting = std::mem::take(&mut lines.waiting);
@@ -982,6 +1087,40 @@ pub(super) fn applied_pmi(
         ));
     }
 
+    // The datums the list brought for an added requirement, said as written (Save's report).
+    lines.written.extend(brought);
+    Ok(Prepared::Planned(Box::new(Plan {
+        pmi,
+        intent: planned_from,
+        source,
+        original,
+        mode,
+        keep,
+        lines,
+        outcome,
+        retired,
+    })))
+}
+
+/// A [`Plan`] written: the part's new bytes, every item it does not name kept as it was.
+fn written(
+    loaded: &LoadedPart,
+    plan: Plan,
+    extra: &[haecceity::pmi::AttributeSet],
+) -> Result<Applied, Vec<Failure>> {
+    let Plan {
+        pmi,
+        source,
+        original,
+        mode,
+        keep,
+        lines,
+        outcome,
+        retired,
+        ..
+    } = plan;
+    let k = loaded.binding.part;
+    let prov = &original.read.provenance.parts[k];
     let items = vec![(haecceity::pmi::PartId(k), pmi)];
     let (back, kernel) =
         write_by_modes(&source, &items, &[mode], extra).map_err(|e| whole(e.to_string()))?;

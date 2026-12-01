@@ -40,11 +40,13 @@ assert.ok(['', '1', '2'].includes(half), `APP_BROWSER_HALF is 1, 2 or unset, not
 const inHalf = n => !half || half === String(n);
 // The shaft's planned lengths, in the table's order. quiddity rc.3/stage23: the curved end's
 // tangent-point rows (#314) locate 12 and 4 from the end (A) and the end from 2.6, and the
-// chain from 2.6 takes 8 (2.6-8 for 8-10; 4-12 is now 0-4 and 0-12).
+// chain from 2.6 takes 8 (2.6-8 for 8-10; 4-12 is now 0-4 and 0-12). Nothing cites the shoulder 1,
+// so it is not datum B: planes 3, 5 and 9 are measured from the flat end 7.11 (33.6, 27.2, 1.5),
+// not from B (4, 10.4, 36.1).
 const lengthIds = [
-  'length:planes:0-12', 'length:planes:0-4', 'length:planes:1-3', 'length:planes:1-5',
-  'length:planes:1-9', 'length:planes:0-2.6', 'length:planes:2.6-10', 'length:planes:2.6-8',
-  'length:planes:1-7.11',
+  'length:planes:0-12', 'length:planes:0-4', 'length:planes:0-2.6', 'length:planes:2.6-10',
+  'length:planes:2.6-8', 'length:planes:1-7.11', 'length:planes:3-7.11', 'length:planes:5-7.11',
+  'length:planes:7.11-9',
 ];
 if (shots) mkdirSync(shots, { recursive: true });
 const builtIn = process.env.SPECIFY_APP_BUILT_IN === '1';
@@ -954,8 +956,9 @@ try {
   }
   // GRM-05 has three plane lengths among its general dimensions (one row, change list item 1).
   // Called out, the file states those rows; one not called out stays a gap and is not written.
-  // The third is 32 from face 3 (the plan's chain since quiddity rc.3, as cli.rs's GRM05_LENGTHS).
-  const lengths = [['length:planes:2-3', 14], ['length:planes:2-5', 5], ['length:planes:3-8', 32]];
+  // The third is 32 from face 3 (the plan's chain since quiddity rc.3, as cli.rs's GRM05_LENGTHS). Nothing
+  // cites the shoulder 2, so it is not datum B: plane 5 is 19 from the end face 3, not 5 from B.
+  const lengths = [['length:planes:2-3', 14], ['length:planes:3-5', 19], ['length:planes:3-8', 32]];
   if (inHalf(1)) for (const declined of [null, lengths[0][0]]) {
     const copy = join(dir, declined ? 'grm05-decline' : 'grm05-all');
     mkdirSync(copy);

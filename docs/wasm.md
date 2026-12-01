@@ -605,6 +605,17 @@ These fields survive a live review that adds PMI beside a file's existing callou
 An answer to a row the file states that is not the file's value is drawn as Save writes the
 change (applied in memory): its new requirement has status `gap` (unsaved) and the number
 Save keeps for it, and the file's item it replaces is not drawn.
+For a part with no PMI presentation of its own (millimetres or inches), the requirements drawn
+for the answers Save writes (all but `suggested`) are Save's own plan of them (#348): their
+notation and numbers are the ones Save writes, laid out as Save lays them out, so each is drawn
+where the saved file draws it. Everything else shown (suggestions, answers Save holds back and
+their general dimensions, a notes block of the suggested part settings) is drawn beside them, with
+no number, laid out around them without moving them. The scene's `placement_warnings` (an array,
+on such a part) names each item no spot clear of them was found for: it is drawn at the best spot
+available, possibly over another. A file with its own PMI presentation (foreign callouts or source
+placements) has no `placement_warnings` and is drawn as before; it can differ from the file Save
+writes, because the writer places new callouts around the file's existing ones, which that layout
+does not see.
 Pattern sizes, locations and tolerances include `6×` in the name and first cell;
 datum labels carry only their letter. `presentation.unlinked` retains graphics with no semantic
 item. Render text as DOM text. Face anchors are `{face: meshIndex}`, including named STEP

@@ -684,14 +684,15 @@ fn a_change_replaces_only_the_table_and_its_note() {
         }
     }
     // The Notes view draws the part's notes (the material and the old note): it is redrawn
-    // without the old note, and is presentation, not a requirement. Its own entities may
+    // without the old note, and is presentation, not a requirement. So is the "PMI callouts"
+    // view, which lists the notes too (a saved view with a camera since quiddity 0.7.0-rc.8). Its own entities may
     // change; every semantic entity outside the old table and note may not.
     let mut drawn: std::collections::BTreeSet<u64> = doc
         .ids()
         .filter(|&id| {
             matches!(doc.get(id), Some(haecceity::p21::RawEntity::Simple { name, attributes, .. })
                 if (name == "DRAUGHTING_MODEL" || name == "DEFAULT_MODEL_GEOMETRIC_VIEW")
-                    && matches!(attributes.first(), Some(haecceity::p21::Attribute::String(s)) if s == "Notes"))
+                    && matches!(attributes.first(), Some(haecceity::p21::Attribute::String(s)) if s == "Notes" || s == "PMI callouts"))
         })
         .collect();
     let semantic: std::collections::BTreeSet<u64> = prov.all().into_iter().collect();
@@ -856,8 +857,8 @@ fn an_edit_list_change_replaces_iso_2768_m_with_a_block() {
 
 /// The entities of `before` that `after` removed or changed, other than the old general
 /// tolerance's (its classes or table, its note, what each reaches, the description and
-/// presentation links on them) and the Notes view's drawing (presentation, redrawn with the
-/// notes), as their record text.
+/// presentation links on them) and the Notes and "PMI callouts" views' drawing (presentation,
+/// redrawn with the notes), as their record text.
 fn changed_outside_the_general_tolerance(before: &[u8], after: &[u8]) -> Vec<String> {
     use haecceity::p21::{Attribute, RawEntity, visit_attributes};
     use std::collections::BTreeSet;
@@ -897,7 +898,7 @@ fn changed_outside_the_general_tolerance(before: &[u8], after: &[u8]) -> Vec<Str
         .filter(|&id| {
             matches!(doc.get(id), Some(RawEntity::Simple { name, attributes, .. })
                 if (name == "DRAUGHTING_MODEL" || name == "DEFAULT_MODEL_GEOMETRIC_VIEW")
-                    && matches!(attributes.first(), Some(Attribute::String(s)) if s == "Notes"))
+                    && matches!(attributes.first(), Some(Attribute::String(s)) if s == "Notes" || s == "PMI callouts"))
         })
         .collect();
     let mut todo: Vec<u64> = drawn.iter().copied().collect();

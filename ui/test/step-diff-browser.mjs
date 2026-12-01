@@ -234,8 +234,9 @@ try {
   await check.poll(async () => (await items(was)).get('position:holes:15.16')).toBe('#0b62c4');
   await check(before).toHaveAttribute('data-drawn-items', '');
   await check(now).toHaveAttribute('data-camera', squareTo('old', 'position:holes:15.16'));
-  // #17's plane reads with -Z up: an orbit control, holding +Z up, would turn it over (#143).
-  assert.match(squareTo('new', '17'), / [-0.]+,[-0.]+,-1\.000$/);
+  // #17's plane reads with its up across Z (+X since quiddity 0.7.0-rc.8's layout, -Z before): an
+  // orbit control, holding +Z up, would turn it (#143).
+  assert.ok(Math.abs(Number(squareTo('new', '17').split(/[ ,]/)[5])) < 0.1, squareTo('new', '17'));
   await rows.filter({ hasText: '#17' }).click();
   await check(now).toHaveAttribute('data-camera', squareTo('new', '17'));
   await rows.filter({ hasText: '#12' }).click();
@@ -297,12 +298,18 @@ try {
   const shaftReport = JSON.parse(diff('gramil_shaft_before.step', shaftBefore, 'gramil_shaft_after.step', shaftAfter, 'gramil_shaft_after.step', true)).report.pmi;
   // Since the planner measures the flats and level 2.6 from the turned diameter's tangent (#314),
   // both files state more lengths ahead of these in the walk: the overall 37.6 and plane 8's 1.9
-  // from level 2.6 keep their values and only renumber.
+  // from level 2.6 keep their values and only renumber. Nothing cites the shoulder, so neither file
+  // has a datum B (one number fewer) and planes 5 and 3 are measured from the flat end in both
+  // (27.2, 33.6, renumbered); with B the old file stated them from B (10.4, 4), removed and added.
   assert.deepEqual(shaftReport.items.filter(c => c.class === 'renumbered').map(c => [c.class, c.number, c.old, c.new, c.reason]), [
-    ['renumbered', 10, '37.6', '37.6', 'characteristic number #6 → #10'],
-    ['renumbered', 11, '1.9', '1.9', 'characteristic number #10 → #11']], 'the shaft\'s pairing (specify-pmi #106)');
+    ['renumbered', 4, '27.2', '27.2', 'characteristic number #3 → #4'],
+    ['renumbered', 5, '33.6', '33.6', 'characteristic number #4 → #5'],
+    ['renumbered', 9, '37.6', '37.6', 'characteristic number #5 → #9'],
+    ['renumbered', 10, '1.9', '1.9', 'characteristic number #9 → #10']], 'the shaft\'s pairing (specify-pmi #106)');
   assert.ok(!shaftReport.items.some(c => c.class === 'changed' && c.old !== c.new), 'each dimension keeps its own value');
-  assert.ok(shaftReport.items.some(c => c.class === 'removed' && c.old === '36.1'), 'the 36.1 the new file no longer states');
+  // Plane 9 is 1.5 from the flat end in both files (before: 36.1 from B, removed for the new file's 1.5):
+  // the same length, so neither removed nor added.
+  assert.ok(!shaftReport.items.some(c => ['removed', 'added'].includes(c.class) && [c.old, c.new].includes('1.5')), 'plane 9\'s 1.5 in both files');
   const renamed = shaftReport.items.find(c => c.old_id && c.old_id !== c.id && shaftReport.scenes.old.presentation.items[c.old_id]?.length);
   // The spindle pair, its old side written with Specify's defaults: the default for its ⌀3.3
   // bore is tapped M4, but the new file states ⌀3.3 H11, and the file's PMI wins. So since

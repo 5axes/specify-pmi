@@ -273,7 +273,11 @@ answers and held edits, Specify's defaults for the questions left open as "Sugge
 every number drawn is one Save writes), and what the file states as the file draws it; a held change to a stated row is
 drawn as Save will write it (the file's ⌀0.2 changed to ⌀0.17 draws ⌀0.17, not ⌀0.2), its new requirement planned (status
 `gap`) and so in the unsaved colour with the colour key, and after Save the file's, stated. Without `scene` the host passes its
-own `drawn`. A host that is not React calls `SpecifyHost.drawnScene(read, review)` (and `sceneState(read, review)`).
+own `drawn`. For a part with no PMI presentation of its own (millimetres or inches), what Save writes is drawn as Save's own plan
+of it (its notation and numbers), where the saved file draws it, and the suggestions and held-back answers around it,
+never moving it (#348); a suggestion no clear spot was found for is drawn at the best one and named in the scene's
+`placement_warnings`. A file with its own callouts or source placements is drawn as before and can differ (the writer
+places new callouts around the file's, which that layout does not see). A host that is not React calls `SpecifyHost.drawnScene(read, review)` (and `sceneState(read, review)`).
 
 Options: `saveVia(edits, file)` sends the edits (a list, or a list per part when `several`) through the host's own
 transport (an HTTP session) instead of the worker, and may return `{ written: true, file, read, review }` for the part

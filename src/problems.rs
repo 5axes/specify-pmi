@@ -191,10 +191,7 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
         if by_position && !d.get("existing").is_some_and(truthy) && !used.contains(&letter(d)) {
             out.push(problem(
                 "info",
-                format!(
-                    "Datum {} is not used: no tolerance is measured from it.",
-                    letter(d)
-                ),
+                format!("No geometric tolerance refers to datum {}.", letter(d)),
                 d.get("faces").cloned().unwrap_or(Value::Null),
                 &format!("datum.{}", letter(d)),
             ));
@@ -317,10 +314,47 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
                 key,
             ));
         }
+        // On a file with datums of its own, a letter it lacks that the requirement cites: Save
+        // brings that datum's default with it (writer::apply's cited datums), where one exists.
+        // An empty answer for it is its suggestion, unless the file decided it none.
+        let brought: Vec<(String, Vec<i64>)> = if datumed && !ctx.in_file.is_empty() {
+            cited
+                .iter()
+                .map(str_of)
+                .filter(|x| {
+                    x.chars()
+                        .next()
+                        .is_some_and(|c| ctx.file_datum(c).is_none())
+                        && !answers.get(&format!("datum.{x}")).is_some_and(truthy)
+                })
+                .filter_map(|x| save_default(analysis, answers, &x).map(|f| (x, f)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (x, faces) in &brought {
+            out.push(problem(
+                "warning",
+                format!(
+                    "The {kind_text} you added is measured from datum {x}; Save will add datum {x} \
+                     on face(s) {}. It is not drawn before Save on a file that already has PMI.",
+                    faces
+                        .iter()
+                        .map(i64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                extra
+                    .get("faces")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Array(Vec::new())),
+                &format!("datum.{x}"),
+            ));
+        }
         let missing: Vec<String> = cited
             .iter()
             .map(str_of)
-            .filter(|x| !letters.contains(x))
+            .filter(|x| !letters.contains(x) && !brought.iter().any(|(b, _)| b == x))
             .collect();
         if datumed && let Some(first) = missing.first() {
             out.push(problem(
@@ -338,6 +372,7 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
             ));
         }
     }
+    out.extend(lost_to_a_toleranced_face(analysis, answers, &qs)?);
     out.extend(interior_voids(analysis));
     Ok(out)
 }
@@ -545,6 +580,115 @@ fn awaiting_datum_frames(
         p["datum_frame"] = Value::from(frame);
         p["awaiting"] = Value::from(awaiting);
         out.push(p);
+    }
+    Ok(out)
+}
+
+/// The faces Save gives datum `letter` when a requirement in the list cites it and the file does
+/// not state it (`writer::apply`'s cited datums): its question's default, the answers' empty
+/// suggestion for it set aside; none where the file decided it none, or the default is the face
+/// being toleranced.
+fn save_default(analysis: &Value, answers: &Map<String, Value>, letter: &str) -> Option<Vec<i64>> {
+    let id = format!("datum.{letter}");
+    let decided_none = analysis["table"]["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|r| r["id"] == id && r["state"] == "decided_none");
+    if decided_none {
+        return None;
+    }
+    let mut answers = answers.clone();
+    if answers.get(&id).is_some_and(|v| !truthy(v)) {
+        answers.remove(&id);
+    }
+    let qs = rules::questions(analysis, &answers).ok()?;
+    let q = qs.iter().find(|q| q.id == id)?;
+    if q.basis.contains(rules::datums::TOLERANCED_FACE) {
+        return None;
+    }
+    let faces: Vec<i64> = q
+        .default
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_i64)
+        .collect();
+    (!faces.is_empty()).then_some(faces)
+}
+
+/// A datum asked empty because its default face is the face an added requirement citing it
+/// tolerances (`rules::datums::TOLERANCED_FACE`): each question whose frame would cite it without
+/// that requirement (an off-axis position from A|B) is named, as it is now measured without it.
+fn lost_to_a_toleranced_face(
+    analysis: &Value,
+    answers: &Map<String, Value>,
+    qs: &[rules::Question],
+) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for q in qs {
+        let Some(letter) = q.id.strip_prefix("datum.").filter(|l| l.len() == 1) else {
+            continue;
+        };
+        if !q.basis.contains(rules::datums::TOLERANCED_FACE) {
+            continue;
+        }
+        let cites = |extra: &Map<String, Value>| {
+            extra
+                .get("datums")
+                .and_then(Value::as_array)
+                .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
+        };
+        // The plan without the requirements citing it: the letter's default and its frames.
+        let mut without = answers.clone();
+        without.retain(|key, extra| {
+            !(key.starts_with(extras::PREFIX) && extra.as_object().is_some_and(cites))
+        });
+        let others = rules::questions(analysis, &without)?;
+        let default: Vec<i64> = others
+            .iter()
+            .find(|o| o.id == q.id)
+            .and_then(|o| o.default.as_ref())
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+            .unwrap_or_default();
+        let on: Vec<&String> = extras::given(answers)
+            .into_iter()
+            .filter(|(_, extra)| {
+                cites(extra)
+                    && face_ids(extra.get("faces"))
+                        .iter()
+                        .any(|f| default.contains(f))
+            })
+            .map(|(key, _)| key)
+            .collect();
+        let Some(key) = on.first() else { continue };
+        let faces = default
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        for lost in others.iter().filter(|o| {
+            o.frame
+                .as_deref()
+                .is_some_and(|f| f.split('|').any(|x| x == letter))
+                && qs.iter().any(|now| now.id == o.id)
+        }) {
+            let frame = lost.frame.as_deref().unwrap_or_default();
+            let left: Vec<&str> = frame.split('|').filter(|x| *x != letter).collect();
+            out.push(problem(
+                "warning",
+                format!(
+                    "The {} is measured from {} alone, not {frame}: datum {letter}'s default face \
+                     ({faces}) is the face {key} tolerances, so {letter} is not proposed; choose \
+                     datum {letter} to measure it from {frame}.",
+                    lost.label(),
+                    left.join("|")
+                ),
+                Value::from(lost.faces.clone()),
+                &lost.id,
+            ));
+        }
     }
     Ok(out)
 }

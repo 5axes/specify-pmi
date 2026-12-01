@@ -2376,9 +2376,9 @@ fn general_length_suggestions_can_be_accepted_declined_and_removed() {
     };
     let part = load(&corpus.join("gramel/GRM-05_depth_lock_bolt.step"), None).unwrap();
     let declined = "length:planes:2-3";
-    // The plan states plane 8 by the overall length from plane 3 (quiddity's turned envelope),
-    // not a second length from datum B (2-8).
-    let accepted = ["length:planes:2-5", "length:planes:3-8"];
+    // Nothing cites the shoulder (2), so it is not datum B and the lengths run from the flat end
+    // face 3; the plan states plane 8 by the overall length from it (quiddity's turned envelope).
+    let accepted = ["length:planes:3-5", "length:planes:3-8"];
     let offered: Vec<Value> = table(&part)["rows"]
         .as_array()
         .unwrap()
@@ -2413,6 +2413,43 @@ fn general_length_suggestions_can_be_accepted_declined_and_removed() {
     let state = table(&reload(&output.bytes));
     assert_eq!(row(&state, accepted[0])["state"], "gap");
     assert_eq!(row(&state, accepted[1])["state"], "stated");
+}
+
+/// A file saved before an uncited shoulder stopped being datum B, with B removed and GRM-05's
+/// length to plane 5 declined: it stored the answer under the row measured from the shoulder
+/// (2-5). The plan now measures plane 5 from the end face (3-5). The saved "none" follows its
+/// row (the same plane 5, along the same axis): it is resumed under 3-5, the move is reported,
+/// and the row stays decided, not reopened.
+#[test]
+fn a_declined_length_saved_under_the_shoulders_row_follows_it_to_the_end_face() {
+    let Some(corpus) = common::corpus_dir() else {
+        return;
+    };
+    let part = load(&corpus.join("gramel/GRM-05_depth_lock_bolt.step"), None).unwrap();
+    let a = api::analyse(&part).unwrap();
+    let given = json!({"part.material": "Steel", "datum.B": [], "length:planes:3-5": "none"});
+    let given = given.as_object().unwrap();
+    let intent = api::apply(&a, given, true).unwrap();
+    // Stored as the earlier origin's row was: under 2-5.
+    let mut stored = given.clone();
+    let declined = stored.remove("length:planes:3-5").unwrap();
+    stored.insert("length:planes:2-5".into(), declined);
+    let bytes = common::whole_intent::write_bytes(part.bytes.to_vec(), &[(intent, Some(stored))])
+        .unwrap()
+        .0;
+    let analysis = api::analyse(&reload(&bytes)).unwrap();
+    let resume = &analysis["resume"];
+    assert_eq!(
+        resume["followed"],
+        json!([["length:planes:2-5", "length:planes:3-5"]]),
+        "{resume:#}"
+    );
+    assert_eq!(resume["answers"]["length:planes:3-5"], "none");
+    assert!(resume["answers"].get("length:planes:2-5").is_none());
+    assert_eq!(
+        row(&analysis["table"], "length:planes:3-5")["state"],
+        "decided_none"
+    );
 }
 
 #[test]
@@ -2998,4 +3035,75 @@ fn a_removal_beside_a_fill_or_a_call_out_on_another_row_writes_both() {
         .unwrap_or_else(|| panic!("{length:?} in {existing}"));
     assert_eq!(dimension["value"], 2.5);
     assert_eq!(dimension["upper"], 0.05);
+}
+
+/// The thumbwheel saved with every suggestion accepted: nothing cites its shoulder, so the file
+/// states datum A only, and accepting B's empty suggestion stores nothing. Reopened, an added
+/// requirement citing B (the end face parallel to it) brings the shoulder as B, written with
+/// it, on the edit-list path Save, the panel and the command use. Never "unchanged".
+#[test]
+fn a_requirement_citing_b_after_accept_all_writes_the_shoulder_as_b() {
+    let part = fixture("parts/GRM-03_thumbwheel_drive_screw.step");
+    let end = json!({"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]});
+    let offered: Vec<Value> = table(&part)["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "gap" && !r["suggestion"].is_null())
+        .map(|r| r["id"].clone())
+        .collect();
+    assert!(offered.contains(&json!("datum.B")));
+    let without_b: Vec<Value> = offered
+        .iter()
+        .filter(|id| *id != "datum.B")
+        .cloned()
+        .collect();
+    for accepted in [offered, without_b] {
+        let first = applied(
+            &part,
+            json!({"fill": {"part.material": "Steel"}, "accept_suggestions": accepted}),
+        );
+        let saved = reload(&first.bytes);
+        let analysis = api::analyse(&saved).unwrap();
+        assert_eq!(row(&analysis["table"], "datum.A")["state"], "stated");
+        assert_eq!(row(&analysis["table"], "datum.B")["state"], "gap");
+        // B's empty suggestion is not stored: B is free to return.
+        assert!(analysis["resume"]["answers"].get("datum.B").is_none());
+        let second = applied(&saved, json!({"fill": {"extra.end": end}}));
+        assert!(!second.unchanged, "{:?}", second.outcome.unchanged);
+        assert!(
+            second.outcome.unchanged.is_empty(),
+            "{:?}",
+            second.outcome.unchanged
+        );
+        assert!(
+            second.report.not_written.is_empty(),
+            "{:?}",
+            second.report.not_written
+        );
+        let back = api::analyse(&reload(&second.bytes)).unwrap();
+        assert_eq!(row(&back["table"], "datum.B")["state"], "stated");
+        assert_eq!(row(&back["table"], "datum.B")["faces"], json!([0]));
+        let types: Vec<&str> = back["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["type"].as_str())
+            .collect();
+        assert!(types.iter().any(|t| t.contains("arallelism")), "{types:?}");
+    }
+    // B removed by the person (filled empty): a requirement citing it is refused, saying to
+    // fill datum.B, never written without it nor named unchanged.
+    let first = applied(
+        &part,
+        json!({"fill": {"part.material": "Steel", "datum.B": []}}),
+    );
+    let saved = reload(&first.bytes);
+    let failures = refused(&saved, json!({"fill": {"extra.end": end}}));
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.end\"]"
+            && f.reason.contains("cites datum B")
+            && f.reason.contains("fill datum.B in the same list")),
+        "{failures:?}"
+    );
 }

@@ -6,6 +6,86 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **An inspection balloon takes the clear spot nearest its callout** (the 3D view). The placer tried
+  every spot slid along its callout (up to eight steps) before any one step further out, so on
+  GRM-03 with quiddity 0.7.0-rc.8's layout balloon 7 stood 7.8 balloon heights along its dimension
+  (3.33 from its text) though a clear spot 3.6 heights from the callout was free. The spots are
+  now tried nearest first.
+
+- **Before Save, each callout Save writes is drawn where the file Save writes draws it** (#348;
+  quiddity and haecceity 0.7.0-rc.8). For a part with no PMI
+  presentation of its own, in millimetres or inches:
+  - The live scene plans the answers Save writes with Save's own plan (`writer::apply::plan`: the
+    plan `writer::apply` writes, not written), so the requirements, their notation and their
+    characteristic numbers are Save's. Before, it planned every answer shown, suggestions among
+    them: it showed numbers Save does not write (13 on the plate where Save writes 9, #10–#13
+    with no #9) and notation it does not write ("46" on the bent bracket where, with the general
+    tolerance only suggested, Save writes "46 ±0.3").
+  - What Save writes is laid out as Save lays it out (quiddity's one layout engine), and
+    everything else shown — suggestions, answers Save holds back with their general dimensions,
+    and a notes block of the suggested part settings — is laid out around it
+    (`generated_around`), never moving it. On the bent bracket the stacked dimensions no longer
+    sit one tier (3.19 mm) further out before Save; on the plate, GRM-01, the thumbwheel and the
+    bracket every numbered callout is drawn where the saved file draws it, to 1e-6 mm, and on
+    NIST CTC-05 (inches) to the file's own precision (2e-5 mm).
+  - A suggestion no spot clear of what Save writes was found for is still drawn, at the best spot
+    available, and named in the scene's `placement_warnings`; none was on the parts tried.
+
+  Outside that scope: a file with its own PMI presentation (foreign callouts or source
+  placements) is drawn as before (every answer planned and laid out together beside the file's
+  own graphics), and can differ from what Save writes, because the writer places new callouts
+  around the file's existing ones, which that layout does not see. Known (quiddity 0.7.0-rc.8):
+  on CTC-05 with only the part settings left open, the position frames of the two linear hole
+  patterns are written elsewhere than the kernel's preview lays them out (28.2 and 161.5 mm).
+
+- **A turned part's shoulder datum B is proposed only when a tolerance cites it.** A datum is
+  identified only where a tolerance refers to it (ISO 5459, ASME Y14.5), so with position
+  tolerances B is proposed while something's datum frame names it: an off-axis hole positioned
+  from A|B, an added requirement citing B, or a C the person gives. A coaxial hole, positioned from
+  A alone (the GRM-03 thumbwheel's M2), and a tolerance on the shoulder itself (perpendicularity or
+  axial runout to A) do not; neither does a length measured from the shoulder, which is a dimension
+  origin. Otherwise datum B is asked empty, saying why, so Specify's own default no longer earns
+  a note on B. The decision is remade from the answers
+  each time: a hole's function or an added requirement answered after the datums brings B back. A
+  B the person chooses is kept, and noted when no geometric tolerance refers to it (the note now
+  says so, rather than "not used", for any letter). In ± mode the shoulder is
+  still proposed, as the face lengths are measured from. Without B the thumbwheel's lengths are
+  planned from its end face. With no datum on an axis, quiddity's planner (release tag
+  v0.7.0-rc.7) measures from the flat end of the axis, so a part whose
+  min end is curved (cgb203) keeps its lengths without B. Re-based, none lost: GRM-05's lengths
+  run from its end face 3 (14, 19, 32) instead of the shoulder 2 (14, 5) and 3 (32); the pin's
+  plane 2 is 12 from end face 6, not 20 from the shoulder 1; LM10UU's four groove lengths are
+  from end face 9, not 11; face_grooves' plane 8 is 6.75 from the ends 0, 4, not 6.5 from 2.
+  GRM-02, the thumbwheel, threaded_connector_109 and the assembly's pin lose only datum B (and
+  its number). Those parts also lose datum.B.control, B's perpendicularity control, which is
+  asked only for a B: GRM-05 is answered with 16 answers, not 17; threaded_connector_109 asks
+  18 questions, not 19; LM10UU has 22 characteristics, not 23. Datum B suggested empty with a
+  datum.B answer of `[]` now agrees with the plan (the file's table suggested the shoulder while
+  the lengths were planned without it). The empty B is a suggestion, not an answer: taking the
+  defaults, or accepting its suggestion in an edit list, does not store it, so a position or
+  added requirement that later cites the shoulder brings B back (on Save and the command's edit
+  lists too: the shoulder is written as B with the requirement); a B the person empties stays
+  none, its question saying so, and an added requirement citing it is refused, saying to fill
+  datum.B in the same list, never reported unchanged; one it brings is reported ("datum B added
+  on face(s) 0 for fill[…]"). A file whose only datum is A on the seat axis (as Specify now writes
+  such a part) is offered the shoulder as B once something cites it; a file whose A is anything
+  else proposes no letter, in its questions and its table alike, and never a face the file's
+  datums are on. A secondary or tertiary datum's default is never the face an added requirement
+  citing it tolerances (the plate's C under a perpendicularity of face 0): it is asked empty,
+  saying why, and the requirement waits for it (refused on an edit list, "datum C's default face
+  is the face being toleranced; choose datum.C"; on an edit list A too, which the plan keeps,
+  warning it is measured from itself). A position that would cite such a datum but loses it is
+  named in the problems: "The Ø1.7 hole position is measured from A alone, not A|B: datum B's
+  default face (8) is the face extra.sq tolerances, so B is not proposed; choose datum B to
+  measure it from A|B." On a file that already has PMI, a requirement citing a datum the file
+  lacks says what Save does when Save brings the datum ("The parallelism you added is measured
+  from datum B; Save will add datum B on face(s) 0. It is not drawn before Save on a file that
+  already has PMI."), and that it has no faces and will not be written where Save cannot. An edit list accepting the datum's suggestion beside the requirement
+  citing it fills its default; one whose accepted or filled lengths that datum would re-base
+  (no longer planned, or planned from the datum rather than the face the accepted suggestion
+  named: the thumbwheel's 0-13, "5.7 ±0.1 from face 13") is refused, naming them. A declined length
+  saved under the shoulder's row by a file saved before this (GRM-05's 2-5) follows its row to the
+  end face's (3-5) when the file is opened, and the move is reported.
 - **Inspection balloons no longer sit on each other across the part** (the 3D view). Each balloon was
   kept clear only of balloons whose 3D boxes it met and of callouts within a text height of its own
   plane, so a balloon on the plate's bottom face and one on its top face, 4 mm apart, could cover each

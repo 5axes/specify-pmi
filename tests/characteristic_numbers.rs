@@ -465,10 +465,16 @@ fn foreign_pmi_append_keeps_original_bytes_and_numbers_and_adds_no_equal_require
     let views = haecceity::pmi::read(&doc, std::slice::from_ref(&first.definition))
         .unwrap()
         .saved_views;
-    let [view] = views.as_slice() else {
-        panic!("one Notes saved view expected, got {views:?}")
-    };
-    assert_eq!(view.name, "Notes");
+    // quiddity 0.7.0-rc.8: the written "PMI callouts" view has a camera, so it reads back as a
+    // saved view too, beside the Notes view.
+    let names: Vec<_> = views.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(
+        names.iter().filter(|n| **n == "Notes").count(),
+        1,
+        "{views:?}"
+    );
+    assert!(names.contains(&"PMI callouts"), "{views:?}");
+    let view = views.iter().find(|v| v.name == "Notes").unwrap();
     let mut camera = BTreeSet::new();
     let mut pending = vec![view.camera];
     while let Some(id) = pending.pop() {
@@ -933,8 +939,9 @@ fn first_shaft_walk_uses_front_shoulders_then_end_on_holes_and_side_width() {
             // planes 10 and 8 from the flats 2, 6 (4.9, 1.9), the curved end (faces 0, 1, at
             // its tangent, #314) 7.4 from the flats, and planes 12 and 4 from that end (6.375,
             // 1.625), where general.rs measured 12 from 4.
+            // No datum B: every position is from A alone, so nothing cites the end seat 7, 11
+            // (the norm). It is still the lengths' origin, as the axis's flat end.
             ("datum", "A", &[0], &[]),
-            ("datum", "B", &[7, 11], &[]),
             ("dimension", "Location_LinearDistance", &[10], &[2, 6]),
             ("dimension", "Location_LinearDistance", &[0, 1], &[2, 6]),
             ("dimension", "Location_LinearDistance", &[5], &[7, 11]),
