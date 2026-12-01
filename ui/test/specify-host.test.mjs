@@ -118,6 +118,13 @@ test('Save accepting defaults writes what the defaults answer; without it, only 
   assert.equal(defaulted.fill['part.material'], 'Steel');
 });
 
+test('a host whose Save writes the defaults tells the review so: its suggestions are accepted (#371)', async () => {
+  const plain = await hostOn(file('plate.step', plate), { answers: { 'part.material': 'Steel' } });
+  const defaulted = await hostOn(file('plate.step', plate), { answers: { 'part.material': 'Steel' }, acceptDefaults: true });
+  assert.equal(plain.reviewProps().keepsDefaults, undefined);
+  assert.equal(defaulted.reviewProps().keepsDefaults, true);
+});
+
 test('accepted defaults write the general dimensions and the empty decisions, as a 0.2 answers file does', async () => {
   const host = await hostOn(file('plate.step', plate), { answers: {}, acceptDefaults: true });
   const accepted = await client.acceptDefaults(file('plate.step', plate), {});

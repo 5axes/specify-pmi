@@ -186,6 +186,14 @@ async function noneNeeded(page, id) {
   await answerPart(page, id, 'None');
   await check(listedEdit(page, id)).toContainText('None needed');
 }
+/** Each numbered Characteristics row's ink, as its number cell is marked (#371). */
+async function characteristicInks(page) {
+  await page.getByRole('tab', { name: /^Characteristics \(\d+\)$/ }).click();
+  const inks = await page.locator('.pmi-lab-rows table tbody tr:not(.general-summary) td:has(> .bal)').evaluateAll(tds =>
+    tds.map(td => (td.classList.contains('planned') ? 'unsaved' : td.classList.contains('suggested') ? 'suggested' : td.classList.contains('infile') ? 'file' : 'none')));
+  await page.getByRole('tab', { name: /^Review/ }).click();
+  return inks;
+}
 /** Feature question ``id``, its row opened (the row head lists its questions). */
 async function openQuestion(page, id) {
   await panelReady(page);
@@ -525,6 +533,16 @@ try {
     await check(card(page, 'part.general_tolerance').locator('.btns button').first()).toHaveText('✓ 2768-m');
     await check(allListed(page)).toHaveCount(0);
     await check(page.locator('.spec-bar')).toContainText('No changes yet. Nothing is written until Save.');
+    // #371: three inks, in the view, the notes and the table alike: dark blue, in the file;
+    // purple, suggested but not accepted; amber, accepted but not saved. The bare part states nothing.
+    const overlay = page.locator('.app-view [data-drawn-graphics]');
+    const drawnItems = async () => ((await overlay.getAttribute('data-drawn-items')) ?? '').split('\n').filter(Boolean);
+    await check.poll(async () => (await drawnItems()).length).toBeGreaterThan(0);
+    await check.poll(async () => (await drawnItems()).filter((l) => !l.endsWith(' #9d4fb5')), { message: 'every suggestion on a bare part is drawn in the suggested purple' }).toEqual([]);
+    await check(page.locator('.app-view .pmi-lab-partnotes li:not(.suggested)')).toHaveCount(0);
+    await check(page.locator('.app-view .pmi-lab-partnotes li.suggested')).not.toHaveCount(0);
+    await check(page.locator('.app-view .pmi-lab-legend .pmi-lab-legend-item')).toHaveText(['In the file', 'Suggested, not accepted', 'Accepted, not saved']);
+    assert.deepEqual([...new Set((await characteristicInks(page)))], ['suggested'], 'every characteristic of a bare part is a suggestion');
     // Save with nothing edited writes nothing, and says so (the mock-up's "Nothing to save.").
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await check(page.locator('.spec-bar')).toContainText('Nothing to save.');
@@ -552,6 +570,10 @@ try {
     await keep(page, 'part.surface_finish');
     await check(allListed(page)).toHaveCount(2);
     await check(page.locator('.app-dirty')).toBeVisible();
+    // Accepted, not saved: the notes kept turn amber, the rest stay suggested (#371).
+    await check(page.locator('.app-view .pmi-lab-partnotes li.unsaved')).toHaveCount(2);
+    await check(page.locator('.app-view .pmi-lab-partnotes li.unsaved').filter({ hasText: /3\.2/ })).toHaveCount(1);
+    await check(page.locator('.app-view .pmi-lab-partnotes li.suggested')).not.toHaveCount(0);
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     await check(allListed(page)).toHaveCount(0);
     await check(card(page, 'part.edges')).toBeVisible();
@@ -652,6 +674,10 @@ try {
     await check(allListed(page)).toHaveCount(5);
     await check(page.locator('.app-dirty')).toBeVisible();
     if (shots) await page.screenshot({ path: join(shots, 'panel-edits.png') });
+    // #371: what is accepted is amber in the view and the table, what is only suggested purple.
+    await check.poll(drawnItems).toContain('datum:A #b84a00');
+    await check.poll(drawnItems).toContain('position:holes:13 #b84a00');
+    assert.ok((await characteristicInks(page)).includes('unsaved'), 'an accepted characteristic is amber in the table');
     // The exports stay those of the file as saved, not the unsaved edits.
     await inspectSaved(page, specified, plainSave);
     await save(page, server, 2);
@@ -667,6 +693,8 @@ try {
     await check(material(page)).toHaveAttribute('data-state', 'stated');
     await check(material(page)).toContainText('Aluminium 6082-T6 (from the file)');
     await check(page.locator('.app-dirty')).toHaveCount(0);
+    // Saved: what was accepted is in the file, dark blue in the view (#371).
+    await check.poll(drawnItems).toContain('datum:A #0c36c0');
     await assertExportsFromSaved(page, edited);
     // Change: a change of limits keeps its number.
     const position = 'hole.position:holes:14.15';

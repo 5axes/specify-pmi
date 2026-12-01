@@ -129,6 +129,8 @@
   /* The part shows through it, and is turned from it, but for its heading and notes' links. */
   pointer-events: none; }
 .pmi-lab-partnotes li.unsaved { color: #b84a00; }
+/* Suggested, not accepted (#371): the 3D view's suggested purple. */
+.pmi-lab-partnotes li.suggested { color: #9d4fb5; }
 .pmi-lab-partnotes summary, .pmi-lab .pmi-lab-partnotes li button { pointer-events: auto; }
 /* The heading in capitals; the notes come in capitals but for their values (noteStatements). */
 .pmi-lab-partnotes summary { padding: 2px 0 6px; cursor: pointer; list-style: none; text-transform: uppercase; }
@@ -226,6 +228,9 @@
   vertical-align: middle; }
 /* A number Save has not written yet is marked as an unsaved callout is. */
 .pmi-lab .pmi-lab-table td.planned .bal { border-color: #b84a00; color: #b84a00; -webkit-text-fill-color: #1a1d21; }
+.pmi-lab .pmi-lab-table td.infile .bal { border-color: #0c36c0; color: #0c36c0; -webkit-text-fill-color: #1a1d21; }
+/* A suggestion not accepted: its number ringed in the suggested purple, as its callout (#371). */
+.pmi-lab .pmi-lab-table td.suggested .bal { border-color: #9d4fb5; color: #9d4fb5; -webkit-text-fill-color: #1a1d21; }
 .pmi-lab .pmi-lab-dim .bal.planned { border-color: #b84a00; color: #b84a00; }
 /* On the part, the ring takes the label's colour; the number stays dark. */
 .pmi-lab .pmi .bal { color: inherit; }
@@ -290,9 +295,6 @@
 .pmi-lab-rules { margin: 10px 12px; padding-left: 8px; border-left: 2px solid #d4c7ef; color: #5d5470; font-size: 12px;
   display: grid; gap: 3px; }
 .pmi-lab-datums .sg { color: #7b5cc4; font-size: 10.5px; font-style: italic; }
-/* On the part: a suggestion is drawn dashed until it is kept or changed. */
-.pmi-lab .pmi.default .fcf, .pmi-lab .pmi.default .datum, .pmi-lab .pmi.default .fcf span { border-style: dashed; }
-.pmi-lab .pmi.default .pmi-in { font-style: italic; }
 .pmi-lab-problems { display: grid; gap: 5px; padding: 0 12px 10px; background: #fff; border-bottom: 1px solid #d9dee4; }
 .pmi-lab .pmi-lab-problems .problem { text-align: left; font-size: 12px; padding: 6px 8px; border-radius: 4px;
   border: 1px solid #e1e5ea; border-left-width: 3px; background: #fff; }
@@ -383,7 +385,6 @@
 /* Labels on the part */
 .pmi-lab .pmi { position: relative; white-space: nowrap; font-size: 11.5px; font-weight: 600; pointer-events: none;
   font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 2px #fff; }
-.pmi-lab .pmi.default { opacity: .85; }
 .pmi-lab .pmi.hidden { display: none; }
 /* Drawn PMI text: as the file or drafting layout places it. */
 .pmi-lab .pmi-drawn { white-space: pre; font-size: 11.5px; pointer-events: none;
@@ -409,6 +410,7 @@
 .pmi-lab-legend-swatch { display: inline-block; width: 14px; height: 2.5px; border-radius: 1px; }
 .pmi-lab-legend-swatch.unsaved { background: #b84a00; }
 .pmi-lab-legend-swatch.infile { background: #0c36c0; }
+.pmi-lab-legend-swatch.suggested { background: #9d4fb5; }
 .pmi-lab-show-bar { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 10px;
   max-width: 100%; padding: 3px 9px; border: 1px solid #d9dee4; border-radius: 5px;
   background: rgba(255, 255, 255, 0.92);
