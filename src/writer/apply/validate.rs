@@ -261,6 +261,9 @@ impl edits::FileState for WithChoices<'_> {
     fn file_item(&self, id: &str) -> bool {
         self.table.file_item(id)
     }
+    fn numbers(&self, id: &str) -> Option<Vec<u64>> {
+        self.table.numbers(id)
+    }
 }
 
 /// Each added requirement the list fills (`extra.<name>`), planned on its own, against what the
@@ -407,6 +410,30 @@ pub(super) fn validated(
         }
     }
     outcome.failures.extend(limits(&list));
+    // An answer is written, reported as not written or waiting, refused, or the file's own
+    // already. One named unchanged on a row this list takes out whole would be none of these
+    // once the removals are written: refuse it rather than drop it (#350).
+    for section in ["fill", "change", "accept_suggestions"] {
+        for entry in &outcome.unchanged {
+            let Some(id) = entry
+                .strip_prefix(section)
+                .and_then(|rest| rest.strip_prefix('['))
+                .and_then(|rest| rest.strip_suffix(']'))
+                .and_then(|id| serde_json::from_str::<String>(id).ok())
+            else {
+                continue;
+            };
+            if edits::removes_all_of(&list, &state, &id) {
+                outcome.failures.push(entry_failure(
+                    entry.clone(),
+                    format!(
+                        "the list removes every requirement stating {id}, so this answer \
+                         would not be written; send it again on its own"
+                    ),
+                ));
+            }
+        }
+    }
     outcome.applicable = outcome.failures.is_empty();
     (list, outcome)
 }

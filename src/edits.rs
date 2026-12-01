@@ -264,6 +264,27 @@ pub trait FileState {
     fn file_item(&self, _id: &str) -> bool {
         false
     }
+    /// The characteristic numbers of the requirements stating `id`, or `None` when it is not
+    /// stated or one of them has no number.
+    fn numbers(&self, _id: &str) -> Option<Vec<u64>> {
+        None
+    }
+}
+
+/// Whether `list` takes out every requirement stating `id` (each by its number, or the row
+/// whole by its id): after the removals the feature-and-kind is a gap, so a fill in the same
+/// list fills it (#350).
+pub fn removes_all_of(list: &EditList, state: &dyn FileState, id: &str) -> bool {
+    if !matches!(state.kind(id), Some(KindState::Stated { .. })) {
+        return false;
+    }
+    list.items.remove_ids.contains(id)
+        || state.numbers(id).is_some_and(|numbers| {
+            !numbers.is_empty()
+                && numbers
+                    .iter()
+                    .all(|n| list.items.remove.contains(&Number(*n)))
+        })
 }
 
 /// A file state held in memory: for tests, and until the feature table exists.
@@ -274,6 +295,15 @@ pub struct MemoryState {
 }
 
 impl FileState for MemoryState {
+    fn numbers(&self, id: &str) -> Option<Vec<u64>> {
+        let numbers: Vec<u64> = self
+            .requirements
+            .iter()
+            .filter(|(_, r)| r.feature.as_deref() == Some(id))
+            .map(|(n, _)| *n)
+            .collect();
+        (!numbers.is_empty()).then_some(numbers)
+    }
     fn kind(&self, id: &str) -> Option<KindState> {
         self.kinds.get(id).cloned()
     }
@@ -686,6 +716,9 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
         let entry = key("fill", id);
         match state.kind(id) {
             None => failures.push(unknown_id(entry, id)),
+            // The list takes out every requirement stating it: a gap once they are gone, so
+            // the fill is written after the removals (#350).
+            Some(KindState::Stated { .. }) if removes_all_of(list, state, id) => {}
             Some(KindState::Stated { value: stated }) => {
                 // A fill equal to what the file states does nothing (Paul, 2026-11-20).
                 if same_for(id, &stated, value) {
@@ -896,7 +929,7 @@ pub fn validate(list: &EditList, state: &dyn FileState) -> Outcome {
     }
 
     failures.extend(contradictions(list));
-    failures.extend(item_contradictions(list, &requirements));
+    failures.extend(item_contradictions(list, &requirements, state));
     Outcome {
         well_formed: true,
         checked_against_file: true,
@@ -973,10 +1006,12 @@ fn contradictions(list: &EditList) -> Vec<Failure> {
 
 /// A requirement changed or removed by number whose feature-and-kind the list also fills,
 /// changes or accepts (or, for a change, decides none): two entries for one requirement.
-/// Removing a requirement and deciding its feature-and-kind none is not a contradiction.
+/// Removing a requirement and deciding its feature-and-kind none is not a contradiction; nor is
+/// removing every requirement stating a feature-and-kind and filling it.
 fn item_contradictions(
     list: &EditList,
     requirements: &BTreeMap<Number, Requirement>,
+    state: &dyn FileState,
 ) -> Vec<Failure> {
     let by_id = sections(list);
     let mut out = Vec::new();
@@ -985,8 +1020,11 @@ fn item_contradictions(
             let Some(feature) = requirements.get(n).and_then(|r| r.feature.as_deref()) else {
                 return;
             };
+            // Removing every requirement of a row and filling it is filling the gap the
+            // removals leave (#350).
+            let refilled = removes_all_of(list, state, feature);
             for verb in by_id.get(feature).into_iter().flatten() {
-                if !allowed.contains(verb) {
+                if !allowed.contains(verb) && !(refilled && *verb == "fill") {
                     out.push(failure(
                     format!("{} and {}", key(section, &n.to_string()), key(verb, feature)),
                     format!(
@@ -1005,7 +1043,7 @@ fn item_contradictions(
     }
     for id in &list.items.remove_ids {
         for verb in by_id.get(id.as_str()).into_iter().flatten() {
-            if *verb != "none" {
+            if *verb != "none" && !(*verb == "fill" && removes_all_of(list, state, id)) {
                 out.push(failure(
                     format!("{} and {}", removal_entry(id), key(verb, id)),
                     format!(
@@ -1102,6 +1140,21 @@ impl FileState for crate::feature_table::FeatureTable {
 
     fn file_item(&self, id: &str) -> bool {
         self.file_pmi.iter().any(|r| r.id.as_deref() == Some(id))
+    }
+
+    fn numbers(&self, id: &str) -> Option<Vec<u64>> {
+        let row = self
+            .row(id)
+            .filter(|r| r.state == crate::feature_table::State::Stated)?;
+        row.requirements
+            .iter()
+            .map(|r| {
+                r.number
+                    .as_deref()
+                    .and_then(|n| n.strip_prefix('#'))
+                    .and_then(|n| n.parse().ok())
+            })
+            .collect()
     }
 }
 

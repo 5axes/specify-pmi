@@ -51,4 +51,4 @@ export function editsSaver(store: Pick<AnswersStore, 'settled' | 'get'>, session
   };
 }
 
-export { waitingOf, type WaitingAnswer } from '../src/specify/host/waiting.ts';
+export { notWrittenOf, notWrittenRow, waitingOf, type NotWritten, type WaitingAnswer } from '../src/specify/host/waiting.ts';
