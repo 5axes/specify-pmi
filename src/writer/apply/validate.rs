@@ -360,6 +360,97 @@ pub(super) fn dependent_questions(
     dependent
 }
 
+/// The answers the list and the file's stored choices give together.
+pub(super) fn list_answers(
+    list: &EditList,
+    table: &FeatureTable,
+    analysis: &Json,
+) -> Map<String, Json> {
+    let mut answers = remaining_choices(analysis, &list.clear);
+    answers.extend(list.fill.iter().map(|(id, v)| (id.clone(), v.clone())));
+    answers.extend(list.change.iter().map(|(id, c)| (id.clone(), c.to.clone())));
+    for id in &list.none {
+        answers.insert(id.clone(), none_answer(table, id));
+    }
+    answers
+}
+
+/// An added requirement that cites a datum the file does not state, and the list does not
+/// give, takes that datum's default with it (a turned part's shoulder as B, the library's
+/// rule): the default is filled in the list, so it is written with the requirement. One with no
+/// default is refused, saying which datum to fill: never written without the datum it is
+/// measured from, nor named unchanged.
+fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> Vec<Failure> {
+    let extras: Map<String, Json> = list
+        .fill
+        .iter()
+        .filter(|(id, _)| is_extra(id))
+        .map(|(id, v)| (id.clone(), v.clone()))
+        .collect();
+    let Ok(letters) = crate::extras::cited(&extras) else {
+        // A malformed requirement is refused with its reason by the rules.
+        return Vec::new();
+    };
+    let in_file = |letter: &str| {
+        table
+            .row(&format!("datum.{letter}"))
+            .is_some_and(|row| row.state == State::Stated)
+    };
+    let missing: Vec<&String> = letters
+        .iter()
+        .filter(|l| {
+            let id = format!("datum.{l}");
+            !in_file(l) && !list.fill.get(&id).is_some_and(crate::rules::truthy)
+        })
+        .collect();
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let answers = list_answers(list, table, analysis);
+    let questions = crate::rules::questions(&bare(analysis), &answers).unwrap_or_default();
+    let mut failures = Vec::new();
+    for letter in missing {
+        let id = format!("datum.{letter}");
+        // Given empty, in this list or decided in the file: the person removed it.
+        let removed = answers.contains_key(&id)
+            || table
+                .row(&id)
+                .is_some_and(|row| row.state == State::DecidedNone);
+        let default = questions
+            .iter()
+            .find(|q| q.id == id)
+            .and_then(|q| q.default.clone())
+            .filter(crate::rules::truthy);
+        match default {
+            // Not where the person gave it empty: a B they removed stays removed.
+            Some(faces) if !removed => {
+                list.fill.insert(id, faces);
+            }
+            _ => {
+                let citing: Vec<String> = extras
+                    .iter()
+                    .filter(|(_, extra)| {
+                        extra["datums"]
+                            .as_array()
+                            .is_some_and(|ds| ds.iter().any(|d| d.as_str() == Some(letter)))
+                    })
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in citing {
+                    failures.push(entry_failure(
+                        edits::key("fill", &key),
+                        format!(
+                            "it cites datum {letter}, which the file does not state; fill {id} \
+                             in the same list"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    failures
+}
+
 pub(super) fn validated(
     loaded: &LoadedPart,
     list: &EditList,
@@ -369,6 +460,7 @@ pub(super) fn validated(
     fielded: &BTreeSet<String>,
 ) -> (EditList, Outcome) {
     let mut list = edits::normalise(list, table);
+    let cited = cited_datums(&mut list, table, analysis);
     let same = same_as_stated(loaded, &mut list, table, analysis, fielded);
     let state = WithChoices {
         table,
@@ -381,6 +473,7 @@ pub(super) fn validated(
     };
     let done = already_removed(loaded, &mut list, &state);
     let mut outcome = edits::validate(&list, &state);
+    outcome.failures.extend(cited);
     outcome.entries += same.len() + done.len();
     outcome.unchanged.extend(same);
     outcome.unchanged.extend(done);

@@ -1939,3 +1939,54 @@ fn questions_refuses_an_analysis_of_a_newer_schema() {
         refused.stderr
     );
 }
+
+/// The command's write takes the same edit lists as Save: the thumbwheel saved with every
+/// suggestion accepted (datum A only, nothing cites its shoulder), then an added requirement
+/// citing B: the shoulder is written as B with it, not reported unchanged.
+#[test]
+fn write_brings_the_shoulder_as_b_for_a_requirement_citing_it() {
+    let dir = scratch("cited-b");
+    let input = common::fixtures().join("parts/GRM-03_thumbwheel_drive_screw.step");
+    let a = api::analyse_file(&input, None).unwrap();
+    let offered: Vec<Value> = a["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "gap" && !r["suggestion"].is_null())
+        .map(|r| r["id"].clone())
+        .collect();
+    let first = dir.join("first.json");
+    save(
+        &first,
+        &json!({"fill": {"part.material": "Steel"}, "accept_suggestions": offered}),
+    );
+    let saved = dir.join("saved.step");
+    let ran = run(&["write", &s(&input), &s(&first), "-o", &s(&saved)]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let second = dir.join("second.json");
+    save(
+        &second,
+        &json!({"fill": {"extra.end": {"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]}}}),
+    );
+    let out = dir.join("out.step");
+    let ran = run(&["write", &s(&saved), &s(&second), "-o", &s(&out)]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let back = api::analyse_file(&out, None).unwrap();
+    let b = back["table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "datum.B")
+        .unwrap();
+    assert_eq!(b["state"], "stated", "{b}");
+    assert!(
+        back["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"].as_str().is_some_and(|t| t.contains("arallelism"))),
+        "{}",
+        back["existing"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

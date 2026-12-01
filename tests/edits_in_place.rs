@@ -3036,3 +3036,74 @@ fn a_removal_beside_a_fill_or_a_call_out_on_another_row_writes_both() {
     assert_eq!(dimension["value"], 2.5);
     assert_eq!(dimension["upper"], 0.05);
 }
+
+/// The thumbwheel saved with every suggestion accepted: nothing cites its shoulder, so the file
+/// states datum A only, and accepting B's empty suggestion stores nothing. Reopened, an added
+/// requirement citing B (the end face parallel to it) brings the shoulder as B, written with
+/// it, on the edit-list path Save, the panel and the command use. Never "unchanged".
+#[test]
+fn a_requirement_citing_b_after_accept_all_writes_the_shoulder_as_b() {
+    let part = fixture("parts/GRM-03_thumbwheel_drive_screw.step");
+    let end = json!({"faces": [13], "kind": "parallelism", "value": "0.05", "datums": ["B"]});
+    let offered: Vec<Value> = table(&part)["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["state"] == "gap" && !r["suggestion"].is_null())
+        .map(|r| r["id"].clone())
+        .collect();
+    assert!(offered.contains(&json!("datum.B")));
+    let without_b: Vec<Value> = offered
+        .iter()
+        .filter(|id| *id != "datum.B")
+        .cloned()
+        .collect();
+    for accepted in [offered, without_b] {
+        let first = applied(
+            &part,
+            json!({"fill": {"part.material": "Steel"}, "accept_suggestions": accepted}),
+        );
+        let saved = reload(&first.bytes);
+        let analysis = api::analyse(&saved).unwrap();
+        assert_eq!(row(&analysis["table"], "datum.A")["state"], "stated");
+        assert_eq!(row(&analysis["table"], "datum.B")["state"], "gap");
+        // B's empty suggestion is not stored: B is free to return.
+        assert!(analysis["resume"]["answers"].get("datum.B").is_none());
+        let second = applied(&saved, json!({"fill": {"extra.end": end}}));
+        assert!(!second.unchanged, "{:?}", second.outcome.unchanged);
+        assert!(
+            second.outcome.unchanged.is_empty(),
+            "{:?}",
+            second.outcome.unchanged
+        );
+        assert!(
+            second.report.not_written.is_empty(),
+            "{:?}",
+            second.report.not_written
+        );
+        let back = api::analyse(&reload(&second.bytes)).unwrap();
+        assert_eq!(row(&back["table"], "datum.B")["state"], "stated");
+        assert_eq!(row(&back["table"], "datum.B")["faces"], json!([0]));
+        let types: Vec<&str> = back["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["type"].as_str())
+            .collect();
+        assert!(types.iter().any(|t| t.contains("arallelism")), "{types:?}");
+    }
+    // B removed by the person (filled empty): a requirement citing it is refused, saying to
+    // fill datum.B, never written without it nor named unchanged.
+    let first = applied(
+        &part,
+        json!({"fill": {"part.material": "Steel", "datum.B": []}}),
+    );
+    let saved = reload(&first.bytes);
+    let failures = refused(&saved, json!({"fill": {"extra.end": end}}));
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.end\"]"
+            && f.reason.contains("cites datum B")
+            && f.reason.contains("fill datum.B in the same list")),
+        "{failures:?}"
+    );
+}

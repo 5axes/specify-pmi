@@ -44,7 +44,9 @@ pub(super) fn planned_states(
         && value
             .as_str()
             .is_some_and(|text| text.trim_start().starts_with('±'));
-    if (!asked && toleranced)
+    // An added requirement the rules plan nothing for (it cites a datum there is none of) is
+    // not the file's own either: it is written or refused, never named unchanged.
+    if (!asked && (toleranced || super::validate::is_extra(id)))
         || (asked && states.iter().all(|(what, _)| what.starts_with("datum ")))
     {
         return Vec::new();

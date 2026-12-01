@@ -136,7 +136,17 @@ pub(super) fn applied_pmi(
     let choices_asked = choice_questions(&table, &analysis);
     let dependent = dependent_questions(&list, &table, &analysis);
     let mut no_suggestion: Vec<String> = Vec::new();
+    // An uncited shoulder's empty B is a suggestion, not a choice: accepting it stores nothing,
+    // so B comes back once something cites the shoulder (as taking the defaults does).
+    let uncited_b = list.accept_suggestions.contains("datum.B")
+        && crate::rules::questions(&bare(&analysis), &list_answers(&list, &table, &analysis))
+            .unwrap_or_default()
+            .iter()
+            .any(|q| q.id == "datum.B" && q.basis == crate::rules::datums::UNCITED_SHOULDER);
     for id in &list.accept_suggestions {
+        if uncited_b && id == "datum.B" {
+            continue;
+        }
         let suggestion = table
             .row(id)
             .and_then(|r| r.suggestion.clone())

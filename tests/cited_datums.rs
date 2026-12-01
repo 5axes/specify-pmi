@@ -313,6 +313,11 @@ fn an_accepted_uncited_shoulder_comes_back_when_a_position_later_cites_it() {
         answers(json!({"datum.A": [0], "datum.B": [], "hole.function:holes:5": function}));
     let intent = full(&removed);
     assert!(intent.datums.iter().all(|d| d["letter"] != "B"));
+    // Its question says why nothing is measured from B: it was removed, not that nothing would.
+    let basis = q(&questions(&a, &removed).unwrap(), "datum.B")
+        .basis
+        .clone();
+    assert!(basis.starts_with("Datum B was removed"), "{basis}");
 }
 
 /// The thumbwheel accepted (nothing cites its shoulder), saved and reopened: its file states

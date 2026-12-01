@@ -691,6 +691,14 @@ pub(crate) fn datum_questions(
             format!("Which face(s), hole or boss is datum {letter}? (empty for none)")
         };
         let (basis, source) = match letter {
+            // Removed by the person: nothing is measured from it because it is gone, which an
+            // off-axis position would otherwise be.
+            'B' if uncited_shoulder && answers.contains_key("datum.B") => (
+                "Datum B was removed, so positions and other tolerances are measured from A \
+                 alone. Choose a face to measure them from B again."
+                    .to_string(),
+                &sources::DATUM_NONE,
+            ),
             'B' if uncited_shoulder => (UNCITED_SHOULDER.to_string(), &sources::DATUM_NONE),
             _ if default.is_empty() => (String::new(), &sources::DATUM_NONE),
             'A' => (basis_a.clone(), source_a),
