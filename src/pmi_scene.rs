@@ -278,12 +278,9 @@ impl Scene {
                 .filter_map(|(id, d)| match d.kind {
                     pmi::DimensionKind::Size { feature, .. }
                         if graphics.items.get(id).is_some_and(|items| {
-                            items.iter().any(|g| {
-                                g.name
-                                    .split_once('×')
-                                    .and_then(|(n, _)| n.trim().parse::<usize>().ok())
-                                    .is_some_and(|n| n > 1)
-                            })
+                            items
+                                .iter()
+                                .any(|g| leading_count(&g.name).is_some_and(|n| n > 1))
                         }) =>
                     {
                         Some(faces(feature))
@@ -1465,6 +1462,25 @@ fn note_notation(semantic: &Semantic, metadata: &mut Map<String, Value>) {
     }
 }
 
+/// The count a patterned item's name leads with: "4× ⌀5.5 H11" is 4. Only digits then "× " are
+/// a count, so a chamfer's "2×45°" is not one.
+fn leading_count(name: &str) -> Option<usize> {
+    let (n, _) = name.split_once("× ")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| n.parse().ok())
+        .flatten()
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_leading_n_times_and_space_is_a_count() {
+    assert_eq!(leading_count("4× ⌀5.5 H11"), Some(4));
+    assert_eq!(leading_count("12× ⌀3"), Some(12));
+    assert_eq!(leading_count("2×45°"), None);
+    assert_eq!(leading_count("0.5 × 45°"), None);
+    assert_eq!(leading_count("⌖ ⌀0.1 A B"), None);
+}
+
 fn encode(
     semantic: &Semantic,
     graphics: presentation::Presentation,
@@ -1483,7 +1499,7 @@ fn encode(
                 .get(id)
                 .into_iter()
                 .flatten()
-                .find_map(|g| g.name.split_once('×')?.0.trim().parse::<usize>().ok())
+                .find_map(|g| leading_count(&g.name))
                 .filter(|&n| n > 1);
             meta["notation"] = json!(count.map_or(text.clone(), |n| format!("{n}× {text}")));
         }
