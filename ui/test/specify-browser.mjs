@@ -54,10 +54,13 @@ try {
     await check(material.locator('td').nth(1)).toHaveText('14');
     const download = (name) => inspectionDownload(page, name);
     const csv = readFileSync(await download('Inspection list (CSV)'), 'utf8');
+    // Nothing cites the shoulder, so it is not datum B: planes 3, 5 and 9 are measured from the flat end
+    // (33.6, 27.2, 1.5 from 2 left faces), not from B (4, 10.4, 36.1).
     const expected = [
       'M2×0.4-6H', '⌖ ⌀0.2', 'M4×0.7-6H', '⌖ ⌀0.25',
-      '6.375 from datum A', '1.625 from datum A', '4 from datum B', '10.4 from datum B', '36.1 from datum B',
+      '6.375 from datum A', '1.625 from datum A',
       '7.4 from 2 bottom faces', '4.9 from 2 bottom faces', '1.9 from 2 bottom faces', '37.6 from 2 left faces',
+      '33.6 from 2 left faces', '27.2 from 2 left faces', '1.5 from 2 left faces',
       'Material: Steel', 'General tolerance: ISO 2768-m', 'Surface finish: Ra 3.2', 'Edges: Break sharp edges 0.2 max',
     ];
     assert.deepEqual(csv.trimEnd().split('\n').slice(1).map((line) => [line.split(',')[0], line.split(',')[3]]), expected.map((text, i) => [String(i + 1), text]));
@@ -199,16 +202,17 @@ try {
     await page.close();
   }
   // #338: an info note is counted as a note, in the info style, not as a problem; its chip unfolds
-  // the row holding its line, scrolls the line into view and focuses it.
+  // the row holding its line, scrolls the line into view and focuses it. GRM-05's one note is on its
+  // datum A (the shaft's was on its shoulder B, which is no longer proposed while nothing cites it).
   {
-    const page = await openPage(false, 'test/fixtures/gramil_shaft_before.step.gz');
+    const page = await openPage(false, 'test/fixtures/grm05_depth_lock_bolt.step.gz');
     const review = panel(page).locator('.pmi-lab-review');
     await check(review.getByRole('button', { name: '1 note' })).toHaveClass(/\binfo\b/);
     await check(review.getByRole('button', { name: /problem/ })).toHaveCount(0);
     await panel(page).locator('.pmi-lab-rows').evaluate((box) => { box.scrollTop = box.scrollHeight; });
     await review.getByRole('button', { name: '1 note' }).click();
     await check(panel(page).locator('.pmi-lab-row-head', { hasText: 'Datums' })).toHaveAttribute('aria-expanded', 'true');
-    const line = panel(page).locator('.problem.info', { hasText: 'Datum B is not used' });
+    const line = panel(page).locator('.problem.info', { hasText: 'No geometric tolerance refers to datum A' });
     await check(line).toBeFocused();
     await check(line).toBeInViewport();
     await page.close();

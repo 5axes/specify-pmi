@@ -478,10 +478,11 @@ try {
     const { context, page, requests } = await load(shown.url, '.diff-summary');
     await check(page.getByRole('tab', { name: 'What changed' })).toHaveAttribute('aria-selected', 'true');
     await check(page.locator('.app-path')).toHaveText(`${oldFile} → ${newFile}`);
-    // What to check: the new file's requirements on the four holes resized Ø3 → Ø3.4. (Before
-    // ADR P11 a third decision asked the new Ø8 entry hole's question; diff asks no questions.)
-    assert.deepEqual(opened.report.check.map(c => c.requirement), ['⌀3.4 H11', '⌖ ⌀0.2Ⓜ A B C']);
-    await check(page.locator('.app-decision')).toHaveText(['Check: ⌀3.4 H11', 'Check: ⌖ ⌀0.2Ⓜ A B C']);
+    // What to check: the new file's requirements on the four holes resized Ø3 → Ø3.4, the size
+    // with its count as haecceity writes it (quiddity 0.7.0-rc.7). (Before ADR P11 a third
+    // decision asked the new Ø8 entry hole's question; diff asks no questions.)
+    assert.deepEqual(opened.report.check.map(c => c.requirement), ['4× ⌀3.4 H11', '⌖ ⌀0.2Ⓜ A B C']);
+    await check(page.locator('.app-decision')).toHaveText(['Check: 4× ⌀3.4 H11', 'Check: ⌖ ⌀0.2Ⓜ A B C']);
     // The new Ø8 entry hole has ⌀8 and its locations stated in the new file, so no feature is
     // listed as new with nothing stated.
     assert.equal(opened.report.new_unstated, undefined, 'the Ø8 hole has requirements stated');
