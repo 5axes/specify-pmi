@@ -425,9 +425,9 @@ fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> V
         // a citing requirement's faces): a datum cannot be the face toleranced from it.
         let on_toleranced = question
             .is_some_and(|q| q.basis.contains(crate::rules::datums::TOLERANCED_FACE))
-            // Not the primary: as the rules, a requirement on A's own face is warned instead.
-            || letter_char != 'A'
-                && default
+            // A too: Save never writes a requirement measured from itself (the plan only warns,
+            // keeping A, as every frame depends on it).
+            || default
                 .as_ref()
                 .and_then(Json::as_array)
                 .is_some_and(|faces| {
@@ -446,8 +446,46 @@ fn cited_datums(list: &mut EditList, table: &FeatureTable, analysis: &Json) -> V
         let reason = match default {
             // Not where the person gave it empty: a B they removed stays removed.
             Some(faces) if !removed && !on_toleranced => {
-                list.fill.insert(id, faces);
-                continue;
+                // The datum re-plans the lengths measured from it: one this list accepts or fills
+                // as the table offered it (from another face) would no longer be planned.
+                let mut with_it = answers.clone();
+                with_it.insert(id.clone(), faces.clone());
+                let planned: BTreeSet<String> = crate::rules::questions(&bare(analysis), &with_it)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|q| q.id)
+                    .collect();
+                let rebased: Vec<&String> = list
+                    .accept_suggestions
+                    .iter()
+                    .chain(list.fill.keys())
+                    .filter(|row| {
+                        crate::rules::general_rows::is_id(row) && !planned.contains(row.as_str())
+                    })
+                    .collect();
+                if rebased.is_empty() {
+                    // Accepted in the same list: its suggestion, given the list, is this default.
+                    list.accept_suggestions.remove(&id);
+                    list.fill.insert(id, faces);
+                    continue;
+                }
+                let on = faces
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| f.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let rows = rebased
+                    .iter()
+                    .map(|r| r.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "it cites datum {letter}, which the file does not state; its default (face(s) \
+                     {on}) would measure {rows} from {letter}, not as this list accepts them: fill \
+                     {id} in the same list with the lengths it offers"
+                )
             }
             _ if on_toleranced && !removed => {
                 format!("datum {letter}'s default face is the face being toleranced; choose {id}")

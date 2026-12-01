@@ -1208,11 +1208,14 @@ pub(crate) fn build_with_depths(
                 Some(a) => {
                     q.default.clone_from(&a.default);
                     q.basis.clone_from(&a.basis);
+                    q.faces.clone_from(&a.faces);
                     true
                 }
-                // The letter itself keeps its row, suggesting none; its controls go.
+                // The letter itself keeps its row, suggesting none (and on no face); its
+                // controls go.
                 None if !rest.contains('.') => {
                     q.default = Some(Value::Array(Vec::new()));
+                    q.faces.clear();
                     true
                 }
                 None => false,

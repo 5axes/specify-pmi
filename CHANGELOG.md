@@ -41,7 +41,11 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   datums are on. A secondary or tertiary datum's default is never the face an added requirement
   citing it tolerances (the plate's C under a perpendicularity of face 0): it is asked empty,
   saying why, and the requirement waits for it (refused on an edit list, "datum C's default face
-  is the face being toleranced; choose datum.C"). A declined length
+  is the face being toleranced; choose datum.C"; on an edit list A too, which the plan keeps,
+  warning it is measured from itself). A position that would cite such a datum but loses it is
+  named in the problems. An edit list accepting the datum's suggestion beside the requirement
+  citing it fills its default; one whose accepted lengths that datum would re-base is refused,
+  naming them. A declined length
   saved under the shoulder's row by a file saved before this (GRM-05's 2-5) follows its row to the
   end face's (3-5) when the file is opened, and the move is reported.
 - **Inspection balloons no longer sit on each other across the part** (the 3D view). Each balloon was

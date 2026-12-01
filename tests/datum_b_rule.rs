@@ -371,24 +371,18 @@ fn saved_with_a_on_the_seat_axis_offers_the_shoulder_once_cited() {
 
 #[test]
 fn saved_with_a_on_a_flat_face_never_suggests_b_on_it() {
-    // A on the shoulder face 0: the file proposes no letter, and never A's own face.
+    // A on the shoulder face 0: the file proposes no letter, and never A's own face; its B row
+    // suggests none, on no face, and B is not asked even when something cites it.
     let saved = saved(json!({"fill": {"part.material": "Steel", "datum.A": [0]}}));
     let back = api::analyse(&saved).unwrap();
-    if let Some(b) = row(&back, "datum.B") {
-        assert!(
-            !b["suggestion"]
-                .as_array()
-                .is_some_and(|s| s.contains(&json!(0))),
-            "{b}"
-        );
-    }
+    let b = row(&back, "datum.B").unwrap();
+    assert_eq!(b["suggestion"], json!([]), "{b}");
+    assert_eq!(b["faces"], json!([]), "{b}");
     let stored = with(
         api::with_stored(&back, &Map::new()),
         json!({"extra.end": end()}),
     );
-    if let Some(b) = b_default(&back, &stored) {
-        assert!(!b.as_array().unwrap().contains(&json!(0)), "{b}");
-    }
+    assert!(q(&questions(&back, &stored).unwrap(), "datum.B").is_none());
 }
 
 #[test]
@@ -427,4 +421,156 @@ fn bare_face_the_primary_on_its_toleranced_face_stays_and_is_warned() {
         &given,
         "on datum A's own faces, so it is measured from itself"
     ));
+}
+
+/// The plate (prismatic) saved with A only: no letter is proposed, so a requirement citing B is
+/// refused, saying to fill it.
+#[test]
+fn saved_prismatic_with_a_only_refuses_a_requirement_citing_b() {
+    let plate = fixture("parts/plate.step");
+    let saved = reload(
+        &applied(
+            &plate,
+            json!({"fill": {"part.material": "Steel", "datum.A": [2]}}),
+        )
+        .bytes,
+    );
+    let failures = refused(
+        &saved,
+        json!({"fill": {"extra.p": {"faces": [3], "kind": "parallelism", "value": "0.05", "datums": ["B"]}}}),
+    );
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.p\"]"
+            && f.reason.contains("fill datum.B in the same list")),
+        "{failures:?}"
+    );
+}
+
+/// Save never writes a requirement measured from itself, A included: the plate's parallelism of
+/// face 2 citing A, whose default is face 2, is refused. (The plan keeps A and warns, as every
+/// frame depends on A.)
+#[test]
+fn save_refused_the_primary_s_default_on_the_face_toleranced() {
+    let plate = fixture("parts/plate.step");
+    let failures = refused(
+        &plate,
+        json!({"fill": {"part.material": "Steel", "extra.p":
+            {"faces": [2], "kind": "parallelism", "value": "0.05", "datums": ["A"]}}}),
+    );
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.p\"]"
+            && f.reason == "datum A's default face is the face being toleranced; choose datum.A"),
+        "{failures:?}"
+    );
+}
+
+/// Accepting datum B's suggestion in the list that adds a requirement citing B: B's suggestion,
+/// given that list, is the shoulder, so the list fills it (not "B twice"). With every other
+/// suggestion accepted too, the lengths the table offered from face 13 would be measured from B
+/// once B is there: the list is refused naming them, never written otherwise than accepted.
+#[test]
+fn save_defaulted_accepting_b_in_the_list_that_cites_it() {
+    let part = thumbwheel();
+    let offered = offered(&part);
+    assert!(offered.contains(&json!("datum.B")));
+    let lengths = |id: &Value| id.as_str().is_some_and(|id| id.starts_with("length:"));
+    let without_lengths: Vec<Value> = offered.iter().filter(|id| !lengths(id)).cloned().collect();
+    let out = applied(
+        &part,
+        json!({"fill": {"part.material": "Steel", "extra.end": end()},
+            "accept_suggestions": without_lengths}),
+    );
+    let back = api::analyse(&reload(&out.bytes)).unwrap();
+    assert_eq!(row(&back, "datum.B").unwrap()["faces"], json!([0]));
+    assert!(
+        back["existing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"].as_str().is_some_and(|t| t.contains("arallel")))
+    );
+    let failures = refused(
+        &part,
+        json!({"fill": {"part.material": "Steel", "extra.end": end()},
+            "accept_suggestions": offered}),
+    );
+    assert!(
+        failures.iter().any(|f| f.entry == "fill[\"extra.end\"]"
+            && f.reason.contains("would measure")
+            && f.reason.contains("length:planes:11-13")
+            && f.reason
+                .contains("fill datum.B in the same list with the lengths it offers")),
+        "{failures:?}"
+    );
+    assert!(
+        !failures
+            .iter()
+            .any(|f| f.reason.contains("same feature-and-kind")),
+        "{failures:?}"
+    );
+}
+
+/// A position that would cite B, losing it because B's default is the face a requirement citing
+/// B tolerances, is named in the problems (string_post: holes:5, off the axis).
+#[test]
+fn bare_refused_a_position_losing_b_is_named() {
+    let Some(root) = common::corpus_dir() else {
+        return;
+    };
+    let a = api::analyse_file(&root.join("gramel/string_post.step"), None).unwrap();
+    let given = map(json!({"datum.A": [0],
+        "extra.sq": {"faces": [8], "kind": "perpendicularity", "value": "0.02", "datums": ["B"]}}));
+    let qs = questions(&a, &given).unwrap();
+    assert_eq!(q(&qs, "datum.B").unwrap().default, Some(json!([])));
+    assert_eq!(
+        q(&qs, "hole.position:holes:5").unwrap().frame.as_deref(),
+        Some("A")
+    );
+    assert!(
+        warned(
+            &a,
+            &given,
+            "hole.position:holes:5 is measured from A alone, not A|B: datum B's default face (8) is the face extra.sq tolerances"
+        ),
+        "{:?}",
+        problems(&a, &given).unwrap()
+    );
+}
+
+/// An assembly's parts follow the same rule, part by part: the pin (turned, its shoulder
+/// uncited) is asked B empty, and a requirement citing B brings its shoulder 6; the plate
+/// (prismatic) brings its default B, face 1.
+#[test]
+fn assembly_parts_follow_the_rule_part_by_part() {
+    let assembly = common::fixtures().join("parts/assembly.step");
+    let pin = load(&assembly, Some(1)).unwrap();
+    let a = api::analyse(&pin).unwrap();
+    assert_eq!(b_default(&a, &Map::new()), Some(json!([])));
+    let out = applied(
+        &pin,
+        json!({"fill": {"part.material": "Steel", "extra.end":
+            {"faces": [1], "kind": "parallelism", "value": "0.05", "datums": ["B"]}}}),
+    );
+    assert!(
+        out.report
+            .written
+            .iter()
+            .any(|w| w.starts_with("datum B added on face(s) 6 for")),
+        "{:?}",
+        out.report.written
+    );
+    let plate = load(&assembly, Some(0)).unwrap();
+    let out = applied(
+        &plate,
+        json!({"fill": {"part.material": "Steel", "extra.p":
+            {"faces": [3], "kind": "parallelism", "value": "0.05", "datums": ["B"]}}}),
+    );
+    assert!(
+        out.report
+            .written
+            .iter()
+            .any(|w| w.starts_with("datum B added on face(s) 1 for")),
+        "{:?}",
+        out.report.written
+    );
 }
