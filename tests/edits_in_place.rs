@@ -2415,6 +2415,43 @@ fn general_length_suggestions_can_be_accepted_declined_and_removed() {
     assert_eq!(row(&state, accepted[1])["state"], "stated");
 }
 
+/// A file saved before an uncited shoulder stopped being datum B, with B removed and GRM-05's
+/// length to plane 5 declined: it stored the answer under the row measured from the shoulder
+/// (2-5). The plan now measures plane 5 from the end face (3-5). The saved "none" follows its
+/// row (the same plane 5, along the same axis): it is resumed under 3-5, the move is reported,
+/// and the row stays decided, not reopened.
+#[test]
+fn a_declined_length_saved_under_the_shoulders_row_follows_it_to_the_end_face() {
+    let Some(corpus) = common::corpus_dir() else {
+        return;
+    };
+    let part = load(&corpus.join("gramel/GRM-05_depth_lock_bolt.step"), None).unwrap();
+    let a = api::analyse(&part).unwrap();
+    let given = json!({"part.material": "Steel", "datum.B": [], "length:planes:3-5": "none"});
+    let given = given.as_object().unwrap();
+    let intent = api::apply(&a, given, true).unwrap();
+    // Stored as the earlier origin's row was: under 2-5.
+    let mut stored = given.clone();
+    let declined = stored.remove("length:planes:3-5").unwrap();
+    stored.insert("length:planes:2-5".into(), declined);
+    let bytes = common::whole_intent::write_bytes(part.bytes.to_vec(), &[(intent, Some(stored))])
+        .unwrap()
+        .0;
+    let analysis = api::analyse(&reload(&bytes)).unwrap();
+    let resume = &analysis["resume"];
+    assert_eq!(
+        resume["followed"],
+        json!([["length:planes:2-5", "length:planes:3-5"]]),
+        "{resume:#}"
+    );
+    assert_eq!(resume["answers"]["length:planes:3-5"], "none");
+    assert!(resume["answers"].get("length:planes:2-5").is_none());
+    assert_eq!(
+        row(&analysis["table"], "length:planes:3-5")["state"],
+        "decided_none"
+    );
+}
+
 #[test]
 fn filling_an_unowned_hole_location_preserves_imported_pmi() {
     let part = fixture("spindle.step");
