@@ -18,8 +18,11 @@ SIBLING = "pzfreo/draftwright"
 KERNEL = "pzfreo/quiddity"
 # Its name before the 2026-11-03 rename; GitHub redirects it, and released siblings still use it.
 FORMER_KERNEL = "pzfreo/quiddity-rust"
-# The reviewed kernel: release tag v0.7.0-rc.7.
-REQUIRED_PIN = ("tag", "v0.7.0-rc.7")
+# Which kernel release Specify ships on is the release manager's decision, made at release time:
+# pull-request and push CI accept any pin (a candidate's rev, a tag). Only a release requires that
+# both kernel crates are pinned to one quiddity release tag (--require-release-tag, run by
+# release-check.yml), so a release is never cut from a rev pin by accident.
+RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 
 
 def api(path):
@@ -74,6 +77,15 @@ def check_wasm_pin(local, manifest=ROOT / "crates/specify-pmi-wasm/Cargo.toml"):
         raise ValueError("WASM haecceity must use the same source and pin as the root crate")
 
 
+def check_release_pin(local):
+    """A release ships on one quiddity release tag: both kernel crates pinned to the same tag."""
+    if len(set(local.values())) != 1:
+        raise ValueError(f"the kernel crates are pinned differently: {describe(local)}")
+    kind, value = next(iter(local.values()))
+    if kind != "tag" or not RELEASE_TAG.fullmatch(value):
+        raise ValueError(f"a release needs the kernel pinned to a quiddity release tag, not {kind} {value}")
+
+
 def resolve(pin):
     kind, value = pin
     if kind == "rev" and re.fullmatch(r"[0-9a-fA-F]{40}", value):
@@ -115,11 +127,22 @@ def main():
     parser.add_argument("--manifest", type=Path, default=ROOT / "Cargo.toml")
     parser.add_argument("--release", help="on mismatch append a Kernel note to this Specify release with gh release edit")
     parser.add_argument("--repository", default=os.environ.get("GH_REPO", "pzfreo/specify-pmi"))
+    parser.add_argument("--require-release-tag", action="store_true",
+                        help="fail unless both kernel crates (and the WASM crate) use one quiddity release tag; offline")
     args = parser.parse_args()
+    if args.require_release_tag:
+        try:
+            local = pins(tomllib.loads(args.manifest.read_text()))
+            check_release_pin(local)
+            if args.manifest.resolve() == (ROOT / "Cargo.toml").resolve():
+                check_wasm_pin(local)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"::error::Kernel pin: {error}")
+            return 1
+        print(f"Kernel pinned to a release tag: {describe(local)}")
+        return 0
     try:
         local = pins(tomllib.loads(args.manifest.read_text()))
-        if any(pin != REQUIRED_PIN for pin in local.values()):
-            warning(f"Expected both kernel crates pinned to {REQUIRED_PIN}: {describe(local)}")
         if args.manifest.resolve() == (ROOT / "Cargo.toml").resolve():
             check_wasm_pin(local)
         tag = latest_release(SIBLING)
