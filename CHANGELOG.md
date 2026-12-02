@@ -48,7 +48,7 @@ Specify 0.4.0 hands all of its geometry to quiddity and haecceity 0.7.0. Every d
 - **Outline and level lengths are General dimensions**, not Basic; holes keep their Basic locations from the datum planes.
 - **Tilted faces follow the part's process**: dimensioned along their normal on machined, printed and sheet-metal parts; within 5° treated as draft on moulded and cast parts. A part whose process is not stated is machined.
 - **"Hide callouts facing away" is off by default**: a callout on the far side is drawn as seen from behind.
-- **The layout is the same on every platform**: the browser and native builds give the same mesh and the same placement.
+- **Layout choices no longer depend on rounding**, and the browser and native builds gave the same mesh and the same placement on the parts compared.
 
 ### For hosts (`@draftwright/specify-ui`, the Rust crate, Python)
 
