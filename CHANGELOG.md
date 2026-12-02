@@ -16,6 +16,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
   that do not converge, the meshes unchanged.
 
+- **A bolt circle no longer stops the review** (#361). On a part whose hole pattern is located by
+  its bolt circle (the cadgenbench flanged spool, position tolerances), the review failed with "a
+  size has no 'upper'" while Save would write: the "sized twice" check took the bolt circle's basic
+  ⌀90 for a second size of the holes it locates, and could not word it. A basic size is exact and
+  is no longer counted, and a warning that cannot be worded no longer stops the review.
+
 - **Callouts look the same before and after Save.** Before Save, the 3D view replaced the engine's
   text strokes with its own text in IBM Plex Mono, sized per callout with a floor and a ceiling, so
   the face and the sizes changed at Save (0.4.0-rc.6, GRM-03). Now Specify's callouts are drawn by
