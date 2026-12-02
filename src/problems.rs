@@ -241,11 +241,13 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
     }
 
     // Two sizes on one diameter (a fit asked for and one called out, say) would both be
-    // written, and disagree.
+    // written, and disagree. A basic size is not one of them: it is exact, a pattern's bolt
+    // circle say, and sits on its holes' faces beside their own size (#361).
     let sizes: Vec<&Map<String, Value>> = intent
         .requirements
         .iter()
         .filter(|r| r.get("kind").and_then(Value::as_str) == Some("size"))
+        .filter(|r| r.get("basic").and_then(Value::as_bool) != Some(true))
         .collect();
     let size_faces: Vec<HashSet<i64>> = sizes
         .iter()
@@ -257,11 +259,18 @@ pub fn problems(analysis: &Value, answers: &Map<String, Value>) -> Result<Vec<Va
         };
         // j ranges over sizes of this same list.
         let earlier = sizes[j];
-        let twice = format!("{} and {}", size_text(earlier)?, size_text(later)?);
-        let nominal = later
-            .get("nominal")
-            .and_then(Value::as_f64)
-            .ok_or_else(|| Error::Invalid("a size has no 'nominal'".to_string()))?;
+        // A warning that cannot be worded must not take the review down: say what it can.
+        let Some(nominal) = later.get("nominal").and_then(Value::as_f64) else {
+            continue;
+        };
+        let worded = |r: &Map<String, Value>| {
+            size_text(r).unwrap_or_else(|_| {
+                r.get("nominal")
+                    .and_then(Value::as_f64)
+                    .map_or_else(|| "a size".to_string(), |n| format!("⌀{}", g(n)))
+            })
+        };
+        let twice = format!("{} and {}", worded(earlier), worded(later));
         let question = |r: &Map<String, Value>| r.get("question").filter(|q| truthy(q)).map(str_of);
         let about = question(later)
             .or_else(|| question(earlier))

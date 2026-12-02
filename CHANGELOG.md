@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **`specify-pmi --version` prints the version.** `specify-pmi --version` (or `-V`) prints
+  "specify-pmi" and the version, for example `specify-pmi 0.4.0-rc.6`, and exits without
+  needing a command (#363).
+
 - **Built on quiddity and haecceity 0.7.0-rc.9**: saving again keeps the part's one "PMI
   callouts" view (quiddity#418: a save that changed something added another numbered view and
   left the old ones empty); the saved view's camera looks at the part from the front, so the
@@ -20,6 +24,12 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   drawn as before. Every balloon on Specify's callouts is one size: the height of a frame's text.
   A file saved by an earlier version, or reopened under another kernel version, can still place
   balloons differently (quiddity#431 will report this itself).
+
+- **A bolt circle no longer stops the review** (#361). On a part whose hole pattern is located by
+  its bolt circle (the cadgenbench flanged spool, position tolerances), the review failed with "a
+  size has no 'upper'" while Save would write: the "sized twice" check took the bolt circle's basic
+  ⌀90 for a second size of the holes it locates, and could not word it. A basic size is exact and
+  is no longer counted, and a warning that cannot be worded no longer stops the review.
 
 - **Callouts look the same before and after Save.** Before Save, the 3D view replaced the engine's
   text strokes with its own text in IBM Plex Mono, sized per callout with a floor and a ceiling, so
