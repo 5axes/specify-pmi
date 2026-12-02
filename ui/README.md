@@ -64,7 +64,7 @@ beside it, so a host passes nothing. Two things the host's build must allow:
   `optimizeDeps: { exclude: ['@draftwright/specify-ui'] }`. Production builds need nothing.
 - **Content Security Policy**: the engine needs `'wasm-unsafe-eval'` in `script-src`, and `worker-src 'self'`.
 
-**The font**: the package loads none. The notes and drawn PMI use the CSS variable `--specify-mono-font`, else
+**The font**: the package loads none. The notes block and the balloon numbers use the CSS variable `--specify-mono-font` (drawn callouts are the engine's strokes), else
 `'IBM Plex Mono'` if the host has loaded it (Draftwright drawings' lettering, SIL OFL), else the system monospace.
 A host sets its own with, for example, `:root { --specify-mono-font: 'JetBrains Mono', monospace; }`.
 

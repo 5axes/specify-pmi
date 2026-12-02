@@ -565,6 +565,71 @@ test('drawn layer: amber items and the notes block are drawn whatever the Show m
   }
 });
 
+test('a callout is drawn with the same strokes before and after Save: the engine\'s text, not a second face (GRM-03 thread)', async () => {
+  const bytes = readFileSync(new URL('../../tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step', import.meta.url));
+  const fill = { 'hole.function:holes:14.15': 'tapped:M2', 'hole.full_thread:holes:14.15': '6.5' };
+  const eng = new wasm.IntentEngine('GRM-03_thumbwheel_drive_screw.step', bytes);
+  let before; let after;
+  try {
+    before = drawnFromScene(JSON.parse(eng.pmiScene(JSON.stringify({ answers: fill })))).value;
+    after = drawnFromScene(JSON.parse(wasm.pmiScene(eng.editFile(JSON.stringify({ fill })).bytes()))).value;
+  } finally { eng.free?.(); }
+  const thread = (d) => d.presentation.items['thread:holes:14.15']?.[0];
+  const [planned, saved] = [thread(before), thread(after)];
+  assert.ok(planned && saved, 'the thread callout is drawn before and after Save');
+  assert.equal(planned.source, 'generated');
+  assert.equal(saved.source, 'file');
+  assert.ok(planned.polylineRoles.includes('text'), 'the engine lays out the text as strokes before Save');
+  assertNear(saved.polylines, planned.polylines, 'the saved callout is the planned one, stroke for stroke');
+
+  // The 3D view draws every one of those strokes before Save, its text's included, and no text in another face.
+  const { THREE, createDrawnLayer } = await bundleSpecifyRuntime();
+  const prevDocument = globalThis.document;
+  globalThis.document = fakeDom();
+  try {
+    // Seen square to the callout's plane (edge-on it would be hidden).
+    const [nx, ny, nz] = planned.textPlacements[0].normal;
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(100 * nx, 100 * ny, 100 * nz);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const scene = new THREE.Scene();
+    const nav = { scene, camera, diagonal: 100, size: () => [800, 600], onFrame() {} };
+    for (const [graphic, links] of [[planned, before.links], [saved, after.links]]) {
+      const container = globalThis.document.createElement('div');
+      const layer = createDrawnLayer(nav, container, { onClick() {} });
+      layer.set({ presentation: { items: { 'thread:holes:14.15': [graphic] }, unlinked: [], semanticIds: [], planes: [], views: [] }, links });
+      layer.setVisible(true);
+      layer.filter({ default: true, existing: true, general: true }, false);
+      assert.equal(Number(container.dataset.drawnPolylines), graphic.polylines.filter((l) => l.length > 1).length, `${graphic.source}: every stroke drawn`);
+      assert.equal(scene.children.filter((o) => o.isCSS2DObject).length, 0, `${graphic.source}: no text set in a font`);
+      assert.equal(container.dataset.drawnTexts, graphic.source === 'generated' ? '1' : '0');
+      layer.dispose();
+    }
+  } finally {
+    globalThis.document = prevDocument;
+  }
+});
+
+test('a held full-thread depth is drawn by its thread callout, not as a fallback label of its own (GRM-03 "6.5")', () => {
+  const file = {
+    drawn: {
+      presentation: { items: { 'thread:holes:14.15': [{ id: 'g', source: 'generated', name: 'M2×0.4-6H ↧ 6.5', polylines: [], triangles: [], text: [] }] }, unlinked: [] },
+      links: { 'thread:holes:14.15': { faces: [], status: 'gap', question: 'hole.function:holes:14.15' } },
+    },
+    labels: new Map(),
+  };
+  const pending = new Map([['hole.full_thread:holes:14.15', { kind: 'fill', id: 'hole.full_thread:holes:14.15', value: '6.5', text: '6.5' }]]);
+  const { coveredQuestions, unsavedItems } = scenePendingState(file, pending);
+  assert.ok(coveredQuestions.has('hole.function:holes:14.15'));
+  assert.ok(coveredQuestions.has('hole.full_thread:holes:14.15'), 'the depth is covered by the thread callout');
+  assert.ok(unsavedItems.has('thread:holes:14.15'), 'a held depth turns its thread callout amber');
+  // The file's own callout (a reopened file) still says the saved depth: a changed one keeps its label.
+  const saved = { ...file, drawn: { ...file.drawn, presentation: { ...file.drawn.presentation, items: { 'thread:holes:14.15': [{ ...file.drawn.presentation.items['thread:holes:14.15'][0], source: 'file' }] } } } };
+  const reopened = scenePendingState(saved, new Map([['hole.full_thread:holes:14.15', { kind: 'change', id: 'hole.full_thread:holes:14.15', value: '4', text: '4' }]]));
+  assert.ok(!reopened.coveredQuestions.has('hole.full_thread:holes:14.15'), 'a changed depth on a file\'s callout is not covered');
+});
+
 test('hole callouts preserve fit class and tolerance text matching the engine (GRM-01 Ø8 H7, deviations, and spindle Ø3.3 H11)', () => {
   // 1. GRM-01 Ø8 hole with fit:H7 -> ⌀8 H7, and with +0.1/-0.05 -> ⌀8 +0.1/-0.05.
   {
