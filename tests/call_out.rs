@@ -374,4 +374,6 @@ fn a_bolt_circle_basic_diameter_is_not_a_second_size_of_its_holes() {
         "{found:?}"
     );
     assert!(specify_pmi::rules::questions(&a, given).is_ok());
+    // The whole review the panel asks for (questions, problems, preview).
+    specify_pmi::api::review(&a, given).expect("the spool's review runs in position mode");
 }
