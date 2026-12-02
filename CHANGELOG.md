@@ -6,6 +6,78 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+## 0.4.0 (2026-12-02)
+
+Specify 0.4.0 hands all of its geometry to quiddity and haecceity 0.7.0. Every dimension it suggests is planned by quiddity's dimension planner. Every face, hole, datum candidate, distance, depth, mesh, layout and revision change comes from quiddity or haecceity. Specify chooses what to ask about, which defaults to suggest and how to word them. What the view shows before Save is what Save writes.
+
+### What's new
+
+- **Dimensions come from quiddity's planner.** Turned diameters, envelope lengths, every plane level, hole locations and depths are planned by quiddity. A file's own dimensions are taken into account, so nothing is dimensioned twice in one direction. A length to a round end is written on that end at its tangent point; where no cylinder touches the end, the location is left out and Save's report says why.
+- **Holes are dimensioned step by step.**
+  - Each step of a hole is dimensioned on its own cylinder: counterbores, spotfaces, far-end steps and small lips each get their own size and depth. The hole's own size is on the bore alone, never on its counterbore's face.
+  - Depths are measured from the face a hole opens on; under a counterbore, spotface or countersink, from that step's floor. A threaded blind hole's drilling depth is the bore's length plus its mouth chamfer.
+  - Equal holes are asked about as one set, as a drawing's callout groups them.
+- **Datums.**
+  - Defaults follow the datums you choose: give A another face and B and C are suggested square to it, never on a face another datum has.
+  - On a turned part, datum B is suggested only when a geometric tolerance cites it. Without B, lengths are measured from a flat end face.
+  - A datum set up by targets (NIST CTC-02) is read as placed, and a datum whose targets lie on no face of the part is never guessed.
+- **What you see before Save is what Save writes.**
+  - The 3D view draws the engine's own layout, laid out with the same engine that writes the file, so callouts do not move after Save.
+  - Callouts are drawn with the strokes Save writes: the same lettering, size and place before and after Save.
+  - Balloon numbers and callout text before Save are Save's. A balloon stands in the same place before and after Save, and every balloon on a part is one size.
+  - A held change to a stated item is drawn as the change.
+  - Accept all no longer offers anything Save cannot write.
+- **Three colours say what is in the file, what is suggested and what you accepted.** In the 3D view, the notes block and the Characteristics table: dark blue is what the file states, purple a suggestion nobody has accepted, amber what you accepted and Save has not written yet. A colour key lists the three whenever anything other than the file's colour is on screen. What you accepted stays drawn whatever the Show menu says.
+- **Callouts are placed clear of the part's edges and of each other's lines.** A hole's callouts stand at its mouth; a feature's size, thread, knurl and frame stand as one stack; balloons take the nearest clear spot beside their callout.
+- **Edits are applied as asked.**
+  - A datum moved to another face, a hole function changed, or another material is written.
+  - An answer the file already states is no edit, so saving again is idempotent.
+  - Removing a row and answering it again in one Save keeps the answer.
+  - Saving again keeps the part's one "PMI callouts" view instead of adding numbered copies.
+- **Inch parts.** New PMI on an inch part is written in inches, exactly where the value is an exact inch value. Millimetre files are written as before.
+- **Revisions.** A revision comparison uses quiddity's correspondence: how each face moved, whether it was trimmed, where each feature sits. Each paired requirement is listed once.
+- **Saved views and other software.**
+  - The written "PMI callouts" view has a camera looking at the part from the front.
+  - A file whose own PMI is drawn as curves gets new callouts drawn as curves too.
+  - Notes, threads and knurls read as the file writes them ("GENERAL TOLERANCES ISO 2768-m", "M3×0.5-6g; 20 THREAD LENGTH").
+- **The app** lists what a Save did not write, with the reason. `specify-pmi --version` prints the version.
+
+### What changes in behaviour
+
+- **Saving is by edit list everywhere.** The whole-intent writers are removed. A host that saved an intent must send an edit list (`docs/session.md`).
+- **An analysis saved by an earlier version is refused** when used without its STEP ("analyse the part again"). Saving always reads the STEP afresh.
+- **Outline and level lengths are General dimensions**, not Basic; holes keep their Basic locations from the datum planes.
+- **Tilted faces follow the part's process**: dimensioned along their normal on machined, printed and sheet-metal parts; within 5° treated as draft on moulded and cast parts. A part whose process is not stated is machined.
+- **"Hide callouts facing away" is off by default**: a callout on the far side is drawn as seen from behind.
+- **Layout choices no longer depend on rounding**, and the browser and native builds gave the same mesh and the same placement on the parts compared.
+
+### For hosts (`@draftwright/specify-ui`, the Rust crate, Python)
+
+- `useSpecifyHost` / `SpecifyHost` is the host side of the review as one piece: the whole review, errors, the drawn scene, held edits that survive a reload, waiting answers. A host can save and rematch with the package alone.
+- `SpecifyReview` takes `keepsDefaults`, set by the host's `reviewProps` when its Save writes Specify's defaults: every suggestion then counts as accepted. `kept` counts as accepted too.
+- `@draftwright/specify-ui/helpers` exports `NOTES_BLOCK` and `isNotesBlock`, and a test fails if any of its exports disappears without notice. `PmiExisting.provenance` and `waitingOf` are public.
+- A newer analysis schema or newer saved answers are refused rather than silently dropped. A panic in the Python bindings is a `specify_pmi.SpecifyError`.
+
+### Known issues
+
+- **A file with its own PMI presentation can show callouts before Save where Save does not put them**: Save avoids the file's existing callouts, which the view before Save does not see.
+- **On a reopened file that already carries PMI, a requirement you add that brings datum B is not drawn before Save**; Save adds B on the shoulder and writes the requirement, and the panel says so.
+- **After a Save that changes a part note, the reopened file shows the notes block laid out again** rather than as the file places it; the file itself is right.
+- **In an isometric view, callouts in different annotation planes can overlap**; each plane's own view keeps them apart. In an angled view a balloon can sit beside a neighbouring callout (GRM-03: the thread's balloon at the knurl note's end); the axis views are clear. Fixed when quiddity reserves each balloon's place (quiddity#431).
+- **Callout text heights differ on a small part**: a long callout (a thread, a knurl note) is drawn smaller to fit, and frames are slightly smaller than dimensions. Fixed in the next quiddity release.
+- **Balloons on a file saved by an earlier version can sit differently** from those on a freshly saved one. Reopening a file that has a "PMI callouts" view lays its callouts out once more to place its balloons (the flanged spool's scene: about 1.4 s instead of 1.0 s the first time).
+- **Holes on one axis (a shaft's two ends) keep their callouts at the hole, inside the part**; NIST CTC-02's datum-target symbols stand beside their points, some across the outline.
+- **On a cast part with tilted walls (NIST CTC-02), dimensions between drafted faces are planned with unrounded values** and drawn with dimension lines far longer than the part (quiddity#407).
+- **On a small part (about 30 mm) Solid Edge redraws the PMI it recognises far larger than the part**: no text size is written for an importer to use (quiddity#416).
+- **On an inch file, suggested and typed tolerances are metric values converted** (#228).
+- **A length given only a tolerance in the same Save as a requirement that brings datum B is measured from B**; the report says B was added (#341).
+- **The first mesh of a face that does not converge takes longer than in 0.3.0**: on the two reported files 1.19× and 1.55× as long (a 256-shell housing, a twisted B-spline face). The 3D view's layout takes about 0.38 s on GRM-01 and 2.5 s on a flanged spool (native).
+- Not yet seen on a part: a file's own location to a curved end may not reach the planner; a ± hole location measured from a datum plane quiddity does not list may lose that datum's locations; an answered row could be missing from the preview.
+
+### Every change, as the 0.4.0 candidates made them
+
+The detail behind the summary above, as it was recorded through the seven release candidates.
+
 - **`specify-pmi --version` prints the version.** `specify-pmi --version` (or `-V`) prints
   "specify-pmi" and the version, for example `specify-pmi 0.4.0-rc.6`, and exits without
   needing a command (#363).

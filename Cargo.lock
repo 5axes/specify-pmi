@@ -288,8 +288,8 @@ dependencies = [
 
 [[package]]
 name = "haecceity"
-version = "0.7.0-rc.9"
-source = "git+https://github.com/pzfreo/quiddity?tag=v0.7.0-rc.9#4338b08a53c90d497be13d0bb2a5be7fc2654c01"
+version = "0.7.0"
+source = "git+https://github.com/pzfreo/quiddity?tag=v0.7.0#a0852f88e1b8d876595e4e2ec681051c3056ea0d"
 dependencies = [
  "flate2",
  "i_overlay",
@@ -592,8 +592,8 @@ dependencies = [
 
 [[package]]
 name = "quiddity"
-version = "0.7.0-rc.9"
-source = "git+https://github.com/pzfreo/quiddity?tag=v0.7.0-rc.9#4338b08a53c90d497be13d0bb2a5be7fc2654c01"
+version = "0.7.0"
+source = "git+https://github.com/pzfreo/quiddity?tag=v0.7.0#a0852f88e1b8d876595e4e2ec681051c3056ea0d"
 dependencies = [
  "flate2",
  "haecceity",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "specify-pmi"
-version = "0.4.0-rc.7"
+version = "0.4.0"
 dependencies = [
  "base64",
  "clap",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "specify-pmi-py"
-version = "0.4.0-rc.7"
+version = "0.4.0"
 dependencies = [
  "pyo3",
  "serde_json",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "specify-pmi-wasm"
-version = "0.4.0-rc.7"
+version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
  "haecceity",
