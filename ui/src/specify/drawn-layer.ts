@@ -2,8 +2,9 @@
 // and filled triangles as meshes, both drawn without depth testing so the part never hides a
 // callout; text the strokes do not draw as DOM text, set as text, never HTML.
 //
-// Specify-generated graphics use crisp drafting line weights and plane-aligned IBM Plex Mono text
-// centred in its cell; file-native CAD graphics draw as the file draws them. Unsaved pending
+// Specify-generated graphics are drawn by the engine's own strokes, text included, as the file Save
+// writes draws them; file-native CAD graphics draw as the file draws them. Balloon numbers are set
+// in the labels' face. Unsaved pending
 // callouts render in burnt amber/orange, stated callouts in dark blueprint blue, and suggestions
 // not yet accepted in purple (#371). An optional RGB x/y/z triad marks an explicit file origin.
 //
@@ -19,7 +20,7 @@ import type { AnnotationHost } from './annotations';
 import type { LabelGroup } from './labels';
 import { ranges } from './characteristics';
 import {
-  drawnGroup, drawnGroupOf, drawnShown, edgeOn, facesAway, graphicAxes, type DrawnGraphic, type DrawnPmi, type DrawnPoint, type DrawnShow,
+  drawnGroup, drawnGroupOf, drawnShown, edgeOn, facesAway, graphicAxes, isNotesBlock, type DrawnGraphic, type DrawnPmi, type DrawnPoint, type DrawnShow,
   type PartOrigin, type TextPlacement,
 } from './drawn';
 
@@ -60,8 +61,6 @@ interface Drawn {
   group: LabelGroup | undefined;
   colour: string;
   width: number;
-  /** The text set for it in the labels' face, hit where it is seen. */
-  set: HTMLElement[];
   /** What it draws, for placing a balloon on it. */
   graphic: DrawnGraphic;
   /** The side it is read from, when that can be told. */
@@ -94,7 +93,7 @@ export interface DrawnLayer {
   light(item: string | null): void;
   /** Inspection balloon numbers by item, drawn in each item's annotation plane, beside its callout. */
   setBalloons(balloons: ReadonlyMap<string, readonly number[]>): void;
-  /** Marks pending (unsaved) scene items in burnt amber/orange ink. */
+  /** Marks pending (unsaved) scene items in burnt amber/orange ink; they are drawn whatever the Show menu says. */
   setUnsaved(items: ReadonlySet<string>): void;
   /** Draws a small RGB x/y/z triad at the file's stated origin, excluded from bounds and hit-testing. */
   setOrigin(origin: PartOrigin | null): void;
@@ -168,8 +167,10 @@ export function createDrawnLayer(
   let originMaterials: LineMaterial[] = [];
 
   const revealed = (d: { item: string | null }) => d.item !== null && reveal.has(d.item);
+  // Amber (accepted or changed, not saved) is drawn whatever the Show menu says: "In the file" hides
+  // only the file's ink, "Suggested by Specify" only the suggested ink.
   const shownBy = (d: { item: string | null; source: Drawn['source']; group: LabelGroup | undefined }) =>
-    revealed(d) || drawnShown(d.source, d.group, show);
+    revealed(d) || (d.item !== null && unsavedItems.has(d.item)) || drawnShown(d.source, d.group, show);
   const on = (d: Drawn) => visible && d.shown && !d.edge && !(farSide && d.away && !revealed(d));
   const colourOfDrawn = (d: Drawn) => {
     if (d.item !== null && d.item === lit) return litColour;
@@ -259,7 +260,9 @@ export function createDrawnLayer(
     const n = (f: (d: Drawn) => number) => shownNow.reduce((sum, d) => sum + f(d), 0);
     container.dataset['drawnPolylines'] = String(n((d) => d.polylines));
     container.dataset['drawnTriangles'] = String(n((d) => d.triangles.length / 3));
-    container.dataset['drawnTexts'] = String(n((d) => d.objects.filter((o) => o instanceof CSS2DObject).length));
+    // Texts drawn: set as text (a file's, a balloon's number), or by the engine's strokes (Specify's).
+    container.dataset['drawnTexts'] = String(n((d) => d.objects.filter((o) => o instanceof CSS2DObject).length
+      + (d.source === 'generated' ? d.graphic.textPlacements?.length ?? 0 : 0)));
     container.dataset['drawnNames'] = shownNow.map((d) => d.name).join('\n');
     const by = (f: (d: Drawn) => boolean) => String(shownNow.filter(f).length);
     container.dataset['drawnGraphics'] = String(shownNow.length);
@@ -364,7 +367,9 @@ export function createDrawnLayer(
     const setting = graphic.source === 'generated' && roles !== undefined;
     const width = setting ? genLinePx : fileLinePx;
     const { line: material, fill } = ink(colour, width);
-    const lines = graphic.polylines.filter((_, k) => !setting || roles[k] !== 'text');
+    // Every stroke the engine lays out, its text's included: drawn as the file Save writes draws it,
+    // so the face and sizes do not change at Save.
+    const lines = graphic.polylines;
     const segments: THREE.Vector3[] = [];
     for (const line of lines) {
       for (let k = 1; k < line.length; k++) segments.push(new THREE.Vector3(...line[k - 1]!), new THREE.Vector3(...line[k]!));
@@ -384,33 +389,25 @@ export function createDrawnLayer(
       meshObj.renderOrder = 10;
       objects.push(meshObj);
     }
-    const texts = graphic.source === 'file' || setting ? graphic.text : [];
-    const block = setting && graphic.text.length > 1 && !roles.includes('frame');
+    // Text the strokes draw (the engine's layout, before Save or recognised in a file) is drawn by them;
+    // a file's own text with no strokes of its own is set as text.
+    const texts = graphic.source === 'file' && !roles?.includes('text') ? graphic.text : [];
     const box = new THREE.Box3().setFromPoints([...segments, ...triangles]);
     const fullExtent = new THREE.Box3().setFromPoints(
       [...graphic.polylines.flat(), ...graphic.triangles.flat(), ...(graphic.textPlacements ?? []).map((t) => t.origin)]
         .map((q) => new THREE.Vector3(...q)),
     );
-    const set: HTMLElement[] = [];
-    const heights = (graphic.textPlacements ?? []).flatMap((t) => (t.cellBox ? [Math.abs(t.cellBox[1][1] - t.cellBox[0][1])] : []));
-    const pitch = block && heights.length ? Math.min(...heights) : undefined;
     for (const [i, text] of texts.entries()) {
       const at = graphic.textPlacements?.find((t) => t.textIndex === i);
-      if (setting && !at) continue;
       if (!at && box.isEmpty()) continue;
       const el = document.createElement('div');
-      el.className = `pmi-drawn${at ? ' pmi-drawn-placed' : ''}${setting ? ' pmi-drawn-set' : ''}`;
+      el.className = `pmi-drawn${at ? ' pmi-drawn-placed' : ''}`;
       const inner = document.createElement('span');
       inner.textContent = text;
       inner.style.color = colour;
       if (alpha < 1) inner.style.opacity = String(alpha);
       if (!at && i) inner.style.transform = `translateY(${1.2 * i}em)`;
-      if (setting) {
-        inner.style.fontFamily = "var(--specify-mono-font, 'IBM Plex Mono', ui-monospace, monospace)";
-        inner.style.fontWeight = '600';
-        inner.style.fontVariantNumeric = 'tabular-nums';
-        set.push(inner);
-      } else if (item !== null) {
+      if (item !== null) {
         const id = item;
         inner.style.pointerEvents = 'auto';
         inner.style.cursor = 'pointer';
@@ -421,25 +418,15 @@ export function createDrawnLayer(
       }
       el.append(inner);
       const tag = new CSS2DObject(el);
-      if (at && setting && at.cellBox) {
-        const [[x0, y0], [x1, y1]] = at.cellBox;
-        const x = new THREE.Vector3(...at.xAxis).normalize();
-        const y = new THREE.Vector3(...at.normal).cross(x).normalize();
-        const mid = new THREE.Vector3(...at.origin).addScaledVector(x, block ? x0 : (x0 + x1) / 2).addScaledVector(y, (y0 + y1) / 2);
-        tag.position.copy(mid);
-        placed.push({ inner, at: { ...at, origin: [mid.x, mid.y, mid.z], alignment: block ? 'middle left' : 'centre' }, set: true, cell: pitch ?? Math.abs(y1 - y0) });
-        // Expand fullExtent with the cell corners so framing includes text-only callouts (e.g. threads).
-        fullExtent.expandByPoint(new THREE.Vector3(...at.origin).addScaledVector(x, x0).addScaledVector(y, y0));
-        fullExtent.expandByPoint(new THREE.Vector3(...at.origin).addScaledVector(x, x1).addScaledVector(y, y1));
-      } else if (at) {
+      if (at) {
         tag.position.set(...at.origin);
-        placed.push({ inner, at, set: setting });
+        placed.push({ inner, at, set: false });
       } else tag.position.copy(box.getCenter(new THREE.Vector3()));
       objects.push(tag);
     }
     scene.add(...objects);
     return {
-      item, name: graphic.name, source: graphic.source, group, colour, width, set, graphic,
+      item, name: graphic.name, source: graphic.source, group, colour, width, graphic,
       normal: axes?.normal ?? null,
       shown: shownBy({ item, source: graphic.source, group }), away: false, edge: false,
       polylines: lines.filter((l) => l.length > 1).length, segments, triangles, objects,
@@ -539,6 +526,24 @@ export function createDrawnLayer(
   });
 
   /**
+   * One text height for every balloon on the engine's callouts: a frame's (a feature control frame's or a
+   * datum flag's), which the engine does not shrink to fit, so a balloon beside a frame is no larger than
+   * its text; with no frame, the commonest. The same before and after Save. Null when the engine laid
+   * nothing out.
+   */
+  function balloonText(all: readonly Drawn[]): number | null {
+    const laid = all.filter((d) => d.graphic.polylineRoles && d.graphic.textPlacements?.length && !isNotesBlock(d.graphic));
+    const main = (d: Drawn) => d.graphic.textPlacements![0]!.height ?? 0;
+    const framed = laid.filter((d) => d.graphic.polylineRoles!.includes('frame')).map(main).filter((h) => h > 0);
+    if (framed.length) return Math.min(...framed);
+    const counts = new Map<number, number>();
+    for (const h of laid.map(main).filter((x) => x > 0)) counts.set(h, (counts.get(h) ?? 0) + 1);
+    let best: number | null = null;
+    for (const [h, n] of counts) if (best === null || n > counts.get(best)! || (n === counts.get(best)! && h < best)) best = h;
+    return best;
+  }
+
+  /**
    * An inspection balloon in a callout's own annotation plane: a ring (a stadium, for a range) with
    * its number, as tall as the callout's text allows, touching the callout's frame on the side away
    * from its leader. It slides along that edge until it is clear of every other callout and balloon,
@@ -546,7 +551,7 @@ export function createDrawnLayer(
    * part's other face) is seen over it in that view. With no clear spot it moves further out.
    * View only: the callout is not moved and nothing is written.
    */
-  function addBalloon(d: Drawn, numbers: readonly number[], taken: Taken[], all: readonly Drawn[]) {
+  function addBalloon(d: Drawn, numbers: readonly number[], taken: Taken[], all: readonly Drawn[], partText: number | null) {
     const g = d.graphic;
     const axes = graphicAxes(g, pmiNow?.presentation.planes ?? [], centre);
     if (!axes?.xAxis || !axes.up) return;
@@ -567,7 +572,9 @@ export function createDrawnLayer(
     const roles = g.polylineRoles;
     // A file's graphic states no text height: a share of its size, never less than a fiftieth of the part's
     // diagonal (a written datum symbol is small; its balloon must still read).
-    const text = g.textPlacements?.[0]?.height
+    // One size for every balloon on a callout the engine laid out (its roles known), the same before and
+    // after Save ([`balloonText`]). Other callouts as their own text says.
+    const text = (roles && partText ? partText : undefined) ?? g.textPlacements?.[0]?.height
       ?? Math.max(Math.max(...[...d.extent.max.clone().sub(d.extent.min).toArray()]) * 0.04, nav.diagonal * 0.02);
     const h = 0.95 * text;
     const label = ranges(numbers);
@@ -742,11 +749,12 @@ export function createDrawnLayer(
       // One balloon per item, on its first graphic; each clear of what is already drawn.
       const ballooned = new Set<string>();
       const taken: Taken[] = [];
+      const partText = balloonText(drawn);
       for (const d of [...drawn]) {
         const numbers = d.item === null ? undefined : balloons.get(d.item);
         if (d.item === null || !numbers?.length || ballooned.has(d.item) || d.extent.isEmpty()) continue;
         ballooned.add(d.item);
-        addBalloon(d, numbers, taken, drawn);
+        addBalloon(d, numbers, taken, drawn, partText);
       }
       for (const d of drawn) paint(d);
     }
@@ -761,12 +769,6 @@ export function createDrawnLayer(
     let reach = HIT_PX;
     for (const d of drawn) {
       if (d.item === null || !on(d)) continue;
-      for (const el of d.set) {
-        const r = el.getBoundingClientRect();
-        const view = el.parentElement?.parentElement?.getBoundingClientRect();
-        if (!r.width || !view || el.style.visibility === 'hidden') continue;
-        if (x >= r.left - view.left && x <= r.right - view.left && y >= r.top - view.top && y <= r.bottom - view.top) return d.item;
-      }
       for (let k = 0; k + 1 < d.segments.length; k += 2) {
         if (!screen(d.segments[k]!, a) || !screen(d.segments[k + 1]!, b)) continue;
         const dist = nearSegment();
@@ -816,7 +818,10 @@ export function createDrawnLayer(
     },
     setUnsaved(items) {
       unsavedItems = items;
-      for (const d of drawn) paint(d);
+      for (const d of drawn) {
+        d.shown = shownBy(d);
+        paint(d);
+      }
       apply();
     },
     setOrigin(origin) {

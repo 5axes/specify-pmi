@@ -582,9 +582,13 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   useEffect(() => {
     picker.current?.drawn?.(visibleDrawn, true, oneFile.labels, drawnBalloonNumbers);
   }, [visibleDrawn, session, oneFile, drawnBalloonNumbers]);
+  // Amber: changed or accepted, not saved. Drawn whatever the Show menu says, as the layer draws it.
+  const amberDrawn = useMemo(
+    () => (amberItems.size ? new Set([...unsavedItems, ...amberItems]) : unsavedItems), [unsavedItems, amberItems],
+  );
   useEffect(() => {
-    picker.current?.setDrawnUnsaved?.(amberItems.size ? new Set([...unsavedItems, ...amberItems]) : unsavedItems);
-  }, [unsavedItems, amberItems, visibleDrawn, session]);
+    picker.current?.setDrawnUnsaved?.(amberDrawn);
+  }, [amberDrawn, visibleDrawn, session]);
   useEffect(() => {
     picker.current?.setDrawnOrigin?.(resolvedOrigin);
   }, [resolvedOrigin, session]);
@@ -603,15 +607,15 @@ export function SpecifyReview({ engine, session, slots, slotQuestion, onSaved, o
   }, [drawnShow, seen.farSide, visibleDrawn, session, drawnReveal]);
   // Ways to look square at the drawn PMI shown: the file's saved views, and each plane's front.
   const squares = useMemo(() => (visibleDrawn
-    ? drawnViews(visibleDrawn, (g, item) => drawnShown(g.source, drawnGroupOf(visibleDrawn, item, g), drawnShow), partCentre(session.mesh.positions))
-    : []), [visibleDrawn, drawnShow, session]);
+    ? drawnViews(visibleDrawn, (g, item) => (item !== null && amberDrawn.has(item)) || drawnShown(g.source, drawnGroupOf(visibleDrawn, item, g), drawnShow), partCentre(session.mesh.positions))
+    : []), [visibleDrawn, drawnShow, session, amberDrawn]);
   const bestView = useMemo(() => (visibleDrawn
     ? bestDrawnView(
       visibleDrawn,
-      (g, item) => drawnShown(g.source, drawnGroupOf(visibleDrawn, item, g), drawnShow),
+      (g, item) => (item !== null && amberDrawn.has(item)) || drawnShown(g.source, drawnGroupOf(visibleDrawn, item, g), drawnShow),
       partCentre(session.mesh.positions),
     )
-    : null), [visibleDrawn, drawnShow, session]);
+    : null), [visibleDrawn, drawnShow, session, amberDrawn]);
   const { primary: primaryViews, overflow: overflowViews } = useMemo(
     () => splitDrawnViews(bestView, squares), [bestView, squares],
   );

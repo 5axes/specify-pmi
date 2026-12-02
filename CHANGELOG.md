@@ -23,10 +23,11 @@ Specify 0.4.0 hands all of its geometry to quiddity and haecceity 0.7.0. Every d
   - A datum set up by targets (NIST CTC-02) is read as placed, and a datum whose targets lie on no face of the part is never guessed.
 - **What you see before Save is what Save writes.**
   - The 3D view draws the engine's own layout, laid out with the same engine that writes the file, so callouts do not move after Save.
-  - Balloon numbers and callout text before Save are Save's.
+  - Callouts are drawn with the strokes Save writes: the same lettering, size and place before and after Save.
+  - Balloon numbers and callout text before Save are Save's. A balloon stands in the same place before and after Save, and every balloon on a part is one size.
   - A held change to a stated item is drawn as the change.
   - Accept all no longer offers anything Save cannot write.
-- **Three colours say what is in the file, what is suggested and what you accepted.** In the 3D view, the notes block and the Characteristics table: dark blue is what the file states, purple a suggestion nobody has accepted, amber what you accepted and Save has not written yet. A colour key lists the three whenever anything other than the file's colour is on screen.
+- **Three colours say what is in the file, what is suggested and what you accepted.** In the 3D view, the notes block and the Characteristics table: dark blue is what the file states, purple a suggestion nobody has accepted, amber what you accepted and Save has not written yet. A colour key lists the three whenever anything other than the file's colour is on screen. What you accepted stays drawn whatever the Show menu says.
 - **Callouts are placed clear of the part's edges and of each other's lines.** A hole's callouts stand at its mouth; a feature's size, thread, knurl and frame stand as one stack; balloons take the nearest clear spot beside their callout.
 - **Edits are applied as asked.**
   - A datum moved to another face, a hole function changed, or another material is written.
@@ -39,7 +40,7 @@ Specify 0.4.0 hands all of its geometry to quiddity and haecceity 0.7.0. Every d
   - The written "PMI callouts" view has a camera looking at the part from the front.
   - A file whose own PMI is drawn as curves gets new callouts drawn as curves too.
   - Notes, threads and knurls read as the file writes them ("GENERAL TOLERANCES ISO 2768-m", "M3×0.5-6g; 20 THREAD LENGTH").
-- **The app** lists what a Save did not write, with the reason.
+- **The app** lists what a Save did not write, with the reason. `specify-pmi --version` prints the version.
 
 ### What changes in behaviour
 
@@ -62,7 +63,9 @@ Specify 0.4.0 hands all of its geometry to quiddity and haecceity 0.7.0. Every d
 - **A file with its own PMI presentation can show callouts before Save where Save does not put them**: Save avoids the file's existing callouts, which the view before Save does not see.
 - **On a reopened file that already carries PMI, a requirement you add that brings datum B is not drawn before Save**; Save adds B on the shoulder and writes the requirement, and the panel says so.
 - **After a Save that changes a part note, the reopened file shows the notes block laid out again** rather than as the file places it; the file itself is right.
-- **In an isometric view, callouts in different annotation planes can overlap**; each plane's own view keeps them apart. In an oblique view a balloon can sit over a callout's text.
+- **In an isometric view, callouts in different annotation planes can overlap**; each plane's own view keeps them apart. In an angled view a balloon can sit beside a neighbouring callout (GRM-03: the thread's balloon at the knurl note's end); the axis views are clear. Fixed when quiddity reserves each balloon's place (quiddity#431).
+- **Callout text heights differ on a small part**: a long callout (a thread, a knurl note) is drawn smaller to fit, and frames are slightly smaller than dimensions. Fixed in the next quiddity release.
+- **Balloons on a file saved by an earlier version can sit differently** from those on a freshly saved one. Reopening a file that has a "PMI callouts" view lays its callouts out once more to place its balloons (the flanged spool's scene: about 1.4 s instead of 1.0 s the first time).
 - **Holes on one axis (a shaft's two ends) keep their callouts at the hole, inside the part**; NIST CTC-02's datum-target symbols stand beside their points, some across the outline.
 - **On a cast part with tilted walls (NIST CTC-02), dimensions between drafted faces are planned with unrounded values** and drawn with dimension lines far longer than the part (quiddity#407).
 - **On a small part (about 30 mm) Solid Edge redraws the PMI it recognises far larger than the part**: no text size is written for an importer to use (quiddity#416).
@@ -73,13 +76,48 @@ Specify 0.4.0 hands all of its geometry to quiddity and haecceity 0.7.0. Every d
 
 ### Every change, as the 0.4.0 candidates made them
 
-The detail behind the summary above, as it was recorded through the six release candidates.
+The detail behind the summary above, as it was recorded through the seven release candidates.
+
+- **`specify-pmi --version` prints the version.** `specify-pmi --version` (or `-V`) prints
+  "specify-pmi" and the version, for example `specify-pmi 0.4.0-rc.6`, and exits without
+  needing a command (#363).
 
 - **Built on quiddity and haecceity 0.7.0-rc.9**: saving again keeps the part's one "PMI
   callouts" view (quiddity#418: a save that changed something added another numbered view and
   left the old ones empty); the saved view's camera looks at the part from the front, so the
   general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
   that do not converge, the meshes unchanged.
+
+- **Inspection balloons stand in the same place before and after Save, at one size.** A reopened
+  file's callouts were drawn without knowing which strokes are text, frame or leader, so their
+  balloons moved and changed size after Save. Where a file's callout is, stroke for stroke, the
+  engine's own layout of what the file states, it is now drawn knowing them, and its balloon is
+  placed as before Save. Recognised by its form, callout by callout; another tool's callouts are
+  drawn as before. Every balloon on Specify's callouts is one size: the height of a frame's text.
+  A file saved by an earlier version, or reopened under another kernel version, can still place
+  balloons differently (quiddity#431 will report this itself).
+
+- **A bolt circle no longer stops the review** (#361). On a part whose hole pattern is located by
+  its bolt circle (the cadgenbench flanged spool, position tolerances), the review failed with "a
+  size has no 'upper'" while Save would write: the "sized twice" check took the bolt circle's basic
+  ⌀90 for a second size of the holes it locates, and could not word it. A basic size is exact and
+  is no longer counted, and a warning that cannot be worded no longer stops the review.
+
+- **Callouts look the same before and after Save.** Before Save, the 3D view replaced the engine's
+  text strokes with its own text in IBM Plex Mono, sized per callout with a floor and a ceiling, so
+  the face and the sizes changed at Save (0.4.0-rc.6, GRM-03). Now Specify's callouts are drawn by
+  the engine's own strokes, as the saved file draws them: the same face, size and place before and
+  after Save. A hole's held full-thread depth is drawn by its thread callout ("M2×0.4-6H ↧ 6.5")
+  instead of as a separate "6.5" label. Hosts: `data-drawn-texts` still counts the texts drawn,
+  stroked or set.
+
+- **Amber is drawn whatever the Show menu says.** On 0.4.0-rc.6, unchecking "In the file" also hid
+  what you had accepted but not saved, and Specify's notes block with it: the live scene states an
+  accepted suggestion as the file Save writes would, so it was taken for the file's own. Now amber
+  callouts, labels and the notes block stay drawn whichever of "In the file", "Suggested by
+  Specify" and "General dimensions" is unchecked: "In the file" hides only the dark blue, "Suggested
+  by Specify" only the purple, and once saved an item follows "In the file". "Hide callouts facing
+  away" still hides amber callouts on the far side.
 
 - **CI: a release bump runs in minutes.** A change that only moves Specify's own version fields,
   plus any documentation (the changelog and the docs no suite reads), skips the Rust, UI and

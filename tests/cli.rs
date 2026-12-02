@@ -120,6 +120,21 @@ fn write_listed_defaults(input: &Path, name: &str) -> (PathBuf, Value, Value) {
     )
 }
 
+/// `--version` (and `-V`) prints the package version and exits 0 with no command: the required
+/// command does not swallow it (#363).
+#[test]
+fn version_prints_the_package_version_without_a_command() {
+    for flag in ["--version", "-V"] {
+        let out = run(&[flag]);
+        assert_eq!(out.code, 0, "{flag}: {}", out.stderr);
+        assert_eq!(
+            out.stdout.trim(),
+            format!("specify-pmi {}", env!("CARGO_PKG_VERSION")),
+            "{flag}"
+        );
+    }
+}
+
 #[test]
 fn grm05_write_accepts_every_listed_default() {
     let Some(corpus) = corpus_dir() else { return };

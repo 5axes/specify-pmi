@@ -209,6 +209,12 @@ async function placedBalloons(file, bytes, given) {
     assert.ok(read.ok, read.reason);
     drawn = read.value;
   } finally { eng.free?.(); }
+  return { drawn, mesh, ...(await balloonsOn(drawn, mesh)) };
+}
+
+// The balloons the 3D view's drawn layer places on a drawn scene, each with its item and ring (world points, in its plane).
+async function balloonsOn(drawn, mesh) {
+  const { THREE, createDrawnLayer } = await bundleSpecifyRuntime();
   const numbered = drawnBalloons(drawn);
   const itemOf = new Map([...numbered].map(([item, n]) => [ranges(n), item]));
   const prevDocument = globalThis.document;
@@ -232,7 +238,7 @@ async function placedBalloons(file, bytes, given) {
     });
     layer.dispose();
   } finally { globalThis.document = prevDocument; }
-  return { drawn, mesh, numbered, balloons };
+  return { numbered, balloons };
 }
 const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
 const dotp = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
@@ -252,6 +258,50 @@ const rectOf = (points, right, up) => {
   const v = points.map((p) => dotp(p, up));
   return { x0: Math.min(...u), x1: Math.max(...u), y0: Math.min(...v), y1: Math.max(...v) };
 };
+
+// A reopened file's balloons stand where they stood before Save, at the same size: the engine's layout of what the
+// file states is recognised in its callouts, stroke for stroke, and gives them back the roles and text placements the
+// balloon is placed from (rc.7). And one balloon size for the part: a frame's text height (else the commonest).
+for (const [name, file, bytes, given] of [
+  ['GRM-03 thumbwheel, Paul\'s answers', 'GRM-03_thumbwheel_drive_screw.step', () => readFileSync('../tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step'), {
+    'diameter.fit:turned_steps:12': 'h6', 'diameter.fit:turned_steps:3': 'knurl:straight', 'part.material': 'Brass CZ121 (CW614N)',
+  }],
+  ['mounting plate, Keep all', 'mounting_plate.step', () => gunzipSync(readFileSync('test/fixtures/mounting_plate.step.gz')), {}],
+]) {
+  test(`${name}: every balloon is in the same place and the same size before Save and after Save and reopen`, async () => {
+    const eng = new wasm.IntentEngine(file, bytes());
+    let before; let after; let mesh;
+    try {
+      const snap = JSON.parse(eng.snapshot());
+      mesh = snap.mesh;
+      const all = JSON.parse(wasm.acceptDefaults(JSON.stringify(snap.analysis), JSON.stringify(given)));
+      const read = reviewDrawnFromScene(JSON.parse(eng.pmiScene(JSON.stringify({ answers: all, auto: [] }))), snap.analysis);
+      assert.ok(read.ok, read.reason);
+      before = read.value;
+      const saved = JSON.parse(eng.edit(JSON.stringify({ fill: all })));
+      assert.ok(saved.written);
+      const eng2 = new wasm.IntentEngine(file.replace('.step', '.specified.step'), new Uint8Array(saved.bytes));
+      try {
+        const snap2 = JSON.parse(eng2.snapshot());
+        const reread = reviewDrawnFromScene(JSON.parse(eng2.pmiScene(JSON.stringify({ answers: snap2.analysis.resume?.answers ?? {}, auto: [] }))), snap2.analysis);
+        assert.ok(reread.ok, reread.reason);
+        after = reread.value;
+      } finally { eng2.free?.(); }
+    } finally { eng.free?.(); }
+    const [was, now] = [(await balloonsOn(before, mesh)).balloons, (await balloonsOn(after, mesh)).balloons];
+    assert.ok(was.length >= 5, `the callouts are ballooned (${was.length})`);
+    const byLabel = (bs) => new Map(bs.map((b) => [b.label, b.ring]));
+    const [w, n] = [byLabel(was), byLabel(now)];
+    assert.deepEqual([...n.keys()].sort(), [...w.keys()].sort(), 'the same balloons');
+    // Its ring the same to a micrometre: where it stands and how big it is (#320: computed, compared with a tolerance).
+    for (const [label, ring] of w) assertNear(n.get(label), ring, `balloon ${label}`, { absolute: 1e-6, relative: 0 });
+    // One size: every single-number balloon's ring is as tall as every other's.
+    const height = (ring) => Math.hypot(...sub(ring[10], ring[0]));
+    const heights = was.map((b) => height(b.ring));
+    // The rings are stored as float32 vertices (about 1e-5 mm at 100 mm from the origin).
+    for (const h of heights) assert.ok(Math.abs(h - heights[0]) < 1e-5 * heights[0], `balloon heights ${heights.map((x) => x.toFixed(6)).join(', ')}`);
+  });
+}
 
 // text-to-cad's mounting plate, as #346's pictures drew it: on its Bottom view the 76's balloon and datum B's
 // sat on each other, the two callouts on parallel planes 4 mm apart (z 4 and z 8), each placed clear only of
