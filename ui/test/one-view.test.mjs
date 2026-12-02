@@ -501,6 +501,70 @@ test('drawn-layer & annotations DOM: unsaved burnt-amber ink, in-file blueprint-
   }
 });
 
+test('drawn layer: amber items and the notes block are drawn whatever the Show menu says (rc.6)', async () => {
+  const { THREE, createDrawnLayer, STANDARD_INK, STANDARD_UNSAVED_INK } = await bundleSpecifyRuntime();
+  const prevDocument = globalThis.document;
+  const dom = fakeDom();
+  globalThis.document = dom;
+  try {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 0, 100);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const nav = { scene, camera, diagonal: 100, size: () => [800, 600], onFrame() {} };
+    const container = dom.createElement('div');
+    const layer = createDrawnLayer(nav, container, { onClick() {} });
+    const graphic = (id, name, x, source = 'generated') => ({
+      id, source, name, polylines: [[[x, 0, 0], [x + 5, 0, 0]]], polylineRoles: ['leader'], triangles: [], text: [name],
+      textPlacements: [{ textIndex: 0, origin: [x, 0, 0], xAxis: [1, 0, 0], normal: [0, 0, 1], height: 3, cellBox: [[-2, -2], [2, 2]] }],
+    });
+    // The live scene states what Save would write, so an accepted suggestion is 'stated' as the
+    // file's own is; the notes block is Specify's, drawn under the part's notes.
+    layer.set({
+      presentation: {
+        items: {
+          'datum:A': [graphic('file:1', 'Datum A', 0, 'file')],
+          'position:holes:1': [graphic('generated:position:holes:1', 'Position', 10)],
+          'part.surface_finish': [graphic('generated:general-notes', 'General notes', 20)],
+          'size:holes:2': [graphic('generated:size:holes:2', 'Size', 30)],
+        },
+        unlinked: [], semanticIds: [], planes: [], views: [],
+      },
+      links: {
+        'datum:A': { faces: [0], status: 'stated', question: 'datum.A' },
+        'position:holes:1': { faces: [0], status: 'stated', question: 'hole.position:holes:1' },
+        'part.surface_finish': { faces: [], status: 'stated', question: 'part.surface_finish' },
+        'size:holes:2': { faces: [0], status: 'decided_none', question: 'hole.size:holes:2' },
+      },
+    });
+    layer.setVisible(true);
+    layer.setUnsaved(new Set(['position:holes:1', 'part.surface_finish']));
+    const items = () => (container.dataset.drawnItems ?? '').split('\n').filter(Boolean).map((l) => l.split(' ')[0]).sort();
+    const amber = ['part.surface_finish', 'position:holes:1'];
+    const all = { default: true, existing: true, general: true };
+    layer.filter(all, false);
+    assert.deepEqual(items(), ['datum:A', ...amber, 'size:holes:2'].sort());
+    assert.ok(container.dataset.drawnItems.includes(`position:holes:1 ${STANDARD_UNSAVED_INK}`));
+    assert.ok(container.dataset.drawnItems.includes(`datum:A ${STANDARD_INK}`));
+    // "In the file" hides only the file's ink; "Suggested by Specify" only the suggested ink.
+    layer.filter({ ...all, existing: false }, false);
+    assert.deepEqual(items(), [...amber, 'size:holes:2'].sort(), 'In the file off: amber and the notes block stay');
+    layer.filter({ ...all, default: false }, false);
+    assert.deepEqual(items(), ['datum:A', ...amber].sort(), 'Suggested by Specify off: amber and the notes block stay');
+    layer.filter({ ...all, general: false }, false);
+    assert.deepEqual(items(), ['datum:A', ...amber, 'size:holes:2'].sort(), 'General dimensions off: amber stays');
+    layer.filter({ default: false, existing: false, general: false }, false);
+    assert.deepEqual(items(), amber, 'everything off: amber and the notes block stay');
+    // Saved (no longer amber), the same item follows "In the file" again.
+    layer.setUnsaved(new Set());
+    assert.deepEqual(items(), [], 'once saved, In the file governs it');
+    layer.dispose();
+  } finally {
+    globalThis.document = prevDocument;
+  }
+});
+
 test('hole callouts preserve fit class and tolerance text matching the engine (GRM-01 Ø8 H7, deviations, and spindle Ø3.3 H11)', () => {
   // 1. GRM-01 Ø8 hole with fit:H7 -> ⌀8 H7, and with +0.1/-0.05 -> ⌀8 +0.1/-0.05.
   {

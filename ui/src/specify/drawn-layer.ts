@@ -94,7 +94,7 @@ export interface DrawnLayer {
   light(item: string | null): void;
   /** Inspection balloon numbers by item, drawn in each item's annotation plane, beside its callout. */
   setBalloons(balloons: ReadonlyMap<string, readonly number[]>): void;
-  /** Marks pending (unsaved) scene items in burnt amber/orange ink. */
+  /** Marks pending (unsaved) scene items in burnt amber/orange ink; they are drawn whatever the Show menu says. */
   setUnsaved(items: ReadonlySet<string>): void;
   /** Draws a small RGB x/y/z triad at the file's stated origin, excluded from bounds and hit-testing. */
   setOrigin(origin: PartOrigin | null): void;
@@ -168,8 +168,10 @@ export function createDrawnLayer(
   let originMaterials: LineMaterial[] = [];
 
   const revealed = (d: { item: string | null }) => d.item !== null && reveal.has(d.item);
+  // Amber (accepted or changed, not saved) is drawn whatever the Show menu says: "In the file" hides
+  // only the file's ink, "Suggested by Specify" only the suggested ink.
   const shownBy = (d: { item: string | null; source: Drawn['source']; group: LabelGroup | undefined }) =>
-    revealed(d) || drawnShown(d.source, d.group, show);
+    revealed(d) || (d.item !== null && unsavedItems.has(d.item)) || drawnShown(d.source, d.group, show);
   const on = (d: Drawn) => visible && d.shown && !d.edge && !(farSide && d.away && !revealed(d));
   const colourOfDrawn = (d: Drawn) => {
     if (d.item !== null && d.item === lit) return litColour;
@@ -816,7 +818,10 @@ export function createDrawnLayer(
     },
     setUnsaved(items) {
       unsavedItems = items;
-      for (const d of drawn) paint(d);
+      for (const d of drawn) {
+        d.shown = shownBy(d);
+        paint(d);
+      }
       apply();
     },
     setOrigin(origin) {

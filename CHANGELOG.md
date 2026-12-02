@@ -12,6 +12,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
   that do not converge, the meshes unchanged.
 
+- **Amber is drawn whatever the Show menu says.** On 0.4.0-rc.6, unchecking "In the file" also hid
+  what you had accepted but not saved, and Specify's notes block with it: the live scene states an
+  accepted suggestion as the file Save writes would, so it was taken for the file's own. Now amber
+  callouts, labels and the notes block stay drawn whichever of "In the file", "Suggested by
+  Specify" and "General dimensions" is unchecked: "In the file" hides only the dark blue, "Suggested
+  by Specify" only the purple, and once saved an item follows "In the file". "Hide callouts facing
+  away" still hides amber callouts on the far side.
+
 - **CI: a release bump runs in minutes.** A change that only moves Specify's own version fields,
   plus any documentation (the changelog and the docs no suite reads), skips the Rust, UI and
   browser suites on its pull request and on the push to main. It still builds the WASM package
