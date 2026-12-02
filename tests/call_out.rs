@@ -352,3 +352,26 @@ fn an_added_requirement_that_is_not_an_object_is_refused() {
         }
     }
 }
+
+/// #361: on the flanged spool in position mode, the bolt circle's basic ⌀90 sits on the same hole
+/// faces as the holes' own ⌀10 H11. A basic size is exact, not a second size of the holes: the review
+/// gives its questions and no "sized twice" warning, where it used to fail ("a size has no 'upper'").
+#[test]
+fn a_bolt_circle_basic_diameter_is_not_a_second_size_of_its_holes() {
+    let Some(root) = common::corpus_dir() else {
+        return;
+    };
+    let a = specify_pmi::api::analyse_file(&root.join("cadgenbench/flanged_spool_132.step"), None)
+        .unwrap();
+    let given = serde_json::json!({ "part.locating": "position tolerances" });
+    let given = given.as_object().unwrap();
+    let found =
+        specify_pmi::problems::problems(&a, given).expect("the review's problems check runs");
+    assert!(
+        found
+            .iter()
+            .all(|p| !p["message"].as_str().unwrap_or("").contains("sized twice")),
+        "{found:?}"
+    );
+    assert!(specify_pmi::rules::questions(&a, given).is_ok());
+}
