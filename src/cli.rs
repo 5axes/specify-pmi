@@ -61,10 +61,12 @@ use serde_json::{Map, Value, json};
 const PROG: &str = "specify-pmi";
 
 // The command line. `-h` and `--help` both give the full help (`long_about`), as argparse's
-// one help did; it is listed last, as clap lists its own.
+// one help did; it is listed last, as clap lists its own. `-V` and `--version` print the crate's
+// version and exit 0, with no command (#363).
 #[derive(Parser)]
 #[command(
     name = PROG,
+    version,
     disable_help_flag = true,
     disable_help_subcommand = true,
     subcommand_required = true,
