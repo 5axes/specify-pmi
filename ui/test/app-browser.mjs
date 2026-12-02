@@ -677,6 +677,15 @@ try {
     // #371: what is accepted is amber in the view and the table, what is only suggested purple.
     await check.poll(drawnItems).toContain('datum:A #b84a00');
     await check.poll(drawnItems).toContain('position:holes:13 #b84a00');
+    // Amber is drawn whatever the Show menu says: neither "In the file" nor "Suggested by Specify" hides it.
+    const showBar = page.locator('.app-view .pmi-lab-show-bar');
+    for (const label of ['In the file', 'Suggested by Specify']) {
+      await showBar.getByLabel(label, { exact: true }).uncheck();
+      await check.poll(drawnItems, { message: `amber stays with ${label} off` }).toContain('datum:A #b84a00');
+      await check.poll(drawnItems).toContain('position:holes:13 #b84a00');
+      await check.poll(drawnItems).not.toContain(label === 'In the file' ? '#0c36c0' : '#9d4fb5');
+    }
+    for (const label of ['In the file', 'Suggested by Specify']) await showBar.getByLabel(label, { exact: true }).check();
     assert.ok((await characteristicInks(page)).includes('unsaved'), 'an accepted characteristic is amber in the table');
     // The exports stay those of the file as saved, not the unsaved edits.
     await inspectSaved(page, specified, plainSave);
