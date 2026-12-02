@@ -2053,12 +2053,21 @@ fn prune_views(presentation: &mut Value) {
 /// (larger frame and datum-flag text, quiddity#430) will not match on those callouts, which keep
 /// the reopened-file placement. To be replaced by haecceity's own read-back roles and placements
 /// (quiddity#431).
+/// The saved view the engine's layout writes; a file that has it may hold callouts laid out by it.
+const CALLOUTS_VIEW: &str = "PMI callouts";
+
 fn adopt_layout(
     semantic: &Semantic,
     loaded: &LoadedPart,
     graphics: &mut presentation::Presentation,
 ) -> Result<(), String> {
-    if !graphics.items.values().flatten().any(Laid::bare) {
+    // Only a file with the saved view the layout writes ("PMI callouts", or "PMI callouts (n)", the
+    // name haecceity itself recognises) is laid out again: another tool's file is read at today's speed.
+    let laid_out = graphics
+        .views
+        .iter()
+        .any(|v| v.name == CALLOUTS_VIEW || v.name.starts_with(&format!("{CALLOUTS_VIEW} (")));
+    if !laid_out || !graphics.items.values().flatten().any(Laid::bare) {
         return Ok(());
     }
     let fresh = presentation::generated(semantic, &loaded.part).map_err(|e| e.to_string())?;

@@ -261,7 +261,7 @@ const rectOf = (points, right, up) => {
 
 // A reopened file's balloons stand where they stood before Save, at the same size: the engine's layout of what the
 // file states is recognised in its callouts, stroke for stroke, and gives them back the roles and text placements the
-// balloon is placed from (rc.7). And one balloon size for the part: the largest text height of the engine's callouts.
+// balloon is placed from (rc.7). And one balloon size for the part: a frame's text height (else the commonest).
 for (const [name, file, bytes, given] of [
   ['GRM-03 thumbwheel, Paul\'s answers', 'GRM-03_thumbwheel_drive_screw.step', () => readFileSync('../tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step'), {
     'diameter.fit:turned_steps:12': 'h6', 'diameter.fit:turned_steps:3': 'knurl:straight', 'part.material': 'Brass CZ121 (CW614N)',

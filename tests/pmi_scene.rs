@@ -292,6 +292,41 @@ fn foreign_nist_ctc01_is_view_only_and_keeps_as_drawn_graphics() {
     );
 }
 
+/// No NIST file has the saved view the engine's layout writes ("PMI callouts"), so none is laid out
+/// again on reading: they open at the speed they did (rc.7).
+#[test]
+fn no_nist_file_has_the_layouts_saved_view() {
+    use std::io::Read;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nist");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("gz") {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(&path).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let Ok(scene) = pmi_scene::pmi_scene(&bytes, Some(0)) else {
+            continue;
+        };
+        seen += 1;
+        let views = scene["presentation"]["views"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            views
+                .iter()
+                .all(|v| !v["name"].as_str().unwrap_or("").starts_with("PMI callouts")),
+            "{}",
+            path.display()
+        );
+    }
+    assert!(seen >= 5, "{seen} NIST files read");
+}
+
 /// A file Specify saved, reopened: each callout is the engine's layout of what the file states,
 /// stroke for stroke, and carries that layout's roles and text placements, as it did before Save
 /// (rc.7: its balloon is placed as before Save).
