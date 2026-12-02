@@ -286,7 +286,8 @@ export function createReviewView(
       if (!overlays) return;
       const shown = (labels ?? toLabels(intent, analysis, pending))
         .filter((label) => datums || label.kind !== 'datum' || label.group === 'existing')
-        .filter((label) => show[label.group] !== false || reveal?.has(label.id));
+        // Amber (unsaved) is shown whatever the Show menu says, as the drawn callouts are.
+        .filter((label) => show[label.group] !== false || label.unsaved || reveal?.has(label.id));
       overlays.annotations.set(shown, { current, anchors: intent?.anchors ?? {}, balloons });
       // The opening view is chosen before the labels arrive; the first time they do, it is
       // chosen again -- unless the view has been moved.
