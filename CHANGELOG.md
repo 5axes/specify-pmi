@@ -6,6 +6,10 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
 
 ## Unreleased
 
+- **`specify-pmi --version` prints the version.** `specify-pmi --version` (or `-V`) prints
+  "specify-pmi" and the version, for example `specify-pmi 0.4.0-rc.6`, and exits without
+  needing a command (#363).
+
 - **Built on quiddity and haecceity 0.7.0-rc.9**: saving again keeps the part's one "PMI
   callouts" view (quiddity#418: a save that changed something added another numbered view and
   left the old ones empty); the saved view's camera looks at the part from the front, so the
