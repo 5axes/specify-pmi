@@ -3,6 +3,31 @@
 **Add manufacturing intent to a STEP part, write it as AP242 semantic PMI, and keep it with the
 part as the model changes.**
 
+```bash
+pip install specify-pmi          # or: uv tool install specify-pmi, pipx install specify-pmi
+specify-pmi open part.step
+```
+
+`open` starts Specify on your own machine and opens it in your browser. The file is not uploaded.
+
+![Specify reviewing NIST CTC-01: the file's own PMI in blue, accepted suggestions in amber with their inspection balloons, and the Characteristics table numbered to match](docs/images/specify-ctc01.png)
+
+Or try it online, with nothing to install: [draftwright.io/specify](https://draftwright.io/specify).
+
+## What you get
+
+- **It runs on your own machine.** `specify-pmi open` serves the app locally; the file is not uploaded anywhere.
+- **What you see before Save is what Save writes.** The 3D view draws each callout as the engine lays it out for the file, so the lettering, its place and its balloon are the same after Save.
+- **Three colours:** dark blue for what the file states, purple for a suggestion nobody has accepted, amber for what you accepted and Save has not written yet.
+- **Inspection balloons numbered to match the Characteristics table**, with the inspection list (CSV) and the AS9102 first-article form (Excel: material on Form 2, the numbered characteristics on Form 3) exported from the saved file.
+- **Standard AP242 semantic PMI**, read back and verified before it is kept, checked with NIST's STEP File Analyzer and Viewer, and opened in Solid Edge 2026 with the tolerances as objects citing their datums.
+- **A proposed answer, with its reason, for each question**: material, hole functions, datums, fits, threads, positions, finish and the general tolerance.
+- **Revisions compared**, and requirements carried to the new revision, with anything that could not be placed listed.
+- **Millimetre and inch parts.**
+- **Mac (Apple silicon), Linux and Windows**: the Python package, or a release binary.
+
+## What it does
+
 Specify reads a STEP part and recognises its features: holes, threads, hole patterns, slots,
 bosses and turned diameters. It then asks what a drawing would need to say, and proposes an
 answer, with its reason, for each question:
@@ -26,7 +51,7 @@ It is deterministic (rules and standards tables, no AI) and pure Rust: no OpenCa
 Python. Feature recognition and the STEP/AP242 kernel come from
 [pzfreo/quiddity](https://github.com/pzfreo/quiddity).
 
-**Try it in the browser, with nothing to install:**
+**In the browser, with nothing to install:**
 - [**draftwright.io/specify**](https://draftwright.io/specify): open a STEP part, answer the questions in 3D, and download the STEP with its PMI.
 - [**draftwright.io/diff**](https://draftwright.io/diff): compare two revisions of a part and see what changed.
 
@@ -58,9 +83,9 @@ One engine, one set of answers and files, whichever way you call it:
 | Use | Install | Guide |
 | --- | --- | --- |
 | **In the browser** | nothing: [draftwright.io/specify](https://draftwright.io/specify) and [draftwright.io/diff](https://draftwright.io/diff) | |
-| **Command line** | `uv tool install specify-pmi` (or `pipx install specify-pmi`), a [release](https://github.com/pzfreo/specify-pmi/releases) binary, `cargo install specify-pmi`, or `cargo build --release` | [install](#install-the-command-line), [use](#command-line) |
+| **Command line** | `pip install specify-pmi` (or `uv tool install specify-pmi`, `pipx install specify-pmi`), a [release](https://github.com/pzfreo/specify-pmi/releases) binary, `cargo install specify-pmi`, or `cargo build --release` | [install](#install-the-command-line), [use](#command-line) |
 | **Python** | `pip install specify-pmi` (CPython 3.11+, no dependencies) | [below](#python), [package README](crates/specify-pmi-py/README.md) |
-| **Rust** | `specify-pmi = "0.2.1"` (crates.io) | [below](#rust), [docs/library.md](docs/library.md) |
+| **Rust** | `specify-pmi = "0.4"` (crates.io) | [below](#rust), [docs/library.md](docs/library.md) |
 | **Browser** (WebAssembly) | `@draftwright/specify-pmi-wasm` (npm), or `specify-pmi-wasm-<version>.tgz` on each release | [docs/wasm.md](docs/wasm.md) |
 | **React components** (review, STEP diff) | `@draftwright/specify-ui` (npm) | [ui/README.md](ui/README.md) |
 | **Local app** (the page `open`/`show` serve) | built into the command (release binaries, wheels, crate): nothing to install | [ui/README.md](ui/README.md#the-local-app-specify-pmi-open-or-an-agents-show), [docs/open.md](docs/open.md) |
@@ -288,15 +313,15 @@ The quickest route is the Python package, whose `specify-pmi` command is the sam
 needs no Rust toolchain, and every release is published to PyPI:
 
 ```bash
-uv tool install specify-pmi      # or: pipx install specify-pmi
-uv tool upgrade specify-pmi      # later, for a new release
+pip install specify-pmi          # or: uv tool install specify-pmi, pipx install specify-pmi
+pip install -U specify-pmi       # later, for a new release (uv tool upgrade, pipx upgrade)
 ```
 
 Each [release](https://github.com/pzfreo/specify-pmi/releases) has the command line for Linux
 (x86_64), macOS (Apple silicon) and Windows (x86_64), each with a SHA-256 checksum:
 
 ```bash
-v=v0.2.1; t=aarch64-apple-darwin   # or x86_64-unknown-linux-gnu
+v=v0.4.0; t=aarch64-apple-darwin   # or x86_64-unknown-linux-gnu
 gh release download $v -R pzfreo/specify-pmi -p "specify-pmi-$v-$t.tar.gz*"
 shasum -a 256 -c specify-pmi-$v-$t.tar.gz.sha256 && tar -xzf specify-pmi-$v-$t.tar.gz
 ./specify-pmi-$v-$t/specify-pmi --help
@@ -308,9 +333,9 @@ toolchain in `rust-toolchain.toml`, run `cargo build --release`, which produces
 `target/release/specify-pmi`; build the WASM and the app first (`wasm-pack build
 crates/specify-pmi-wasm --target web --profile wasm-release --locked`, then `npm ci && npm run
 build:app` in `ui/`) to build them in, or `open` asks for `--app` ([docs/open.md](docs/open.md#where-the-app-and-the-engine-come-from)).
-The old command name `specify-core` is installed beside `specify-pmi` by the wheel and each
-archive for all of 0.3.x, and is removed in 0.4. It runs the same command and prints a one-line
-notice on stderr. With cargo, `cargo install specify-core` (the 0.3.1 forwarder) still gives it;
+The old command name `specify-core` is still installed beside `specify-pmi` by the wheel and each
+archive in 0.4.0, and is to be removed in a later release. It runs the same command and prints a
+one-line notice on stderr. With cargo, `cargo install specify-core` (the 0.3.1 forwarder) still gives it;
 if you installed the old crate, `cargo uninstall specify-core` before `cargo install specify-pmi`.
 Release binaries carry a build provenance attestation: `gh attestation verify
 specify-pmi-$v-$t.tar.gz --repo pzfreo/specify-pmi`.
@@ -347,7 +372,7 @@ Every file is read back and checked before it is kept.
 
 ## Status
 
-**0.2.1** (2026-11-20). Until 1.0:
+**0.4.0** (2026-12-02). Until 1.0:
 - a minor release (0.2, 0.3) may change the command line, the JSON formats or answer ids, and its
   [CHANGELOG](CHANGELOG.md) entry says how to upgrade;
 - a patch release doesn't.
@@ -355,8 +380,8 @@ Every file is read back and checked before it is kept.
 The design and how each part is verified are in [docs/design.md](docs/design.md).
 
 Specify began as a port of the Python implementation, now archived as
-[specify-core-python](https://github.com/pzfreo/specify-core-python). It still reads the files
-that implementation wrote. The `specify-pmi` Python package is now this engine; see
+[specify-core-python](https://github.com/pzfreo/specify-core-python). The files that implementation
+wrote are standard AP242 and open as any other STEP file. The `specify-pmi` Python package is now this engine; see
 [docs/python.md](docs/python.md).
 
 ## More
