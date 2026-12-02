@@ -282,6 +282,63 @@ fn foreign_nist_ctc01_is_view_only_and_keeps_as_drawn_graphics() {
             .iter()
             .any(|g| !g["polylines"].as_array().unwrap().is_empty())
     );
+    // Another tool's callouts are not the engine's layout: none is given its roles or text
+    // placements, so their balloons are placed as before (rc.7, by form).
+    assert!(
+        graphics
+            .iter()
+            .all(|g| g.get("polylineRoles").is_none() && g.get("polyline_roles").is_none()),
+        "a NIST callout took the engine's layout"
+    );
+}
+
+/// A file Specify saved, reopened: each callout is the engine's layout of what the file states,
+/// stroke for stroke, and carries that layout's roles and text placements, as it did before Save
+/// (rc.7: its balloon is placed as before Save).
+#[test]
+fn a_reopened_saved_file_carries_the_layouts_roles_where_its_strokes_match() {
+    let loaded = part::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/parts/GRM-03_thumbwheel_drive_screw.step"),
+        None,
+    )
+    .unwrap();
+    let analysis = api::analyse(&loaded).unwrap();
+    let given = json!({
+        "part.material": "Brass CZ121 (CW614N)", "part.locating": "position tolerances",
+        "diameter.fit:turned_steps:12": "h6", "diameter.fit:turned_steps:3": "knurl:straight"
+    });
+    let answers =
+        specify_pmi::rules::with_all_defaults(&analysis, given.as_object().unwrap()).unwrap();
+    let bytes = writer::write_bytes(
+        &loaded,
+        &api::preview(&analysis, &answers).unwrap(),
+        Some(&answers),
+    )
+    .unwrap()
+    .0;
+    let scene = pmi_scene::pmi_scene(&bytes, None).unwrap();
+    let numbered: Vec<(&String, &Value)> = scene["presentation"]["items"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(item, _)| scene["specify"][item.as_str()]["number"].is_number())
+        .collect();
+    assert!(numbered.len() >= 5, "{numbered:?}");
+    for (item, graphics) in numbered {
+        for g in graphics.as_array().unwrap() {
+            assert_eq!(g["source"], "file", "{item}");
+            let roles = g.get("polylineRoles").or_else(|| g.get("polyline_roles"));
+            assert!(roles.is_some_and(Value::is_array), "{item} has no roles");
+            let placements = g.get("textPlacements").or_else(|| g.get("text_placements"));
+            assert!(
+                placements
+                    .and_then(Value::as_array)
+                    .is_some_and(|p| !p.is_empty()),
+                "{item} has no text placements"
+            );
+        }
+    }
 }
 #[test]
 fn python_schemas_match_the_pinned_kernel() {

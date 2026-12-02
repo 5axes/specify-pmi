@@ -12,6 +12,15 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
   that do not converge, the meshes unchanged.
 
+- **Inspection balloons stand in the same place before and after Save, at one size.** A reopened
+  file's callouts were drawn without knowing which strokes are text, frame or leader, so their
+  balloons moved and changed size after Save. Where a file's callout is, stroke for stroke, the
+  engine's own layout of what the file states, it is now drawn knowing them, and its balloon is
+  placed as before Save. Recognised by its form, callout by callout; another tool's callouts are
+  drawn as before. Every balloon on Specify's callouts is one size: the height of a frame's text.
+  A file saved by an earlier version, or reopened under another kernel version, can still place
+  balloons differently (quiddity#431 will report this itself).
+
 - **Callouts look the same before and after Save.** Before Save, the 3D view replaced the engine's
   text strokes with its own text in IBM Plex Mono, sized per callout with a floor and a ceiling, so
   the face and the sizes changed at Save (0.4.0-rc.6, GRM-03). Now Specify's callouts are drawn by

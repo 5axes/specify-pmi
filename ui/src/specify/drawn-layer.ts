@@ -20,7 +20,7 @@ import type { AnnotationHost } from './annotations';
 import type { LabelGroup } from './labels';
 import { ranges } from './characteristics';
 import {
-  drawnGroup, drawnGroupOf, drawnShown, edgeOn, facesAway, graphicAxes, type DrawnGraphic, type DrawnPmi, type DrawnPoint, type DrawnShow,
+  drawnGroup, drawnGroupOf, drawnShown, edgeOn, facesAway, graphicAxes, isNotesBlock, type DrawnGraphic, type DrawnPmi, type DrawnPoint, type DrawnShow,
   type PartOrigin, type TextPlacement,
 } from './drawn';
 
@@ -389,8 +389,9 @@ export function createDrawnLayer(
       meshObj.renderOrder = 10;
       objects.push(meshObj);
     }
-    // A file's own text with no strokes of its own is set as text; Specify's is drawn by its strokes.
-    const texts = graphic.source === 'file' ? graphic.text : [];
+    // Text the strokes draw (the engine's layout, before Save or recognised in a file) is drawn by them;
+    // a file's own text with no strokes of its own is set as text.
+    const texts = graphic.source === 'file' && !roles?.includes('text') ? graphic.text : [];
     const box = new THREE.Box3().setFromPoints([...segments, ...triangles]);
     const fullExtent = new THREE.Box3().setFromPoints(
       [...graphic.polylines.flat(), ...graphic.triangles.flat(), ...(graphic.textPlacements ?? []).map((t) => t.origin)]
@@ -525,6 +526,24 @@ export function createDrawnLayer(
   });
 
   /**
+   * One text height for every balloon on the engine's callouts: a frame's (a feature control frame's or a
+   * datum flag's), which the engine does not shrink to fit, so a balloon beside a frame is no larger than
+   * its text; with no frame, the commonest. The same before and after Save. Null when the engine laid
+   * nothing out.
+   */
+  function balloonText(all: readonly Drawn[]): number | null {
+    const laid = all.filter((d) => d.graphic.polylineRoles && d.graphic.textPlacements?.length && !isNotesBlock(d.graphic));
+    const main = (d: Drawn) => d.graphic.textPlacements![0]!.height ?? 0;
+    const framed = laid.filter((d) => d.graphic.polylineRoles!.includes('frame')).map(main).filter((h) => h > 0);
+    if (framed.length) return Math.min(...framed);
+    const counts = new Map<number, number>();
+    for (const h of laid.map(main).filter((x) => x > 0)) counts.set(h, (counts.get(h) ?? 0) + 1);
+    let best: number | null = null;
+    for (const [h, n] of counts) if (best === null || n > counts.get(best)! || (n === counts.get(best)! && h < best)) best = h;
+    return best;
+  }
+
+  /**
    * An inspection balloon in a callout's own annotation plane: a ring (a stadium, for a range) with
    * its number, as tall as the callout's text allows, touching the callout's frame on the side away
    * from its leader. It slides along that edge until it is clear of every other callout and balloon,
@@ -532,7 +551,7 @@ export function createDrawnLayer(
    * part's other face) is seen over it in that view. With no clear spot it moves further out.
    * View only: the callout is not moved and nothing is written.
    */
-  function addBalloon(d: Drawn, numbers: readonly number[], taken: Taken[], all: readonly Drawn[]) {
+  function addBalloon(d: Drawn, numbers: readonly number[], taken: Taken[], all: readonly Drawn[], partText: number | null) {
     const g = d.graphic;
     const axes = graphicAxes(g, pmiNow?.presentation.planes ?? [], centre);
     if (!axes?.xAxis || !axes.up) return;
@@ -553,7 +572,9 @@ export function createDrawnLayer(
     const roles = g.polylineRoles;
     // A file's graphic states no text height: a share of its size, never less than a fiftieth of the part's
     // diagonal (a written datum symbol is small; its balloon must still read).
-    const text = g.textPlacements?.[0]?.height
+    // One size for every balloon on a callout the engine laid out (its roles known), the same before and
+    // after Save ([`balloonText`]). Other callouts as their own text says.
+    const text = (roles && partText ? partText : undefined) ?? g.textPlacements?.[0]?.height
       ?? Math.max(Math.max(...[...d.extent.max.clone().sub(d.extent.min).toArray()]) * 0.04, nav.diagonal * 0.02);
     const h = 0.95 * text;
     const label = ranges(numbers);
@@ -728,11 +749,12 @@ export function createDrawnLayer(
       // One balloon per item, on its first graphic; each clear of what is already drawn.
       const ballooned = new Set<string>();
       const taken: Taken[] = [];
+      const partText = balloonText(drawn);
       for (const d of [...drawn]) {
         const numbers = d.item === null ? undefined : balloons.get(d.item);
         if (d.item === null || !numbers?.length || ballooned.has(d.item) || d.extent.isEmpty()) continue;
         ballooned.add(d.item);
-        addBalloon(d, numbers, taken, drawn);
+        addBalloon(d, numbers, taken, drawn, partText);
       }
       for (const d of drawn) paint(d);
     }
