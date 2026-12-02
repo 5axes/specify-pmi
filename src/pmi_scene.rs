@@ -1396,6 +1396,7 @@ impl Scene {
         .map_err(|e| e.to_string())?;
         if !comparison {
             notes::file(doc, read, self.index, &semantic, loaded, &mut graphics)?;
+            adopt_layout(&semantic, loaded, &mut graphics)?;
         }
         let mut result = encode(&semantic, graphics, metadata)?;
         if self.of_file {
@@ -2038,6 +2039,87 @@ fn prune_views(presentation: &mut Value) {
                 .as_array()
                 .is_some_and(|ids| !ids.is_empty())
         });
+    }
+}
+
+/// A file callout that is the engine's own layout of what the file states, stroke for stroke, is
+/// given that layout's polyline roles, text and text placements: the view then places its balloon
+/// as it does before Save, where the same callout carries them. Recognised by its form (its strokes
+/// equal the fresh layout's for the same item), never by who wrote the file, callout by callout: one
+/// that does not match (another tool's, or one laid out with other options) is left as read.
+///
+/// Limit: the match holds only while the layout that wrote the file and the one reading it are the
+/// same version with the same options. A file saved under quiddity 0.7.0 and reopened under 0.7.1
+/// (larger frame and datum-flag text, quiddity#430) will not match on those callouts, which keep
+/// the reopened-file placement. To be replaced by haecceity's own read-back roles and placements
+/// (quiddity#431).
+/// The saved view the engine's layout writes; a file that has it may hold callouts laid out by it.
+const CALLOUTS_VIEW: &str = "PMI callouts";
+
+fn adopt_layout(
+    semantic: &Semantic,
+    loaded: &LoadedPart,
+    graphics: &mut presentation::Presentation,
+) -> Result<(), String> {
+    // Only a file with the saved view the layout writes ("PMI callouts", or "PMI callouts (n)", the
+    // name haecceity itself recognises) is laid out again: another tool's file is read at today's speed.
+    let laid_out = graphics
+        .views
+        .iter()
+        .any(|v| v.name == CALLOUTS_VIEW || v.name.starts_with(&format!("{CALLOUTS_VIEW} (")));
+    if !laid_out || !graphics.items.values().flatten().any(Laid::bare) {
+        return Ok(());
+    }
+    let fresh = presentation::generated(semantic, &loaded.part).map_err(|e| e.to_string())?;
+    adopt_from(&fresh.items, &mut graphics.items);
+    Ok(())
+}
+
+/// A drawn callout as [`adopt_from`] compares and completes it.
+trait Laid {
+    fn strokes(&self) -> &[Vec<[f64; 3]>];
+    /// Read with no roles: what the file gives back of a callout.
+    fn bare(&self) -> bool;
+    /// Takes `own`'s roles, text and text placements.
+    fn adopt(&mut self, own: &Self);
+}
+
+impl Laid for presentation::Graphic {
+    fn strokes(&self) -> &[Vec<[f64; 3]>] {
+        &self.polylines
+    }
+    fn bare(&self) -> bool {
+        self.polyline_roles.is_none() && !self.polylines.is_empty()
+    }
+    fn adopt(&mut self, own: &Self) {
+        self.polyline_roles = own.polyline_roles.clone();
+        self.text_placements = own.text_placements.clone();
+        self.text = own.text.clone();
+    }
+}
+
+/// [`adopt_layout`]'s match, callout by callout, against a fresh layout: the same item, the same
+/// strokes to a micrometre.
+fn adopt_from<G: Laid>(fresh: &BTreeMap<String, Vec<G>>, read: &mut BTreeMap<String, Vec<G>>) {
+    let same = |a: &G, b: &G| {
+        let (a, b) = (a.strokes(), b.strokes());
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(p, q)| {
+                p.len() == q.len()
+                    && p.iter()
+                        .zip(q)
+                        .all(|(u, v)| (0..3).all(|k| (u[k] - v[k]).abs() <= 1e-6))
+            })
+    };
+    for (item, graphics) in read.iter_mut() {
+        let Some(laid) = fresh.get(item) else {
+            continue;
+        };
+        for graphic in graphics.iter_mut().filter(|g| g.bare()) {
+            if let Some(own) = laid.iter().find(|own| same(own, graphic)) {
+                graphic.adopt(own);
+            }
+        }
     }
 }
 
@@ -2891,5 +2973,55 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Callout {
+        strokes: Vec<Vec<[f64; 3]>>,
+        roles: Option<&'static str>,
+    }
+
+    impl Laid for Callout {
+        fn strokes(&self) -> &[Vec<[f64; 3]>] {
+            &self.strokes
+        }
+        fn bare(&self) -> bool {
+            self.roles.is_none()
+        }
+        fn adopt(&mut self, own: &Self) {
+            self.roles = own.roles;
+        }
+    }
+
+    fn at(x: f64, roles: Option<&'static str>) -> Vec<Callout> {
+        vec![Callout {
+            strokes: vec![vec![[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0]]],
+            roles,
+        }]
+    }
+
+    /// Callout by callout: one whose strokes are the fresh layout's takes its roles; one that
+    /// differs (another tool's, or laid out with other options) is left as read, as is one the
+    /// fresh layout does not have.
+    #[test]
+    fn a_partly_matching_file_adopts_the_layout_only_where_it_matches() {
+        let fresh = BTreeMap::from([
+            ("a".to_string(), at(0.0, Some("laid out"))),
+            ("b".to_string(), at(5.0, Some("laid out"))),
+        ]);
+        let mut read = BTreeMap::from([
+            ("a".to_string(), at(0.0, None)),
+            ("b".to_string(), at(5.0 + 1e-3, None)),
+            ("c".to_string(), at(9.0, None)),
+        ]);
+        adopt_from(&fresh, &mut read);
+        assert_eq!(read["a"][0].roles, Some("laid out"));
+        assert_eq!(read["b"][0].roles, None);
+        assert_eq!(read["c"][0].roles, None);
     }
 }

@@ -16,6 +16,15 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
   that do not converge, the meshes unchanged.
 
+- **Inspection balloons stand in the same place before and after Save, at one size.** A reopened
+  file's callouts were drawn without knowing which strokes are text, frame or leader, so their
+  balloons moved and changed size after Save. Where a file's callout is, stroke for stroke, the
+  engine's own layout of what the file states, it is now drawn knowing them, and its balloon is
+  placed as before Save. Recognised by its form, callout by callout; another tool's callouts are
+  drawn as before. Every balloon on Specify's callouts is one size: the height of a frame's text.
+  A file saved by an earlier version, or reopened under another kernel version, can still place
+  balloons differently (quiddity#431 will report this itself).
+
 - **A bolt circle no longer stops the review** (#361). On a part whose hole pattern is located by
   its bolt circle (the cadgenbench flanged spool, position tolerances), the review failed with "a
   size has no 'upper'" while Save would write: the "sized twice" check took the bolt circle's basic
