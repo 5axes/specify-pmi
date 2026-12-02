@@ -18,6 +18,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   ⌀90 for a second size of the holes it locates, and could not word it. A basic size is exact and
   is no longer counted, and a warning that cannot be worded no longer stops the review.
 
+- **Callouts look the same before and after Save.** Before Save, the 3D view replaced the engine's
+  text strokes with its own text in IBM Plex Mono, sized per callout with a floor and a ceiling, so
+  the face and the sizes changed at Save (0.4.0-rc.6, GRM-03). Now Specify's callouts are drawn by
+  the engine's own strokes, as the saved file draws them: the same face, size and place before and
+  after Save. A hole's held full-thread depth is drawn by its thread callout ("M2×0.4-6H ↧ 6.5")
+  instead of as a separate "6.5" label. Hosts: `data-drawn-texts` still counts the texts drawn,
+  stroked or set.
+
 - **Amber is drawn whatever the Show menu says.** On 0.4.0-rc.6, unchecking "In the file" also hid
   what you had accepted but not saved, and Specify's notes block with it: the live scene states an
   accepted suggestion as the file Save writes would, so it was taken for the file's own. Now amber
