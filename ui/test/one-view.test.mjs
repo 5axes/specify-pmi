@@ -560,6 +560,10 @@ test('a held full-thread depth is drawn by its thread callout, not as a fallback
   assert.ok(coveredQuestions.has('hole.function:holes:14.15'));
   assert.ok(coveredQuestions.has('hole.full_thread:holes:14.15'), 'the depth is covered by the thread callout');
   assert.ok(unsavedItems.has('thread:holes:14.15'), 'a held depth turns its thread callout amber');
+  // The file's own callout (a reopened file) still says the saved depth: a changed one keeps its label.
+  const saved = { ...file, drawn: { ...file.drawn, presentation: { ...file.drawn.presentation, items: { 'thread:holes:14.15': [{ ...file.drawn.presentation.items['thread:holes:14.15'][0], source: 'file' }] } } } };
+  const reopened = scenePendingState(saved, new Map([['hole.full_thread:holes:14.15', { kind: 'change', id: 'hole.full_thread:holes:14.15', value: '4', text: '4' }]]));
+  assert.ok(!reopened.coveredQuestions.has('hole.full_thread:holes:14.15'), 'a changed depth on a file\'s callout is not covered');
 });
 
 test('hole callouts preserve fit class and tolerance text matching the engine (GRM-01 Ø8 H7, deviations, and spindle Ø3.3 H11)', () => {

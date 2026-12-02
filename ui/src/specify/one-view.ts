@@ -331,9 +331,11 @@ export function scenePendingState(
     const baseLabel = file.labels.get(sceneItem);
     const link = drawn.links[sceneItem];
     const question = baseLabel?.question ?? link?.question;
-    // A hole's thread callout also says its full-thread depth ("M2×0.4-6H ↧ 6.5"): that question
-    // is drawn by it, not by a label of its own.
-    const questions = question?.startsWith('hole.function:')
+    // A hole's thread callout that Specify lays out also says its full-thread depth ("M2×0.4-6H ↧ 6.5"):
+    // that question is drawn by it, not by a label of its own. A file's own callout is drawn as the file
+    // has it, so a changed depth keeps its label.
+    const laidOut = graphics.some((g) => g.source === 'generated');
+    const questions = laidOut && question?.startsWith('hole.function:')
       ? [question, `hole.full_thread:${question.slice('hole.function:'.length)}`]
       : question ? [question] : [];
     for (const q of questions) coveredQuestions.add(q);

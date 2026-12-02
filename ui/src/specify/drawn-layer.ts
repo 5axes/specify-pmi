@@ -2,8 +2,9 @@
 // and filled triangles as meshes, both drawn without depth testing so the part never hides a
 // callout; text the strokes do not draw as DOM text, set as text, never HTML.
 //
-// Specify-generated graphics use crisp drafting line weights and plane-aligned IBM Plex Mono text
-// centred in its cell; file-native CAD graphics draw as the file draws them. Unsaved pending
+// Specify-generated graphics are drawn by the engine's own strokes, text included, as the file Save
+// writes draws them; file-native CAD graphics draw as the file draws them. Balloon numbers are set
+// in the labels' face. Unsaved pending
 // callouts render in burnt amber/orange, stated callouts in dark blueprint blue, and suggestions
 // not yet accepted in purple (#371). An optional RGB x/y/z triad marks an explicit file origin.
 //
