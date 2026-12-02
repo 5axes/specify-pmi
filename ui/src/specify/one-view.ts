@@ -331,9 +331,17 @@ export function scenePendingState(
     const baseLabel = file.labels.get(sceneItem);
     const link = drawn.links[sceneItem];
     const question = baseLabel?.question ?? link?.question;
-    if (question) coveredQuestions.add(question);
-    const edit = question ? pending.get(question) : undefined;
-    if (edit && (edit.kind === 'fill' || edit.kind === 'change' || edit.kind === 'clear')) {
+    // A hole's thread callout also says its full-thread depth ("M2×0.4-6H ↧ 6.5"): that question
+    // is drawn by it, not by a label of its own.
+    const questions = question?.startsWith('hole.function:')
+      ? [question, `hole.full_thread:${question.slice('hole.function:'.length)}`]
+      : question ? [question] : [];
+    for (const q of questions) coveredQuestions.add(q);
+    const edited = questions.some((q) => {
+      const edit = pending.get(q);
+      return edit && (edit.kind === 'fill' || edit.kind === 'change' || edit.kind === 'clear');
+    });
+    if (edited) {
       unsavedItems.add(sceneItem);
     } else if (savedNumbers && link?.number && !savedNumbers.has(link.number)) {
       // Numbered by the plan, not yet by the file: Save will write it.

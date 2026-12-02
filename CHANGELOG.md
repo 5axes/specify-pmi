@@ -12,6 +12,14 @@ All notable changes to specify-pmi (formerly specify-core and specify-core-rust)
   general notes no longer read mirrored in Solid Edge (quiddity#417); faster meshing on faces
   that do not converge, the meshes unchanged.
 
+- **Callouts look the same before and after Save.** Before Save, the 3D view replaced the engine's
+  text strokes with its own text in IBM Plex Mono, sized per callout with a floor and a ceiling, so
+  the face and the sizes changed at Save (0.4.0-rc.6, GRM-03). Now Specify's callouts are drawn by
+  the engine's own strokes, as the saved file draws them: the same face, size and place before and
+  after Save. A hole's held full-thread depth is drawn by its thread callout ("M2×0.4-6H ↧ 6.5")
+  instead of as a separate "6.5" label. Hosts: `data-drawn-texts` still counts the texts drawn,
+  stroked or set.
+
 - **CI: a release bump runs in minutes.** A change that only moves Specify's own version fields,
   plus any documentation (the changelog and the docs no suite reads), skips the Rust, UI and
   browser suites on its pull request and on the push to main. It still builds the WASM package

@@ -60,8 +60,6 @@ interface Drawn {
   group: LabelGroup | undefined;
   colour: string;
   width: number;
-  /** The text set for it in the labels' face, hit where it is seen. */
-  set: HTMLElement[];
   /** What it draws, for placing a balloon on it. */
   graphic: DrawnGraphic;
   /** The side it is read from, when that can be told. */
@@ -259,7 +257,9 @@ export function createDrawnLayer(
     const n = (f: (d: Drawn) => number) => shownNow.reduce((sum, d) => sum + f(d), 0);
     container.dataset['drawnPolylines'] = String(n((d) => d.polylines));
     container.dataset['drawnTriangles'] = String(n((d) => d.triangles.length / 3));
-    container.dataset['drawnTexts'] = String(n((d) => d.objects.filter((o) => o instanceof CSS2DObject).length));
+    // Texts drawn: set as text (a file's, a balloon's number), or by the engine's strokes (Specify's).
+    container.dataset['drawnTexts'] = String(n((d) => d.objects.filter((o) => o instanceof CSS2DObject).length
+      + (d.source === 'generated' ? d.graphic.textPlacements?.length ?? 0 : 0)));
     container.dataset['drawnNames'] = shownNow.map((d) => d.name).join('\n');
     const by = (f: (d: Drawn) => boolean) => String(shownNow.filter(f).length);
     container.dataset['drawnGraphics'] = String(shownNow.length);
@@ -364,7 +364,9 @@ export function createDrawnLayer(
     const setting = graphic.source === 'generated' && roles !== undefined;
     const width = setting ? genLinePx : fileLinePx;
     const { line: material, fill } = ink(colour, width);
-    const lines = graphic.polylines.filter((_, k) => !setting || roles[k] !== 'text');
+    // Every stroke the engine lays out, its text's included: drawn as the file Save writes draws it,
+    // so the face and sizes do not change at Save.
+    const lines = graphic.polylines;
     const segments: THREE.Vector3[] = [];
     for (const line of lines) {
       for (let k = 1; k < line.length; k++) segments.push(new THREE.Vector3(...line[k - 1]!), new THREE.Vector3(...line[k]!));
@@ -384,33 +386,24 @@ export function createDrawnLayer(
       meshObj.renderOrder = 10;
       objects.push(meshObj);
     }
-    const texts = graphic.source === 'file' || setting ? graphic.text : [];
-    const block = setting && graphic.text.length > 1 && !roles.includes('frame');
+    // A file's own text with no strokes of its own is set as text; Specify's is drawn by its strokes.
+    const texts = graphic.source === 'file' ? graphic.text : [];
     const box = new THREE.Box3().setFromPoints([...segments, ...triangles]);
     const fullExtent = new THREE.Box3().setFromPoints(
       [...graphic.polylines.flat(), ...graphic.triangles.flat(), ...(graphic.textPlacements ?? []).map((t) => t.origin)]
         .map((q) => new THREE.Vector3(...q)),
     );
-    const set: HTMLElement[] = [];
-    const heights = (graphic.textPlacements ?? []).flatMap((t) => (t.cellBox ? [Math.abs(t.cellBox[1][1] - t.cellBox[0][1])] : []));
-    const pitch = block && heights.length ? Math.min(...heights) : undefined;
     for (const [i, text] of texts.entries()) {
       const at = graphic.textPlacements?.find((t) => t.textIndex === i);
-      if (setting && !at) continue;
       if (!at && box.isEmpty()) continue;
       const el = document.createElement('div');
-      el.className = `pmi-drawn${at ? ' pmi-drawn-placed' : ''}${setting ? ' pmi-drawn-set' : ''}`;
+      el.className = `pmi-drawn${at ? ' pmi-drawn-placed' : ''}`;
       const inner = document.createElement('span');
       inner.textContent = text;
       inner.style.color = colour;
       if (alpha < 1) inner.style.opacity = String(alpha);
       if (!at && i) inner.style.transform = `translateY(${1.2 * i}em)`;
-      if (setting) {
-        inner.style.fontFamily = "var(--specify-mono-font, 'IBM Plex Mono', ui-monospace, monospace)";
-        inner.style.fontWeight = '600';
-        inner.style.fontVariantNumeric = 'tabular-nums';
-        set.push(inner);
-      } else if (item !== null) {
+      if (item !== null) {
         const id = item;
         inner.style.pointerEvents = 'auto';
         inner.style.cursor = 'pointer';
@@ -421,25 +414,15 @@ export function createDrawnLayer(
       }
       el.append(inner);
       const tag = new CSS2DObject(el);
-      if (at && setting && at.cellBox) {
-        const [[x0, y0], [x1, y1]] = at.cellBox;
-        const x = new THREE.Vector3(...at.xAxis).normalize();
-        const y = new THREE.Vector3(...at.normal).cross(x).normalize();
-        const mid = new THREE.Vector3(...at.origin).addScaledVector(x, block ? x0 : (x0 + x1) / 2).addScaledVector(y, (y0 + y1) / 2);
-        tag.position.copy(mid);
-        placed.push({ inner, at: { ...at, origin: [mid.x, mid.y, mid.z], alignment: block ? 'middle left' : 'centre' }, set: true, cell: pitch ?? Math.abs(y1 - y0) });
-        // Expand fullExtent with the cell corners so framing includes text-only callouts (e.g. threads).
-        fullExtent.expandByPoint(new THREE.Vector3(...at.origin).addScaledVector(x, x0).addScaledVector(y, y0));
-        fullExtent.expandByPoint(new THREE.Vector3(...at.origin).addScaledVector(x, x1).addScaledVector(y, y1));
-      } else if (at) {
+      if (at) {
         tag.position.set(...at.origin);
-        placed.push({ inner, at, set: setting });
+        placed.push({ inner, at, set: false });
       } else tag.position.copy(box.getCenter(new THREE.Vector3()));
       objects.push(tag);
     }
     scene.add(...objects);
     return {
-      item, name: graphic.name, source: graphic.source, group, colour, width, set, graphic,
+      item, name: graphic.name, source: graphic.source, group, colour, width, graphic,
       normal: axes?.normal ?? null,
       shown: shownBy({ item, source: graphic.source, group }), away: false, edge: false,
       polylines: lines.filter((l) => l.length > 1).length, segments, triangles, objects,
@@ -761,12 +744,6 @@ export function createDrawnLayer(
     let reach = HIT_PX;
     for (const d of drawn) {
       if (d.item === null || !on(d)) continue;
-      for (const el of d.set) {
-        const r = el.getBoundingClientRect();
-        const view = el.parentElement?.parentElement?.getBoundingClientRect();
-        if (!r.width || !view || el.style.visibility === 'hidden') continue;
-        if (x >= r.left - view.left && x <= r.right - view.left && y >= r.top - view.top && y <= r.bottom - view.top) return d.item;
-      }
       for (let k = 0; k + 1 < d.segments.length; k += 2) {
         if (!screen(d.segments[k]!, a) || !screen(d.segments[k + 1]!, b)) continue;
         const dist = nearSegment();
